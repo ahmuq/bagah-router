@@ -9,6 +9,7 @@
   } from '../../lib/router'
   import {
     fmt,
+    periodLabel,
     timeAgo,
     type Period,
     type StatsData,
@@ -50,12 +51,13 @@
   let period = $state<Period>('today')
   let isFetching = $state(false)
 
-  // The two optional Overview panels start collapsed and say so with a chevron,
-  // the same affordance the Details panels use. Collapsed is a view state, not a
-  // preference: the switch that hides a panel outright is the arrangement's own
+  // The trend chart is the page's primary visual — Cartethyia draws it beside the
+  // breakdown — so it starts expanded. Combo flow stays collapsed: it only has
+  // something to say while a request is moving. Collapsed is a view state, not a
+  // preference; the switch that hides a panel outright is the arrangement's own
   // visibility toggle, and that one also skips the combo query below.
   let comboFlowOpen = $state(false)
-  let usageTrendOpen = $state(false)
+  let usageTrendOpen = $state(true)
   // The trend's metric switch lives in the panel header, and the header label
   // describes the active metric — so both the mode and the hourly fact the
   // label repeats are owned here (UsageChart reports the bucket shape back).
@@ -63,9 +65,12 @@
   let trendHourly = $state(false)
   const trendLabel = $derived(
     trendMode === 'costs'
-      ? `Estimated cost per ${trendHourly ? 'hour' : 'day'}, stacked by model family.`
-      : `Tokens per ${trendHourly ? 'hour' : 'day'}, stacked by model family.`
+      ? `Estimated cost per ${trendHourly ? 'hour' : 'day'}`
+      : `Tokens per ${trendHourly ? 'hour' : 'day'}`
   )
+  // The card headline names the window and then the buckets, so a reader never
+  // has to remember which period the chart was fetched for.
+  const trafficSubtitle = $derived(`${periodLabel(period)} · ${trendLabel}`)
   // The stats read and the live stream fill the Overview's data panels: KPI
   // cards, topology map, Recent Requests, the breakdown table, and Combo flow.
   // The Usage trend is not one of them — it reads its own chart endpoint, and
@@ -534,7 +539,7 @@
          full-width blocks once the arrangement separates them. -->
     {#each usageBlocks('overview') as block (block.key)}
       {#if block.key === 'overview.kpi'}
-        <SummaryKpiCards {stats} />
+        <SummaryKpiCards {stats} {period} busy={isFetching} />
       {:else if block.key === 'overview.comboFlow'}
         <!-- Combo flow: router -> combo -> members, only while a combo is in use
              (or just finished). The provider map keeps its own animation. The
@@ -579,64 +584,17 @@
         {@render topologyMap()}
       {:else if block.key === 'overview.recent'}
         {@render recentRequestsCard()}
+      {:else if block.key === 'overview.breakdown+overview.trend'}
+        <!-- Breakdown and Traffic answer "who" and "when" for the same window,
+             so they share one row the way Cartethyia draws them. -->
+        <div class="grid min-w-0 grid-cols-1 items-stretch gap-3 lg:grid-cols-2">
+          {@render breakdownCard()}
+          {@render trafficCard()}
+        </div>
       {:else if block.key === 'overview.trend'}
-        <!-- Usage trend: the same collapsed-by-default shape as Combo flow, so the
-             two optional panels read alike. The metric switch lives here, in the
-             header, beside the chevron — the label below it names what is drawn,
-             so the two cannot disagree. -->
-        <Card padding="none" class="overflow-hidden border border-border">
-          <div
-            class="flex flex-col gap-3 bg-surface-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between {usageTrendOpen
-              ? 'border-b border-border'
-              : ''}"
-          >
-            <div class="flex min-w-0 items-center gap-2">
-              <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true"
-                >monitoring</span
-              >
-              <div class="min-w-0">
-                <h2 class="font-headline text-sm font-bold text-text-main">Usage trend</h2>
-                <p class="font-body text-xs text-text-muted">{trendLabel}</p>
-              </div>
-            </div>
-            <div class="flex items-center gap-2 self-start sm:self-auto">
-              <div
-                class="inline-flex rounded-xl bg-surface border border-border p-1 shadow-sm"
-                role="group"
-                aria-label="Chart metric"
-              >
-                <button
-                  type="button"
-                  onclick={() => (trendMode = 'costs')}
-                  class="rounded-lg px-3 py-1 text-xs font-semibold transition-colors cursor-pointer {trendMode ===
-                  'costs'
-                    ? 'bg-brand-500 text-white shadow-sm'
-                    : 'text-text-muted hover:text-text-main'}"
-                >
-                  Costs
-                </button>
-                <button
-                  type="button"
-                  onclick={() => (trendMode = 'tokens')}
-                  class="rounded-lg px-3 py-1 text-xs font-semibold transition-colors cursor-pointer {trendMode ===
-                  'tokens'
-                    ? 'bg-brand-500 text-white shadow-sm'
-                    : 'text-text-muted hover:text-text-main'}"
-                >
-                  Tokens
-                </button>
-              </div>
-              {@render panelToggle(usageTrendOpen, 'Usage trend', () => (usageTrendOpen = !usageTrendOpen))}
-            </div>
-          </div>
-          {#if usageTrendOpen}
-            <div class="p-5">
-              <UsageChart {period} bind:viewMode={trendMode} bind:hourly={trendHourly} />
-            </div>
-          {/if}
-        </Card>
+        {@render trafficCard()}
       {:else if block.key === 'overview.breakdown'}
-        <UsageBreakdownTable {stats} />
+        {@render breakdownCard()}
       {/if}
     {/each}
   {:else if section === 'cache'}
@@ -665,6 +623,54 @@
     />
   {/if}
 </div>
+{#snippet breakdownCard()}
+  <UsageBreakdownTable {stats} />
+{/snippet}
+
+{#snippet trafficCard()}
+  <Card title="Traffic" subtitle={trafficSubtitle} padding="none" class="min-w-0">
+    {#snippet icon()}
+      <span class="material-symbols-outlined text-[17px]">monitoring</span>
+    {/snippet}
+    {#snippet action()}
+      <div class="flex items-center gap-1.5">
+        <div
+          class="inline-flex items-center gap-0.5 rounded-[7px] border border-border-subtle bg-surface-2 p-0.5"
+          role="group"
+          aria-label="Chart metric"
+        >
+          <button
+            type="button"
+            onclick={() => (trendMode = 'tokens')}
+            class="cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-semibold transition-colors {trendMode ===
+            'tokens'
+              ? 'bg-accent text-accent-fg'
+              : 'text-text-muted hover:text-text-main'}"
+          >
+            Tokens
+          </button>
+          <button
+            type="button"
+            onclick={() => (trendMode = 'costs')}
+            class="cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-semibold transition-colors {trendMode ===
+            'costs'
+              ? 'bg-accent text-accent-fg'
+              : 'text-text-muted hover:text-text-main'}"
+          >
+            Costs
+          </button>
+        </div>
+        {@render panelToggle(usageTrendOpen, 'Traffic', () => (usageTrendOpen = !usageTrendOpen))}
+      </div>
+    {/snippet}
+    {#if usageTrendOpen}
+      <div class="p-3">
+        <UsageChart {period} bind:viewMode={trendMode} bind:hourly={trendHourly} />
+      </div>
+    {/if}
+  </Card>
+{/snippet}
+
 {#snippet topologyMap()}
   <ProviderTopologyCard
     providers={topologyProviders}
@@ -677,20 +683,22 @@
 {/snippet}
 
 {#snippet recentRequestsCard()}
-  <div
-    class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-4 flex min-w-0 flex-col overflow-hidden"
-    style="height: 480px"
+  <Card
+    title="Requests"
+    subtitle={`Most recent first · ${stats.recentRequests?.length ?? 0} entries`}
+    padding="none"
+    class="min-w-0 flex flex-col overflow-hidden"
   >
-    <div class="px-1 py-2 border-b border-border shrink-0">
-      <span class="text-xs font-semibold text-text-muted uppercase tracking-wide">Recent Requests</span>
-    </div>
+    {#snippet icon()}
+      <span class="material-symbols-outlined text-[17px]">bolt</span>
+    {/snippet}
 
     {#if !stats.recentRequests || stats.recentRequests.length === 0}
-      <div class="flex-1 flex items-center justify-center text-text-muted text-xs">
+      <div class="flex h-[440px] flex-1 items-center justify-center px-4 text-center text-[12px] text-text-muted">
         No requests recorded yet.
       </div>
     {:else}
-      <div class="flex-1 overflow-y-auto">
+      <div class="h-[440px] flex-1 overflow-y-auto">
         <table class="w-full table-fixed min-w-[280px] border-collapse text-xs">
           <colgroup>
             <col class="w-[20px]" />
@@ -698,12 +706,12 @@
             <col class="w-[96px]" />
             <col class="w-[56px]" />
           </colgroup>
-          <thead class="sticky top-0 bg-bg z-10">
-            <tr class="border-b border-border">
-              <th class="py-1.5 pl-3 text-left font-semibold text-text-muted"></th>
-              <th class="py-1.5 text-left font-semibold text-text-muted">Model</th>
-              <th class="py-1.5 text-right font-semibold text-text-muted whitespace-nowrap">In / Out</th>
-              <th class="py-1.5 pr-3 text-right font-semibold text-text-muted whitespace-nowrap">When</th>
+          <thead class="sticky top-0 z-10 bg-surface-2">
+            <tr class="border-b border-border-subtle">
+              <th class="py-1.5 pl-3 text-left font-semibold text-text-subtle"></th>
+              <th class="py-1.5 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle">Model</th>
+              <th class="py-1.5 text-right text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle whitespace-nowrap">In / Out</th>
+              <th class="py-1.5 pr-3 text-right text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle whitespace-nowrap">When</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-border/50 font-mono text-[11px]">
@@ -732,5 +740,5 @@
         </table>
       </div>
     {/if}
-  </div>
+  </Card>
 {/snippet}

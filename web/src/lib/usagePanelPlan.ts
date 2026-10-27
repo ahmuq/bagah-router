@@ -23,6 +23,11 @@ export const USAGE_PANEL_DEFAULT_ORDER: Record<UsagePanelGroupId, UsagePanelId[]
 export const USAGE_PANEL_ROW_PARTNERS: Partial<Record<UsagePanelId, UsagePanelId>> = {
   'overview.topology': 'overview.recent',
   'overview.recent': 'overview.topology',
+  // The ranked breakdown and the traffic chart answer the same question from two
+  // angles ("who" and "when"), and Cartethyia draws them side by side. They still
+  // hide independently: the pair only forms while both are visible and adjacent.
+  'overview.breakdown': 'overview.trend',
+  'overview.trend': 'overview.breakdown',
 }
 
 export interface UsagePanelBlock {

@@ -27,7 +27,6 @@
 
   interface Series {
     family: string
-    color: string
     total: number
   }
 
@@ -44,11 +43,9 @@
 
   const WIDTH = 640
   const HEIGHT = 200
-  // At most six plotted families, mirroring 10router's legend cap so every
-  // plotted color has a named entry and nothing is left unexplained.
+  // At most six families in the tooltip, so a chatty period cannot push the
+  // pointer readout past the card.
   const MAX_SERIES = 6
-  const FAMILY_COLORS = ['#6366f1', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#06b6d4', '#f43f5e', '#84cc16']
-  const OTHER_COLOR = '#64748b'
 
   // A read that never answers leaves the panel spinning with no way out, so
   // the wait is bounded: the chart says it could not be loaded, and the
@@ -105,16 +102,14 @@
     const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1])
     const kept = ranked.slice(0, MAX_SERIES)
     const tail = ranked.slice(MAX_SERIES)
-    const series: Series[] = kept.map(([family, total], i) => ({
+    const series: Series[] = kept.map(([family, total]) => ({
       family,
       total,
-      color: FAMILY_COLORS[i % FAMILY_COLORS.length],
     }))
     if (tail.length > 0) {
       series.push({
         family: 'other',
         total: tail.reduce((sum, [, t]) => sum + t, 0),
-        color: OTHER_COLOR,
       })
     }
     return series
@@ -196,16 +191,14 @@
   // three cells per bucket is a cost a 1-vCPU box pays while the table is shut.
   let tableOpen = $state(false)
 
-  function areaPath(band: number): string {
+  // One accent area for the window's total, the way Cartethyia's traffic panel
+  // draws it. The per-family split still exists in the tooltip and in the
+  // breakdown card; stacking it here painted six saturated hues over a
+  // monochrome console and made the chart the loudest thing on the page.
+  function totalAreaPath(): string {
     if (stack.length === 0) return ''
-    const top = stack.map((s, i) => `${xAt(i)},${yAt(s.cumulative[band] || 0)}`).join(' L ')
-    const bottom = stack
-      .map((s, i) => {
-        const idx = stack.length - 1 - i
-        const lower = band === 0 ? 0 : s.cumulative[band - 1] || 0
-        return `${xAt(idx)},${yAt(lower)}`
-      })
-      .join(' L ')
+    const top = stack.map((s, i) => `${xAt(i)},${yAt(s.total)}`).join(' L ')
+    const bottom = `${xAt(stack.length - 1)},${HEIGHT} L ${xAt(0)},${HEIGHT}`
     return `M ${top} L ${bottom} Z`
   }
 </script>
@@ -223,9 +216,19 @@
   {:else}
     <div class="min-w-0">
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} class="w-full h-auto" role="img" aria-label="Usage trend chart">
-        {#each families as s, band (s.family)}
-          <path d={areaPath(band)} fill={s.color} fill-opacity="0.45" stroke={s.color} stroke-width="1" />
-        {/each}
+        <defs>
+          <linearGradient id="usageChartFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--app-accent)" stop-opacity="0.38" />
+            <stop offset="100%" stop-color="var(--app-accent)" stop-opacity="0.02" />
+          </linearGradient>
+        </defs>
+        <path
+          d={totalAreaPath()}
+          fill="url(#usageChartFill)"
+          stroke="var(--app-accent)"
+          stroke-opacity="0.75"
+          stroke-width="1.5"
+        />
         {#each stack as _point, i}
           <rect
             tabindex={i === focusedPoint ? 0 : -1}
@@ -279,10 +282,7 @@
             {@const value = stack[hovered].cumulative[band] - (band > 0 ? stack[hovered].cumulative[band - 1] : 0)}
             {#if value > 0}
               <div class="flex items-center justify-between gap-3">
-                <span class="flex items-center gap-1.5">
-                  <span class="w-2 h-2 rounded-sm" style="background: {s.color}"></span>
-                  {s.family}
-                </span>
+                <span>{s.family}</span>
                 <span class="font-mono">{fmtTokens(value)}</span>
               </div>
             {/if}
@@ -292,13 +292,8 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text-muted pt-2 border-t border-border-subtle">
-      {#each families as s (s.family)}
-        <span class="flex items-center gap-1.5">
-          <span class="w-2.5 h-2.5 rounded-sm" style="background: {s.color}"></span>
-          {s.family}
-        </span>
-      {/each}
-      <span class="ml-auto font-mono">Peak {fmtTokens(maxTotal)}</span>
+      <span class="font-mono">Peak {fmtTokens(maxTotal)}</span>
+      <span class="ml-auto font-mono">{fmtTokens(stack.reduce((sum, s) => sum + s.total, 0))} total</span>
     </div>
 
     <div class="flex justify-between text-[10px] text-text-subtle">

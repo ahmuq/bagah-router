@@ -15,9 +15,9 @@ test('the order repair appends panels this build knows that storage predates', (
   assert.deepEqual(normalizeListAgainst(stored, USAGE_PANEL_DEFAULT_ORDER.overview), [
     'overview.breakdown',
     'overview.kpi',
+    'overview.trend',
     'overview.topology',
     'overview.recent',
-    'overview.trend',
     'overview.comboFlow',
   ])
 })
@@ -105,6 +105,14 @@ test('blocksFor pairs the two panels that share a row when they stay adjacent', 
   assert.deepEqual(
     blocks.map((b) => b.ids),
     [['overview.kpi'], ['overview.topology', 'overview.recent'], ['overview.trend']]
+  )
+})
+
+test('blocksFor pairs the breakdown and the traffic chart when adjacent', () => {
+  const blocks = blocksFor(['overview.kpi', 'overview.breakdown', 'overview.trend'])
+  assert.deepEqual(
+    blocks.map((b) => b.ids),
+    [['overview.kpi'], ['overview.breakdown', 'overview.trend']]
   )
 })
 
