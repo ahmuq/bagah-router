@@ -89,6 +89,8 @@ export interface ModelCaps {
   vision: boolean
   search: boolean
   reasoning: boolean
+  /** Tool / function calling. */
+  tools?: boolean
   /** Uncensored / unrestricted — accepts prompts a filtered model refuses. */
   jailbreak: boolean
   contextWindow: number
@@ -1635,6 +1637,12 @@ export const api = {
     model: string
     contextWindow: number
     maxOutput: number
+    /** Explicit capability flags; omitted fields keep the catalog's answer. */
+    vision?: boolean
+    search?: boolean
+    reasoning?: boolean
+    jailbreak?: boolean
+    tools?: boolean
   }) =>
     request<{ status: string; cleared?: boolean }>('/api/models/limits', {
       method: 'PUT',
@@ -1830,8 +1838,10 @@ export const api = {
   /** Process-local runtime numbers for the Overview health tiles. */
   /** Share links: enrollment URLs that hand a recipient one key. */
   getShareLinks: () =>
-    request<{ links: Array<{ code: string; label: string; createdAt: string; expiresAt: string; status: string; url: string; models?: string[]; rpm?: number; tpm?: number; concurrency?: number }> }>('/api/share-links'),
+    request<{ links: Array<{ code: string; kind?: string; label: string; createdAt: string; expiresAt: string; status: string; url: string; models?: string[]; rpm?: number; tpm?: number; concurrency?: number }> }>('/api/share-links'),
   createShareLink: (payload: {
+    kind?: 'enroll' | 'handoff'
+    keyId?: string
     label?: string
     expiresInHours?: number
     models?: string[]
@@ -1850,16 +1860,24 @@ export const api = {
   /** Public read for /share/<code>; no session required. */
   getPublicShareLink: (code: string) =>
     request<{
-      kind: 'enroll'
+      kind: 'enroll' | 'handoff'
       label: string
       expiresAt: string
       baseUrl: string
       models: string[]
+      modelInfo?: Record<string, { contextWindow: number; maxOutput: number }>
       rpm: number
       tpm: number
       concurrency: number
       canIssue: boolean
+      key?: string
+      keyName?: string
     }>(`/api/share-links/public/${encodeURIComponent(code)}`),
+  /** What an enrollment link's issued keys spent (recipient-scoped). */
+  getShareStats: (code: string) =>
+    request<{ keys: number; requests: number; promptTokens: number; completionTokens: number; cost: number; lastUsedAt: string }>(
+      `/api/share-links/public/${encodeURIComponent(code)}/stats`
+    ),
   /** The recipient mints its own key from the enrollment link. */
   issueShareKey: (code: string, name: string) =>
     request<{
@@ -1876,6 +1894,12 @@ export const api = {
     }>(`/api/share-links/public/${encodeURIComponent(code)}/issue`, {
       method: 'POST',
       body: JSON.stringify({ name }),
+    }),
+  getGatewaySwitch: () => request<{ paused: boolean }>('/api/gateway/switch'),
+  setGatewaySwitch: (paused: boolean) =>
+    request<{ status: string; paused: boolean }>('/api/gateway/switch', {
+      method: 'PUT',
+      body: JSON.stringify({ paused }),
     }),
   getSystemHealth: () =>
     request<{

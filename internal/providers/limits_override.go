@@ -22,9 +22,22 @@ import "sync"
 
 const limitsKeySep = "||"
 
+// capsOverride is one endpoint's operator declaration. The capability flags
+// are pointers because "not specified" and "off" are different answers: an
+// operator fixing a context window must not accidentally clear vision.
+type capsOverride struct {
+	ContextWindow int   `json:"contextWindow,omitempty"`
+	MaxOutput     int   `json:"maxOutput,omitempty"`
+	Vision        *bool `json:"vision,omitempty"`
+	Search        *bool `json:"search,omitempty"`
+	Reasoning     *bool `json:"reasoning,omitempty"`
+	Jailbreak     *bool `json:"jailbreak,omitempty"`
+	Tools         *bool `json:"tools,omitempty"`
+}
+
 var (
 	limitsOverrideMu sync.RWMutex
-	limitsOverrides  = map[string]Capabilities{}
+	limitsOverrides  = map[string]capsOverride{}
 )
 
 func limitsKey(provider, model string) string {
@@ -38,14 +51,37 @@ func limitsKey(provider, model string) string {
 // storage prefix, "cc") and its canonical alias ("claude"): the caps route
 // resolves the alias before it reads, while a dispatch may see either.
 func SetModelLimitsOverride(provider, model string, contextWindow, maxOutput int) {
+	override := capsOverride{ContextWindow: contextWindow, MaxOutput: maxOutput}
+	SetModelCapsOverride(provider, model, override)
+}
+
+// SetModelCapsOverrideFields stores the operator's declaration from plain
+// values. Nil flags mean "leave the catalog's answer"; limits of zero do too.
+func SetModelCapsOverrideFields(
+	provider, model string,
+	contextWindow, maxOutput int,
+	vision, search, reasoning, jailbreak, tools *bool,
+) {
+	SetModelCapsOverride(provider, model, capsOverride{
+		ContextWindow: contextWindow,
+		MaxOutput:     maxOutput,
+		Vision:        vision,
+		Search:        search,
+		Reasoning:     reasoning,
+		Jailbreak:     jailbreak,
+		Tools:         tools,
+	})
+}
+
+// SetModelCapsOverride stores the operator's full declaration, limits included.
+func SetModelCapsOverride(provider, model string, override capsOverride) {
 	if provider == "" || model == "" {
 		return
 	}
-	caps := Capabilities{ContextWindow: contextWindow, MaxOutput: maxOutput}
 	limitsOverrideMu.Lock()
-	limitsOverrides[limitsKey(provider, model)] = caps
+	limitsOverrides[limitsKey(provider, model)] = override
 	if canonical := ResolveAlias(provider); canonical != provider {
-		limitsOverrides[limitsKey(canonical, model)] = caps
+		limitsOverrides[limitsKey(canonical, model)] = override
 	}
 	limitsOverrideMu.Unlock()
 	// The resolved capability block is cached, so a fresh number must drop the
@@ -71,7 +107,7 @@ func ClearModelLimitsOverride(provider, model string) {
 // before it republishes the stored rows, and by tests.
 func ClearAllModelLimitsOverrides() {
 	limitsOverrideMu.Lock()
-	limitsOverrides = map[string]Capabilities{}
+	limitsOverrides = map[string]capsOverride{}
 	limitsOverrideMu.Unlock()
 	InvalidateCapabilitiesCache()
 }
@@ -81,9 +117,9 @@ func ClearAllModelLimitsOverrides() {
 // The lookup tries the provider id it was given and its canonical alias, since
 // the dashboard saves under the storage prefix it renders ("cc") while a
 // dispatch may resolve the canonical id ("claude").
-func ModelLimitsOverride(provider, model string) (Capabilities, bool) {
+func ModelLimitsOverride(provider, model string) (capsOverride, bool) {
 	if provider == "" || model == "" {
-		return Capabilities{}, false
+		return capsOverride{}, false
 	}
 	limitsOverrideMu.RLock()
 	defer limitsOverrideMu.RUnlock()
@@ -95,7 +131,7 @@ func ModelLimitsOverride(provider, model string) (Capabilities, bool) {
 			return caps, true
 		}
 	}
-	return Capabilities{}, false
+	return capsOverride{}, false
 }
 
 // applyLimitsOverride replaces the two numbers the catalog resolved. A zero in
@@ -111,5 +147,23 @@ func applyLimitsOverride(provider, model string, caps *Capabilities) {
 	}
 	if override.MaxOutput > 0 {
 		caps.MaxOutput = override.MaxOutput
+	}
+	// Flags are applied as written, including `false`: an operator who turns
+	// vision off for an endpoint means it, and a pointer is what makes that
+	// distinguishable from "not set".
+	if override.Vision != nil {
+		caps.Vision = *override.Vision
+	}
+	if override.Search != nil {
+		caps.Search = *override.Search
+	}
+	if override.Reasoning != nil {
+		caps.Reasoning = *override.Reasoning
+	}
+	if override.Jailbreak != nil {
+		caps.Jailbreak = *override.Jailbreak
+	}
+	if override.Tools != nil {
+		caps.Tools = *override.Tools
 	}
 }

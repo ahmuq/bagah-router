@@ -28,8 +28,13 @@ func modelLimitsKey(provider, model string) string {
 }
 
 type modelLimitsPayload struct {
-	ContextWindow int `json:"contextWindow"`
-	MaxOutput     int `json:"maxOutput"`
+	ContextWindow int   `json:"contextWindow"`
+	MaxOutput     int   `json:"maxOutput"`
+	Vision        *bool `json:"vision,omitempty"`
+	Search        *bool `json:"search,omitempty"`
+	Reasoning     *bool `json:"reasoning,omitempty"`
+	Jailbreak     *bool `json:"jailbreak,omitempty"`
+	Tools         *bool `json:"tools,omitempty"`
 }
 
 // HandleSetModelLimits handles PUT /api/models/limits.
@@ -75,7 +80,9 @@ func (h *DashboardHandler) HandleSetModelLimits(w http.ResponseWriter, r *http.R
 	// from one surface is invisible (or unclearable) from another.
 	keys := h.providerLimitKeys(payload.Provider)
 
-	if payload.ContextWindow == 0 && payload.MaxOutput == 0 {
+	if payload.ContextWindow == 0 && payload.MaxOutput == 0 &&
+		payload.Vision == nil && payload.Search == nil && payload.Reasoning == nil &&
+		payload.Jailbreak == nil && payload.Tools == nil {
 		for _, key := range keys {
 			if err := h.Repo.DeleteKV(modelLimitsScope, modelLimitsKey(key, payload.Model)); err != nil {
 				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
@@ -97,7 +104,11 @@ func (h *DashboardHandler) HandleSetModelLimits(w http.ResponseWriter, r *http.R
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		providers.SetModelLimitsOverride(key, payload.Model, payload.ContextWindow, payload.MaxOutput)
+		providers.SetModelCapsOverrideFields(
+			key, payload.Model,
+			payload.ContextWindow, payload.MaxOutput,
+			payload.Vision, payload.Search, payload.Reasoning, payload.Jailbreak, payload.Tools,
+		)
 	}
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -157,7 +168,11 @@ func LoadModelLimits(repo *db.Repo) {
 		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 			continue
 		}
-		providers.SetModelLimitsOverride(provider, model, payload.ContextWindow, payload.MaxOutput)
+		providers.SetModelCapsOverrideFields(
+			provider, model,
+			payload.ContextWindow, payload.MaxOutput,
+			payload.Vision, payload.Search, payload.Reasoning, payload.Jailbreak, payload.Tools,
+		)
 	}
 }
 

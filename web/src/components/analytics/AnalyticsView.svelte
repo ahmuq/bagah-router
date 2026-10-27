@@ -95,7 +95,7 @@
   let detailsError = $state('')
   // Details filter: 'all' | 'ok' | 'error'. The server filters the page (a page
   // of 20 can hide every error in the window), so a change reloads from page 1.
-  let detailsStatus = $state<'all' | 'ok' | 'error'>('all')
+  let detailsStatus = $state<string>('all')
   // Server-side sorting: the page, its total and the order all describe the
   // same query, so a sort cannot reorder only the twenty rows on screen.
   let detailsSortKey = $state('timestamp')
@@ -103,7 +103,7 @@
   // Live stream: the Requests header shows what is being served right now.
   let activeRequests = $state<ActiveRequestItem[]>([])
 
-  function setDetailsStatus(next: 'all' | 'ok' | 'error') {
+  function setDetailsStatus(next: string) {
     if (detailsStatus === next) return
     detailsStatus = next
     loadDetails(1, period)
@@ -446,7 +446,7 @@
     counts={stats.statusCounts ?? {}}
     latency={stats.latency}
     activeCount={activeRequests.length}
-    activeModels={activeRequests.map((request) => request.model)}
+    activeModels={activeRequests.map((request) => request.model).filter((m): m is string => !!m)}
     sortKey={detailsSortKey}
     sortDir={detailsSortDir}
     onSortChange={setDetailsSort}

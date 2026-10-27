@@ -326,6 +326,8 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Post("/api/vault/rotate", dashH.HandleRotateVault)
 	r.Get("/api/models/custom", dashH.HandleGetCustomModels)
 	r.Get("/api/models/caps", dashH.HandleGetModelCaps)
+	r.Get("/api/gateway/switch", dashH.HandleGetGatewaySwitch)
+	r.Put("/api/gateway/switch", dashH.HandleSetGatewaySwitch)
 	r.Get("/api/share-links", dashH.HandleListShareLinks)
 	r.Post("/api/share-links", dashH.HandleCreateShareLink)
 	r.Delete("/api/share-links/{code}", dashH.HandleRevokeShareLink)
@@ -514,6 +516,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	shareH := dashboard.NewDashboardHandler(repo)
 	r.Get("/api/share-links/public/{code}", shareH.HandlePublicShareLink)
 	r.Post("/api/share-links/public/{code}/issue", shareH.HandleIssueShareKey)
+	r.Get("/api/share-links/public/{code}/stats", shareH.HandleShareStats)
 	// Dashboard pages require the login session when requireLogin is on; the
 	// guard redirects browsers to /login (upstream dashboardGuard).
 	r.Group(func(r chi.Router) {
@@ -630,6 +633,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	guardrailSwitch := guardrails.Switch(func() bool { return repo.GetGuardrailsEnabled() })
 	var engineChatH *chat.ChatHandler
 	r.Group(func(r chi.Router) {
+		r.Use(middleware.RequireGatewayActive(repo))
 		r.Use(middleware.RequireApiKey(repo))
 		r.Use(middleware.ClientIP)
 		r.Use(middleware.RequireRateLimit(rateLimiter, defaults, repo))

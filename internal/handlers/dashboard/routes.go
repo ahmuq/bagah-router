@@ -177,6 +177,8 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// Models
 		r.Get("/models/custom", h.HandleGetCustomModels)
 		r.Get("/models/caps", h.HandleGetModelCaps)
+		r.Get("/gateway/switch", h.HandleGetGatewaySwitch)
+		r.Put("/gateway/switch", h.HandleSetGatewaySwitch)
 		r.Get("/share-links", h.HandleListShareLinks)
 		r.Post("/share-links", h.HandleCreateShareLink)
 		r.Delete("/share-links/{code}", h.HandleRevokeShareLink)
@@ -184,6 +186,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// lifecycle test can reach it through the same router.
 		r.Get("/share-links/public/{code}", h.HandlePublicShareLink)
 		r.Post("/share-links/public/{code}/issue", h.HandleIssueShareKey)
+		r.Get("/share-links/public/{code}/stats", h.HandleShareStats)
 		r.Get("/system/health", h.HandleSystemHealth)
 		r.Put("/models/limits", h.HandleSetModelLimits)
 		r.Post("/models/custom", h.HandleSaveCustomModel)

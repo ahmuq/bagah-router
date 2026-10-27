@@ -18,11 +18,21 @@
     modelName?: string
     contextWindow: number
     maxOutput: number
+    /** Current capability flags, seeded from the resolved caps. */
+    vision?: boolean
+    search?: boolean
+    reasoning?: boolean
+    jailbreak?: boolean
+    tools?: boolean
     /** True when these numbers already come from an override. */
     overridden?: boolean
     saving?: boolean
     onClose: () => void
-    onSave: (contextWindow: number, maxOutput: number) => Promise<void> | void
+    onSave: (
+      contextWindow: number,
+      maxOutput: number,
+      flags: { vision: boolean; search: boolean; reasoning: boolean; jailbreak: boolean; tools: boolean }
+    ) => Promise<void> | void
   }
 
   let {
@@ -31,6 +41,11 @@
     modelName = '',
     contextWindow,
     maxOutput,
+    vision = false,
+    search = false,
+    reasoning = false,
+    jailbreak = false,
+    tools = false,
     overridden = false,
     saving = false,
     onClose,
@@ -40,6 +55,7 @@
   let context = $state('')
   let output = $state('')
   let error = $state('')
+  let flags = $state({ vision: false, search: false, reasoning: false, jailbreak: false, tools: false })
 
   // Re-seed whenever the dialog opens for a (different) model: the same
   // component instance serves every row.
@@ -50,6 +66,7 @@
     seededFor = key
     context = contextWindow > 0 ? String(contextWindow) : ''
     output = maxOutput > 0 ? String(maxOutput) : ''
+    flags = { vision, search, reasoning, jailbreak, tools }
     error = ''
   })
 
@@ -67,7 +84,7 @@
     }
     error = ''
     try {
-      await onSave(cw, max)
+      await onSave(cw, max, { ...flags })
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     }
@@ -108,6 +125,26 @@
           aria-label="Max output in tokens"
         />
       </label>
+    </div>
+
+    <div class="flex flex-wrap gap-x-4 gap-y-1.5">
+      {#each [
+        { key: 'vision', label: 'Vision' },
+        { key: 'search', label: 'Web search' },
+        { key: 'reasoning', label: 'Reasoning' },
+        { key: 'jailbreak', label: 'Uncensored' },
+        { key: 'tools', label: 'Tools' },
+      ] as flag (flag.key)}
+        <label class="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-text-muted">
+          <input
+            type="checkbox"
+            class="size-3.5 accent-brand-500"
+            checked={flags[flag.key as keyof typeof flags]}
+            onchange={(e) => (flags = { ...flags, [flag.key]: (e.currentTarget as HTMLInputElement).checked })}
+          />
+          {flag.label}
+        </label>
+      {/each}
     </div>
 
     <p class="text-[11px] leading-relaxed text-text-muted">

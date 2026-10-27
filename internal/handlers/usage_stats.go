@@ -579,16 +579,7 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 			resp.Latency = lat
 		}
 		if counts, err := repo.UsageStatusCountsSince(r.Context(), sinceISO); err == nil {
-			folded := map[string]int64{"ok": 0, "error": 0}
-			for status, count := range counts {
-				switch status {
-				case "", "ok", "success":
-					folded["ok"] += count
-				default:
-					folded["error"] += count
-				}
-			}
-			resp.StatusCounts = folded
+			resp.StatusCounts = counts
 		}
 
 		handlerutil.WriteJSON(w, http.StatusOK, resp)
@@ -611,6 +602,9 @@ type detailListItem struct {
 	Protocol     string           `json:"protocol,omitempty"`
 	ClientIP     string           `json:"clientIp,omitempty"`
 	ClientKey    string           `json:"clientKey,omitempty"`
+	HTTPStatus   int64            `json:"httpStatus,omitempty"`
+	Stream       bool             `json:"stream"`
+	Capture      int64            `json:"capture"`
 }
 
 // HandleRequestDetails returns paged request detail objects for the Details tab.
@@ -725,6 +719,9 @@ func newDetailListItem(row db.RequestDetailListRow) detailListItem {
 		Protocol:     protocol,
 		ClientIP:     row.ClientIP,
 		ClientKey:    row.ClientKey,
+		HTTPStatus:   row.HTTPStatus,
+		Stream:       row.Stream == 1,
+		Capture:      row.Capture,
 	}
 }
 

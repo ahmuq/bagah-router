@@ -277,21 +277,26 @@
 
   // Share links: enrollment URLs that hand a recipient one key. The list is
   // loaded with the page because the card is information-first.
-  let shareLinks = $state<Array<{ code: string; label: string; expiresAt: string; status: string; url: string; models?: string[]; rpm?: number; tpm?: number; concurrency?: number }>>([])
+  let shareLinks = $state<Array<{ code: string; kind?: string; label: string; expiresAt: string; status: string; url: string; models?: string[]; rpm?: number; tpm?: number; concurrency?: number }>>([])
   let shareLabel = $state('')
   let shareHours = $state('168')
   let shareModels = $state('')
   let shareRpm = $state(0)
   let shareTpm = $state(0)
   let shareConcurrency = $state(0)
+  let shareKind = $state<'enroll' | 'handoff'>('enroll')
+  let shareKeyId = $state('')
+  let shareKeys = $state<Array<{ id: string; name: string | null; isActive: number; keyDisplay?: string }>>([])
   let shareError = $state('')
   let shareBusy = $state(false)
   let shareCopied = $state('')
 
   async function loadShareLinks() {
     try {
-      const links = await api.getShareLinks()
+      const [links, keys] = await Promise.all([api.getShareLinks(), api.getApiKeys()])
       shareLinks = links.links ?? []
+      shareKeys = (keys ?? []).filter((key) => key.isActive !== 0)
+      if (!shareKeyId && shareKeys.length > 0) shareKeyId = shareKeys[0].id
     } catch (err) {
       shareError = err instanceof Error ? err.message : String(err)
     }
@@ -308,6 +313,8 @@
         .map((m) => m.trim())
         .filter(Boolean)
       await api.createShareLink({
+        kind: shareKind,
+        keyId: shareKind === 'handoff' ? shareKeyId : undefined,
         label: shareLabel.trim(),
         expiresInHours: Number.isFinite(hours) ? hours : 168,
         models,
@@ -2128,6 +2135,34 @@
       </p>
 
       <div class="flex flex-wrap items-end gap-2">
+        <label class="flex w-[140px] flex-col gap-1">
+          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Kind</span>
+          <select
+            bind:value={shareKind}
+            class="h-8 w-full cursor-pointer rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
+            aria-label="Share link kind"
+          >
+            <option value="enroll">Enrollment</option>
+            <option value="handoff">Handoff</option>
+          </select>
+        </label>
+        {#if shareKind === 'handoff'}
+          <label class="flex min-w-[180px] flex-1 flex-col gap-1">
+            <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Key to reveal</span>
+            <select
+              bind:value={shareKeyId}
+              class="h-8 w-full cursor-pointer rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
+              aria-label="Key to reveal"
+            >
+              {#if shareKeys.length === 0}
+                <option value="">No active keys</option>
+              {/if}
+              {#each shareKeys as key (key.id)}
+                <option value={key.id}>{key.name || key.keyDisplay || key.id}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
         <label class="flex w-[180px] flex-col gap-1">
           <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Label (optional)</span>
           <input
@@ -2199,7 +2234,10 @@
           {#each shareLinks as link (link.code)}
             <div class="flex flex-wrap items-center gap-2 rounded-[9px] border border-border-subtle bg-surface-2 px-3 py-2">
               <span class="min-w-0 flex-1">
-                <span class="block truncate text-[12px] font-semibold text-text-main">{link.label || 'Unlabelled link'}</span>
+                <span class="block truncate text-[12px] font-semibold text-text-main">
+                  {link.label || 'Unlabelled link'}
+                  <span class="ml-1 rounded-[4px] bg-surface-3 px-1 py-0.5 font-code text-[9px] font-semibold uppercase text-text-muted">{link.kind ?? 'enroll'}</span>
+                </span>
                 <span class="block truncate font-code text-[10px] text-text-subtle">
                   {link.models?.length ? link.models.join(', ') : 'all models'} ·
                   {link.rpm ?? 0}/{link.tpm ?? 0}/{link.concurrency ?? 0} ·

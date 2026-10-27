@@ -628,6 +628,31 @@ func (r *Repo) SetGuardrailsEnabled(enabled bool) error {
 	return r.UpdateSettingsRaw(map[string]any{"guardrailsEnabled": enabled})
 }
 
+// GetGatewayPaused reports the global invoke switch: when true the gateway
+// refuses every /v1 request with 503 without touching any stored credential.
+//
+// Read on the request path, so the middleware caches it briefly; the flag is
+// one settings entry and the operator toggles it from the dashboard.
+func (r *Repo) GetGatewayPaused() bool {
+	raw, err := r.GetSettingsRaw()
+	if err != nil || raw == nil {
+		return false
+	}
+	switch v := raw["gatewayPaused"].(type) {
+	case bool:
+		return v
+	case string:
+		return v == "true" || v == "1"
+	default:
+		return false
+	}
+}
+
+// SetGatewayPaused stores the global invoke switch.
+func (r *Repo) SetGatewayPaused(paused bool) error {
+	return r.UpdateSettingsRaw(map[string]any{"gatewayPaused": paused})
+}
+
 // RateLimitDefaults is the operator's fallback for keys that set no limit of
 // their own.
 //

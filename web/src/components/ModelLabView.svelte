@@ -1,20 +1,17 @@
 <script lang="ts">
-  import Icon from '../lib/ui/Icon.svelte'
   /**
-   * Model Lab — send one prompt through the gateway and read the answer.
+   * Model Lab — a streaming chat against a routed model.
    *
-   * This is the fastest way to answer "is this provider actually serving?" from
-   * inside the console: the request goes through the same `/v1/chat/completions`
-   * route a client uses, so a model that answers here is a model that answers.
-   *
-   * The catalog comes from `/v1/models` with the operator's own key. Without a
-   * key the lab cannot call the gateway at all, so it says so and links to the
-   * page that creates one instead of failing with a 401 on Send.
+   * The request goes through the same `/v1/chat/completions` route a client
+   * uses, so a model that answers here is a model that answers. Conversations
+   * are kept in localStorage (bounded), because a lab is where an operator
+   * compares the same prompt across providers and wants the previous turns.
    */
   import { onMount } from 'svelte'
   import { api as client, getStoredAPIKey } from '../api/client'
   import Card from '../lib/ui/Card.svelte'
   import Button from '../lib/ui/Button.svelte'
+  import Icon from '../lib/ui/Icon.svelte'
   import { fmtTokens } from '../lib/compactNumber'
   import type { ActiveTab } from '../lib/router'
 
@@ -26,8 +23,22 @@
 
   interface ModelRow {
     id: string
-    ownedBy?: string
   }
+  interface Message {
+    role: 'user' | 'assistant'
+    content: string
+  }
+  interface Session {
+    id: string
+    name: string
+    model: string
+    messages: Message[]
+    updatedAt: number
+  }
+
+  const STORAGE_KEY = '9router-model-lab-sessions'
+  const MAX_SESSIONS = 20
+  const MAX_MESSAGES = 100
 
   let apiKey = $state('')
   let models = $state<ModelRow[]>([])
@@ -36,29 +47,89 @@
   let creatingKey = $state(false)
 
   let selectedModel = $state('')
-  let systemPrompt = $state('')
-  let userPrompt = $state('')
   let temperature = $state('0.7')
   let maxTokens = $state('1024')
+  let input = $state('')
+
+  let sessions = $state<Session[]>([])
+  let currentId = $state('')
+  const current = $derived(sessions.find((s) => s.id === currentId) ?? null)
+  const messages = $derived(current?.messages ?? [])
 
   let sending = $state(false)
-  let answer = $state('')
+  let abort: AbortController | null = null
   let error = $state('')
-  let elapsedMs = $state(0)
-  let usage = $state<{ prompt?: number; completion?: number } | null>(null)
+  let lastRun = $state<{ ms: number; ttft: number; tokens: number; tps: number } | null>(null)
 
-  const tps = $derived.by(() => {
-    if (!usage?.completion || elapsedMs <= 0) return 0
-    return Math.round((usage.completion / (elapsedMs / 1000)) * 10) / 10
-  })
+  function newId(): string {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  }
+
+  function persist() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions))
+    } catch {
+      // Private mode or quota: the session still lives in memory.
+    }
+  }
+
+  function newSession(model = selectedModel): Session {
+    const session: Session = {
+      id: newId(),
+      name: 'New chat',
+      model,
+      messages: [],
+      updatedAt: Date.now(),
+    }
+    sessions = [session, ...sessions].slice(0, MAX_SESSIONS)
+    currentId = session.id
+    persist()
+    return session
+  }
+
+  function currentOrNew(): Session {
+    return current ?? newSession()
+  }
+
+  function selectSession(id: string) {
+    currentId = id
+    const session = sessions.find((s) => s.id === id)
+    if (session?.model) selectedModel = session.model
+    lastRun = null
+    error = ''
+  }
+
+  function deleteSession(id: string) {
+    sessions = sessions.filter((s) => s.id !== id)
+    if (currentId === id) {
+      currentId = sessions[0]?.id ?? ''
+      if (!currentId) newSession()
+    }
+    persist()
+  }
+
+  function updateCurrent(patch: Partial<Session>) {
+    sessions = sessions.map((s) => (s.id === currentId ? { ...s, ...patch, updatedAt: Date.now() } : s))
+    persist()
+  }
 
   onMount(() => {
     apiKey = getStoredAPIKey()
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY)
+      const parsed = raw ? (JSON.parse(raw) as Session[]) : []
+      sessions = Array.isArray(parsed) ? parsed.filter((s) => s && s.id && Array.isArray(s.messages)) : []
+    } catch {
+      sessions = []
+    }
+    if (sessions.length === 0) newSession()
+    else {
+      currentId = sessions[0].id
+      selectedModel = sessions[0].model || ''
+    }
     if (apiKey) void loadModels()
   })
 
-  // Explicit, because it writes a real key to the operator's key list. The name
-  // says where it came from, so a key found later in the table is not a mystery.
   async function createLabKey() {
     creatingKey = true
     error = ''
@@ -79,17 +150,12 @@
     loadingModels = true
     modelsError = ''
     try {
-      const res = await fetch('/v1/models', {
-        headers: { Authorization: `Bearer ${apiKey}` },
-      })
-      if (!res.ok) {
-        const detail = await res.text().catch(() => '')
-        throw new Error(detail || `HTTP ${res.status}`)
-      }
-      const body = (await res.json()) as { data?: Array<{ id?: string; owned_by?: string }> }
+      const res = await fetch('/v1/models', { headers: { Authorization: `Bearer ${apiKey}` } })
+      if (!res.ok) throw new Error((await res.text().catch(() => '')) || `HTTP ${res.status}`)
+      const body = (await res.json()) as { data?: Array<{ id?: string }> }
       models = (body.data ?? [])
-        .filter((m): m is { id: string; owned_by?: string } => typeof m.id === 'string')
-        .map((m) => ({ id: m.id, ownedBy: m.owned_by }))
+        .filter((m): m is { id: string } => typeof m.id === 'string')
+        .map((m) => ({ id: m.id }))
         .sort((a, b) => a.id.localeCompare(b.id))
       if (!selectedModel && models.length > 0) selectedModel = models[0].id
     } catch (err) {
@@ -100,21 +166,32 @@
   }
 
   async function send() {
-    if (!selectedModel || !userPrompt.trim() || sending) return
-    sending = true
+    const text = input.trim()
+    if (!text || !selectedModel || sending) return
+    const session = currentOrNew()
+    const userMessage: Message = { role: 'user', content: text }
+    const assistantMessage: Message = { role: 'assistant', content: '' }
+    const history = [...session.messages, userMessage].slice(-MAX_MESSAGES)
+    updateCurrent({
+      model: selectedModel,
+      name: session.messages.length === 0 ? text.slice(0, 40) : session.name,
+      messages: [...history, assistantMessage],
+    })
+    input = ''
     error = ''
-    answer = ''
-    usage = null
-    elapsedMs = 0
+    sending = true
+    lastRun = null
+    abort = new AbortController()
     const started = performance.now()
+    let firstTokenAt = 0
+    let completionTokens = 0
+
     try {
-      const messages: Array<{ role: string; content: string }> = []
-      if (systemPrompt.trim()) messages.push({ role: 'system', content: systemPrompt.trim() })
-      messages.push({ role: 'user', content: userPrompt })
       const body: Record<string, unknown> = {
         model: selectedModel,
-        messages,
-        stream: false,
+        messages: history,
+        stream: true,
+        stream_options: { include_usage: true },
       }
       const temp = Number(temperature)
       if (Number.isFinite(temp) && temp >= 0) body.temperature = temp
@@ -125,162 +202,205 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify(body),
+        signal: abort.signal,
       })
-      elapsedMs = Math.round(performance.now() - started)
-      const text = await res.text()
-      if (!res.ok) {
-        throw new Error(text || `HTTP ${res.status}`)
-      }
-      let parsed: any = null
-      try {
-        parsed = JSON.parse(text)
-      } catch {
-        throw new Error(`The gateway answered with non-JSON: ${text.slice(0, 200)}`)
-      }
-      const choice = parsed?.choices?.[0]?.message?.content
-      answer = typeof choice === 'string' ? choice : JSON.stringify(parsed, null, 2)
-      if (parsed?.usage) {
-        usage = {
-          prompt: parsed.usage.prompt_tokens,
-          completion: parsed.usage.completion_tokens,
+      if (!res.ok) throw new Error((await res.text().catch(() => '')) || `HTTP ${res.status}`)
+      const reader = res.body?.getReader()
+      if (!reader) throw new Error('The gateway returned no stream body.')
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let answer = ''
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith('data:')) continue
+          const payload = trimmed.slice(5).trim()
+          if (payload === '[DONE]') continue
+          let chunk: any
+          try {
+            chunk = JSON.parse(payload)
+          } catch {
+            continue
+          }
+          const delta = chunk?.choices?.[0]?.delta?.content
+          if (typeof delta === 'string' && delta.length > 0) {
+            if (firstTokenAt === 0) firstTokenAt = performance.now()
+            answer += delta
+            updateCurrent({
+              messages: [...history, { role: 'assistant', content: answer }],
+            })
+          }
+          if (chunk?.usage?.completion_tokens) completionTokens = chunk.usage.completion_tokens
         }
       }
+      if (completionTokens === 0) completionTokens = Math.ceil(answer.length / 4)
+      const elapsed = Math.round(performance.now() - started)
+      lastRun = {
+        ms: elapsed,
+        ttft: firstTokenAt > 0 ? Math.round(firstTokenAt - started) : 0,
+        tokens: completionTokens,
+        tps: elapsed > 0 ? Math.round((completionTokens / (elapsed / 1000)) * 10) / 10 : 0,
+      }
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err)
+      if ((err as Error)?.name === 'AbortError') {
+        error = 'Stopped.'
+      } else {
+        error = err instanceof Error ? err.message : String(err)
+      }
+      // Drop the empty assistant bubble a failed turn left behind.
+      const latest = sessions.find((s) => s.id === currentId)
+      if (latest && latest.messages.at(-1)?.role === 'assistant' && !latest.messages.at(-1)?.content) {
+        updateCurrent({ messages: latest.messages.slice(0, -1) })
+      }
     } finally {
       sending = false
+      abort = null
     }
   }
 
-  function copyAnswer() {
-    if (answer) void navigator.clipboard?.writeText(answer)
+  function stop() {
+    abort?.abort()
+  }
+
+  function copyConversation() {
+    const text = messages.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join('\n\n')
+    void navigator.clipboard?.writeText(text)
   }
 </script>
 
-<div class="flex min-w-0 flex-col gap-3">
-  <Card title="Model Lab" subtitle="One prompt through /v1/chat/completions, against a routed model" padding="md">
+<div class="flex min-w-0 flex-col gap-3 lg:flex-row">
+  <Card title="Sessions" subtitle="Local to this browser" padding="md" class="lg:w-64 lg:shrink-0">
     {#snippet icon()}
-      <Icon name="science" size={17} />
+      <Icon name="history" size={17} />
     {/snippet}
-
-    {#if !apiKey}
-      <div class="flex flex-col gap-2 rounded-[10px] border border-warning/30 bg-warning/10 px-3 py-2.5 text-[12px] text-text-main">
-        <p>
-          The lab calls the gateway with one of your own API keys, and this browser has
-          none stored. Create a key on the Endpoint page, then run a request through it there once.
-        </p>
-        <div class="flex flex-wrap gap-2">
-          <Button variant="primary" size="sm" onclick={createLabKey} loading={creatingKey}>
-            Create a Model Lab key
-          </Button>
-          <Button variant="secondary" size="sm" onclick={() => onNavigate('endpoint')}>Open Endpoint</Button>
+    <div class="flex flex-col gap-2">
+      <Button variant="secondary" size="sm" onclick={() => newSession()}>
+        <Icon name="add" size={14} /> New chat
+      </Button>
+      {#if sessions.length === 0}
+        <p class="py-4 text-center text-[11px] text-text-muted">No conversations yet.</p>
+      {:else}
+        <div class="flex max-h-[420px] flex-col gap-1 overflow-y-auto">
+          {#each sessions as session (session.id)}
+            <div class="flex items-center gap-1 rounded-[7px] border {session.id === currentId
+              ? 'border-border bg-surface-3'
+              : 'border-transparent hover:bg-surface-2'}">
+              <button
+                type="button"
+                onclick={() => selectSession(session.id)}
+                class="min-w-0 flex-1 cursor-pointer px-2 py-1.5 text-left"
+              >
+                <span class="block truncate text-[11px] font-semibold text-text-main">{session.name}</span>
+                <span class="block truncate font-code text-[9px] text-text-subtle">{session.model || 'no model'}</span>
+              </button>
+              <button
+                type="button"
+                onclick={() => deleteSession(session.id)}
+                class="shrink-0 cursor-pointer p-1 text-text-subtle hover:text-danger"
+                aria-label="Delete chat"
+              >
+                <Icon name="delete" size={13} />
+              </button>
+            </div>
+          {/each}
         </div>
-        {#if error}
-          <p class="text-[11px] text-danger" role="alert">{error}</p>
-        {/if}
-      </div>
-    {:else}
-      <div class="flex flex-wrap items-end gap-2">
-        <label class="flex min-w-[220px] flex-1 flex-col gap-1">
-          <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Model</span>
-          <select
-            bind:value={selectedModel}
-            class="h-8 w-full cursor-pointer rounded-[9px] border border-border-subtle bg-surface-2 px-2 font-code text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
-            aria-label="Model"
-          >
-            {#if models.length === 0}
-              <option value="">{loadingModels ? 'Loading models…' : 'No models published'}</option>
-            {/if}
-            {#each models as model (model.id)}
-              <option value={model.id}>{model.id}</option>
-            {/each}
-          </select>
-        </label>
-        <label class="flex w-[92px] flex-col gap-1">
-          <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Temp</span>
-          <input
-            type="text"
-            inputmode="decimal"
-            bind:value={temperature}
-            class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 font-code text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none"
-            aria-label="Temperature"
-          />
-        </label>
-        <label class="flex w-[110px] flex-col gap-1">
-          <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Max tokens</span>
-          <input
-            type="text"
-            inputmode="numeric"
-            bind:value={maxTokens}
-            class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 font-code text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none"
-            aria-label="Max tokens"
-          />
-        </label>
-        <Button variant="secondary" size="sm" onclick={loadModels} loading={loadingModels}>Refresh models</Button>
-      </div>
-
-      {#if modelsError}
-        <p class="mt-2 text-[11px] text-danger" role="alert">Could not list models: {modelsError}</p>
       {/if}
+    </div>
+  </Card>
 
-      <div class="mt-3 grid gap-2 lg:grid-cols-2">
-        <label class="flex flex-col gap-1">
-          <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">System prompt (optional)</span>
+  <div class="flex min-w-0 flex-1 flex-col gap-3">
+    <Card title="Model Lab" subtitle="Streaming chat through /v1/chat/completions" padding="md">
+      {#snippet icon()}
+        <Icon name="science" size={17} />
+      {/snippet}
+
+      {#if !apiKey}
+        <div class="flex flex-col gap-2 rounded-[10px] border border-warning/30 bg-warning/10 px-3 py-2.5 text-[12px] text-text-main">
+          <p>The lab calls the gateway with one of your own API keys, and this browser has none stored.</p>
+          <div class="flex flex-wrap gap-2">
+            <Button variant="primary" size="sm" onclick={createLabKey} loading={creatingKey}>Create a Model Lab key</Button>
+            <Button variant="secondary" size="sm" onclick={() => onNavigate('endpoint')}>Open Endpoint</Button>
+          </div>
+          {#if error}<p class="text-[11px] text-danger" role="alert">{error}</p>{/if}
+        </div>
+      {:else}
+        <div class="flex flex-wrap items-end gap-2">
+          <label class="flex min-w-[220px] flex-1 flex-col gap-1">
+            <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Model</span>
+            <select
+              bind:value={selectedModel}
+              class="h-8 w-full cursor-pointer rounded-[9px] border border-border-subtle bg-surface-2 px-2 font-code text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
+              aria-label="Model"
+            >
+              {#if models.length === 0}
+                <option value="">{loadingModels ? 'Loading models…' : 'No models published'}</option>
+              {/if}
+              {#each models as model (model.id)}
+                <option value={model.id}>{model.id}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="flex w-[80px] flex-col gap-1">
+            <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Temp</span>
+            <input type="text" inputmode="decimal" bind:value={temperature} class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 font-code text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none" aria-label="Temperature" />
+          </label>
+          <label class="flex w-[100px] flex-col gap-1">
+            <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Max tokens</span>
+            <input type="text" inputmode="numeric" bind:value={maxTokens} class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 font-code text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none" aria-label="Max tokens" />
+          </label>
+          <Button variant="secondary" size="sm" onclick={loadModels} loading={loadingModels}>Refresh</Button>
+        </div>
+
+        {#if modelsError}<p class="mt-2 text-[11px] text-danger" role="alert">Could not list models: {modelsError}</p>{/if}
+
+        <div class="mt-3 flex max-h-[440px] min-h-[220px] flex-col gap-2 overflow-y-auto rounded-[10px] border border-border-subtle bg-surface-2 p-2.5">
+          {#if messages.length === 0}
+            <p class="m-auto text-center text-[12px] text-text-muted">Ask the selected model something.</p>
+          {:else}
+            {#each messages as message, index (index)}
+              <div class="flex {message.role === 'user' ? 'justify-end' : 'justify-start'}">
+                <div class="max-w-[85%] rounded-[10px] px-3 py-2 text-[12px] leading-relaxed whitespace-pre-wrap break-words {message.role === 'user'
+                  ? 'bg-accent text-accent-fg'
+                  : 'border border-border-subtle bg-surface text-text-main'}">
+                  {message.content || (sending && index === messages.length - 1 ? '…' : '')}
+                </div>
+              </div>
+            {/each}
+          {/if}
+        </div>
+
+        <div class="mt-2 flex flex-col gap-2">
           <textarea
-            bind:value={systemPrompt}
+            bind:value={input}
             rows="3"
-            placeholder="You are a concise assistant."
-            class="w-full resize-y rounded-[9px] border border-border-subtle bg-surface-2 px-2.5 py-2 text-[12px] text-text-main placeholder:text-text-subtle/70 focus:border-brand-500/60 focus:outline-none"
-          ></textarea>
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Prompt</span>
-          <textarea
-            bind:value={userPrompt}
-            rows="3"
-            placeholder="Say hello in one sentence."
+            placeholder="Send a message… (⌘/Ctrl + Enter)"
             class="w-full resize-y rounded-[9px] border border-border-subtle bg-surface-2 px-2.5 py-2 text-[12px] text-text-main placeholder:text-text-subtle/70 focus:border-brand-500/60 focus:outline-none"
             onkeydown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send()
             }}
           ></textarea>
-        </label>
-      </div>
-
-      <div class="mt-2 flex flex-wrap items-center gap-2">
-        <Button variant="primary" size="sm" onclick={send} loading={sending} disabled={!selectedModel || !userPrompt.trim()}>
-          Send prompt
-        </Button>
-        <span class="text-[11px] text-text-muted">⌘/Ctrl + Enter sends. One request, no streaming.</span>
-        {#if elapsedMs > 0}
-          <span class="ml-auto font-code text-[11px] tabular-nums text-text-muted">
-            {elapsedMs}ms
-            {#if usage?.completion}{fmtTokens(usage.completion)} out · {tps} tok/s{/if}
-          </span>
-        {/if}
-      </div>
-
-      {#if error}
-        <div class="mt-3 rounded-[10px] border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger" role="alert">
-          <p class="break-words">{error}</p>
-        </div>
-      {/if}
-
-      {#if answer}
-        <div class="mt-3 rounded-[10px] border border-border-subtle bg-surface-2">
-          <div class="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
-            <span class="font-code text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Response</span>
-            <button
-              type="button"
-              onclick={copyAnswer}
-              class="cursor-pointer rounded-[5px] px-1.5 py-0.5 text-[10px] font-semibold text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main"
-            >
-              Copy
-            </button>
+          <div class="flex flex-wrap items-center gap-2">
+            {#if sending}
+              <Button variant="secondary" size="sm" onclick={stop}>Stop</Button>
+            {:else}
+              <Button variant="primary" size="sm" onclick={send} disabled={!selectedModel || !input.trim()}>Send</Button>
+            {/if}
+            <Button variant="ghost" size="sm" onclick={copyConversation} disabled={messages.length === 0}>Copy chat</Button>
+            {#if lastRun}
+              <span class="ml-auto font-code text-[11px] tabular-nums text-text-muted">
+                TTFT {lastRun.ttft}ms · {lastRun.ms}ms · {fmtTokens(lastRun.tokens)} out · {lastRun.tps} tok/s
+              </span>
+            {/if}
           </div>
-          <pre class="max-h-[420px] overflow-auto whitespace-pre-wrap break-words px-3 py-2.5 font-body text-[12px] leading-relaxed text-text-main">{answer}</pre>
+          {#if error}<p class="text-[11px] text-danger" role="alert">{error}</p>{/if}
         </div>
       {/if}
-    {/if}
-  </Card>
+    </Card>
+  </div>
 </div>

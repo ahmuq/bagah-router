@@ -116,6 +116,8 @@ func (h *ChatHandler) LogFailure(
 	if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil {
 		failureClientKey = maskAPIKey(caller.Key)
 	}
+	failureStream := requestIsStreaming(requestBody)
+	failureCapture := captureStages(extractRequestMessages(requestBody), responseContent)
 	reqData, marshalErr := json.Marshal(map[string]any{
 		"id":             reqID,
 		"provider":       info.Provider,
@@ -130,6 +132,9 @@ func (h *ChatHandler) LogFailure(
 		"protocol":       info.Protocol,
 		"cacheSource":    info.CacheSource,
 		"status":         "error",
+		"httpStatus":     statusCode,
+		"stream":         failureStream,
+		"capture":        failureCapture,
 		"clientKey":      failureClientKey,
 		"clientIp":       middleware.ClientIPFromContext(ctx),
 		"timestamp":      now.Format("2006-01-02T15:04:05.000Z"),
@@ -157,6 +162,22 @@ func (h *ChatHandler) LogFailure(
 		); insertErr != nil {
 			log.Error("usage", "insert failed request detail failed", "error", insertErr)
 		}
+	}
+
+	// A failed request is still a request the window should count: without this
+	// row the usage ledger only ever saw successes, so the dashboard's status
+	// chips and its request total described a gateway that never failed.
+	tokensJSON, _ := json.Marshal(tokens)
+	failureMeta := fmt.Sprintf(
+		`{"provider":%q,"model":%q,"connectionId":%q,"clientIp":%q,"httpStatus":%d,"stream":%t,"capture":%d}`,
+		info.Provider, info.Model, info.ConnectionID, middleware.ClientIPFromContext(ctx),
+		statusCode, failureStream, failureCapture,
+	)
+	if err := h.Repo.InsertUsageHistory(
+		info.Provider, info.Model, info.ConnectionID, maskAPIKey(info.APIKey), info.Endpoint,
+		0, 0, 0, "error", 0, failureMeta, string(tokensJSON), failureClientKey,
+	); err != nil {
+		log.Error("usage", "insert failed request usage failed", "error", err)
 	}
 
 	observ.RecordRequest(info.Provider, info.Model, info.Endpoint, statusCode)
@@ -260,9 +281,14 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	// is resolved once in the transport (middleware.ClientIP) and read here:
 	// after a stream has been copied out, the *http.Request is gone.
 	clientIP := middleware.ClientIPFromContext(ctx)
+	// What the client received, and which payload stages this row kept: the
+	// usage table filters by HTTP code and shows the capture icons, and both
+	// have to be written here because after the stream only the row remains.
+	stream := requestIsStreaming(requestBody)
+	capture := captureStages(extractRequestMessages(requestBody), respContent)
 	metaJSON := fmt.Sprintf(
-		`{"provider":%q,"model":%q,"connectionId":%q,"clientIp":%q}`,
-		info.Provider, info.Model, info.ConnectionID, clientIP,
+		`{"provider":%q,"model":%q,"connectionId":%q,"clientIp":%q,"httpStatus":%d,"stream":%t,"capture":%d}`,
+		info.Provider, info.Model, info.ConnectionID, clientIP, http.StatusOK, stream, capture,
 	)
 
 	usageKVs := []any{
@@ -373,6 +399,9 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		"protocol":       info.Protocol,
 		"cacheSource":    info.CacheSource,
 		"status":         "success",
+		"httpStatus":     http.StatusOK,
+		"stream":         stream,
+		"capture":        capture,
 		"clientKey":      clientKey,
 		"clientIp":       clientIP,
 		"timestamp":      now.Format("2006-01-02T15:04:05.000Z"),
@@ -703,4 +732,39 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig, savedTokens int) string
 		return "ponytail"
 	}
 	return "rtk"
+}
+
+// requestIsStreaming reads the client's `stream` flag out of the body the
+// gateway accepted. The row keeps it because "was this a stream?" is a column
+// in the usage table, and the request itself is gone by the time the row is written.
+func requestIsStreaming(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	var probe struct {
+		Stream bool `json:"stream"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return false
+	}
+	return probe.Stream
+}
+
+// capture stage bits stored on a row: what the dashboard's icons report was
+// kept. Tokens are always captured (they are counted, not stored verbatim).
+const (
+	captureRequest  = 1
+	captureResponse = 2
+	captureTokens   = 4
+)
+
+func captureStages(messages []map[string]string, response string) int {
+	stages := captureTokens
+	if len(messages) > 0 {
+		stages |= captureRequest
+	}
+	if strings.TrimSpace(response) != "" {
+		stages |= captureResponse
+	}
+	return stages
 }

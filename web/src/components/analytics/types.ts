@@ -78,6 +78,11 @@ export interface RequestDetailItem {
   /** Caller identity recorded with the request (masked where shown). */
   clientKey?: string
   clientIp?: string
+  /** Code the client received, and how the turn was delivered. */
+  httpStatus?: number
+  stream?: boolean
+  /** Bitset of kept payload stages: 1 request, 2 response, 4 tokens. */
+  capture?: number
   cost?: number
   error?: string
   latency?: {

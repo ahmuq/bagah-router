@@ -12,6 +12,7 @@
   import { api, type Combo, type DatabaseStats, type ProviderConnection, type ProviderNode, type SystemVersionInfo } from '../api/client'
   import Card from '../lib/ui/Card.svelte'
   import StatCard from '../lib/ui/StatCard.svelte'
+  import Toggle from '../lib/ui/Toggle.svelte'
   import { fmtTokens } from '../lib/compactNumber'
   import { costIn } from '../lib/currency.svelte'
   import type { ActiveTab } from '../lib/router'
@@ -41,6 +42,23 @@
   let usage = $state<UsageSnapshot>({})
   let dbStats = $state<DatabaseStats | null>(null)
   let failed = $state(false)
+  let paused = $state(false)
+  let pausing = $state(false)
+
+  async function togglePaused(next: boolean) {
+    if (pausing) return
+    pausing = true
+    const previous = paused
+    paused = next
+    try {
+      const res = await api.setGatewaySwitch(next)
+      paused = res.paused
+    } catch {
+      paused = previous
+    } finally {
+      pausing = false
+    }
+  }
 
   const connected = $derived(connections.filter((c) => c.isActive !== 0).length)
   const providerCount = $derived(new Set(connections.map((c) => c.provider)).size + providerNodes.length)
@@ -59,15 +77,17 @@
   const maxProviderRequests = $derived(providerRows.reduce((max, row) => Math.max(max, row.requests), 1))
 
   async function load() {
-    const [versionResult, usageResult, dbResult] = await Promise.allSettled([
+    const [versionResult, usageResult, dbResult, switchResult] = await Promise.allSettled([
       api.getSystemVersion(),
       api.getUsageStats('today'),
       api.getDatabaseStats(),
+      api.getGatewaySwitch(),
     ])
     if (versionResult.status === 'fulfilled') version = versionResult.value
     if (usageResult.status === 'fulfilled') usage = usageResult.value as UsageSnapshot
     if (dbResult.status === 'fulfilled') dbStats = dbResult.value
-    failed = [versionResult, usageResult, dbResult].every((r) => r.status === 'rejected')
+    if (switchResult.status === 'fulfilled') paused = switchResult.value.paused
+    failed = [versionResult, usageResult, dbResult, switchResult].every((r) => r.status === 'rejected')
   }
 
   let timer: ReturnType<typeof setInterval> | null = null
@@ -122,6 +142,28 @@
         detail="Requests being served right now"
         tone={inFlight > 0 ? 'success' : 'accent'}
       />
+    </div>
+  </Card>
+
+  <Card title="Invoke switch" subtitle="Stop every /v1 request without deleting anything" padding="md">
+    {#snippet icon()}
+      <Icon name="power_off" size={17} />
+    {/snippet}
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-0">
+        <p class="text-[12px] font-semibold text-text-main">{paused ? 'Gateway paused' : 'Gateway accepting requests'}</p>
+        <p class="mt-0.5 text-[11px] text-text-muted">
+          {#if paused}
+            Every client receives 503 <code class="font-code">gateway_paused</code>. Keys, connections and combos stay configured; flip it back to resume.
+          {:else}
+            Pausing refuses new traffic at the door; in-flight responses finish normally.
+          {/if}
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        {#if pausing}<Icon name="progress_activity" size={14} class="animate-spin text-text-muted" />{/if}
+        <Toggle checked={paused} label="Pause the gateway" onChange={togglePaused} />
+      </div>
     </div>
   </Card>
 

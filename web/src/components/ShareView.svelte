@@ -19,15 +19,18 @@
   let { code }: Props = $props()
 
   interface Policy {
-    kind: 'enroll'
+    kind: 'enroll' | 'handoff'
     label: string
     expiresAt: string
     baseUrl: string
     models: string[]
+    modelInfo?: Record<string, { contextWindow: number; maxOutput: number }>
     rpm: number
     tpm: number
     concurrency: number
     canIssue: boolean
+    key?: string
+    keyName?: string
   }
 
   interface Issued {
@@ -52,6 +55,22 @@
   let copied = $state<'key' | 'curl' | 'base' | ''>('')
   let testing = $state(false)
   let testResult = $state<{ ok: boolean; message: string } | null>(null)
+  let stats = $state<{ keys: number; requests: number; promptTokens: number; completionTokens: number; cost: number; lastUsedAt: string } | null>(null)
+
+  async function loadStats() {
+    try {
+      stats = await api.getShareStats(code)
+    } catch {
+      stats = null
+    }
+  }
+
+  function modelLimit(model: string, field: 'contextWindow' | 'maxOutput'): string {
+    const info = policy?.modelInfo?.[model]
+    const value = info?.[field] ?? 0
+    if (!value) return 'n/a'
+    return value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1)}M` : `${Math.round(value / 1000)}k`
+  }
 
   const errorCopy: Record<string, string> = {
     link_not_found: 'This share link does not exist. Ask whoever sent it for a new one.',
@@ -74,6 +93,19 @@
   onMount(async () => {
     try {
       policy = await api.getPublicShareLink(code)
+      await loadStats()
+      if (policy.kind === 'handoff' && policy.key) {
+        issued = {
+          key: policy.key,
+          name: policy.keyName ?? 'Existing key',
+          baseUrl: policy.baseUrl,
+          models: policy.models,
+          rpm: policy.rpm,
+          tpm: policy.tpm,
+          concurrency: policy.concurrency,
+          expiresAt: policy.expiresAt,
+        }
+      }
     } catch (err) {
       error = describe(err)
     } finally {
@@ -88,6 +120,7 @@
     try {
       issued = await api.issueShareKey(code, name.trim())
       revealed = true
+      await loadStats()
     } catch (err) {
       error = describe(err)
     } finally {
@@ -165,8 +198,27 @@
     {:else if issued}
       <div class="mt-4 space-y-3 text-[12px]">
         <p class="rounded-[10px] border border-success/30 bg-success/10 px-3 py-2 text-success">
-          Your key was created. Copy it now — the dashboard can reveal it later, but this page will not.
+          {policy.kind === 'handoff'
+            ? 'This link reveals an existing key. Treat it as the credential it is.'
+            : 'Your key was created. Copy it now — the dashboard can reveal it later, but this page will not.'}
         </p>
+
+        {#if stats}
+          <div class="grid grid-cols-3 gap-2">
+            <div class="rounded-[9px] border border-border-subtle bg-surface-2 p-2">
+              <p class="text-[9px] font-bold uppercase tracking-[0.08em] text-text-subtle">Requests</p>
+              <p class="font-code text-[12px] font-semibold tabular-nums">{stats.requests}</p>
+            </div>
+            <div class="rounded-[9px] border border-border-subtle bg-surface-2 p-2">
+              <p class="text-[9px] font-bold uppercase tracking-[0.08em] text-text-subtle">Tokens</p>
+              <p class="font-code text-[12px] font-semibold tabular-nums">{stats.promptTokens + stats.completionTokens}</p>
+            </div>
+            <div class="rounded-[9px] border border-border-subtle bg-surface-2 p-2">
+              <p class="text-[9px] font-bold uppercase tracking-[0.08em] text-text-subtle">Keys issued</p>
+              <p class="font-code text-[12px] font-semibold tabular-nums">{stats.keys}</p>
+            </div>
+          </div>
+        {/if}
 
         <div>
           <p class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">API key · {issued.name}</p>
@@ -233,7 +285,7 @@
           <ul class="mt-1.5 space-y-1 text-[11px] text-text-muted">
             <li>
               <span class="text-text-main">Models:</span>
-              {activeModels.length > 0 ? activeModels.join(', ') : 'every model'}
+              {activeModels.length > 0 ? `${activeModels.length} granted` : 'every model'}
             </li>
             <li>
               <span class="text-text-main">Limits:</span>
@@ -244,6 +296,22 @@
             <li><span class="text-text-main">Expires:</span> {policy.expiresAt ? new Date(policy.expiresAt).toLocaleString() : 'never'}</li>
           </ul>
         </div>
+
+        {#if activeModels.length > 0}
+          <div class="flex flex-col gap-1">
+            <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Granted models</span>
+            <div class="flex flex-col gap-1">
+              {#each activeModels as model (model)}
+                <div class="flex items-center justify-between gap-2 rounded-[8px] border border-border-subtle bg-surface-2 px-2 py-1.5">
+                  <code class="min-w-0 truncate font-code text-[11px] text-text-main">{model}</code>
+                  <span class="shrink-0 font-code text-[10px] text-text-subtle">
+                    {modelLimit(model, 'contextWindow')} ctx · {modelLimit(model, 'maxOutput')} out
+                  </span>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
 
         <label class="flex flex-col gap-1">
           <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Name this key</span>

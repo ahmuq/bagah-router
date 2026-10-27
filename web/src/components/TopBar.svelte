@@ -95,7 +95,7 @@
     },
     'model-lab': {
       title: 'Model Lab',
-      description: 'One prompt through the gateway, against a routed model',
+      description: 'Streaming chat through the gateway, with local history',
       icon: 'science',
     },
     endpoint: {

@@ -44,6 +44,7 @@ type modelCaps struct {
 	Search         bool     `json:"search"`
 	Reasoning      bool     `json:"reasoning"`
 	Jailbreak      bool     `json:"jailbreak"`
+	Tools          bool     `json:"tools"`
 	ContextWindow  int      `json:"contextWindow"`
 	MaxOutput      int      `json:"maxOutput"`
 	ThinkingLevels []string `json:"thinkingLevels"`
@@ -78,6 +79,7 @@ func (h *DashboardHandler) HandleGetModelCaps(w http.ResponseWriter, r *http.Req
 			Search:        detail.Search,
 			Reasoning:     detail.Reasoning,
 			Jailbreak:     detail.Jailbreak,
+			Tools:         detail.Tools,
 			ContextWindow: detail.ContextWindow,
 			MaxOutput:     detail.MaxOutput,
 			Free:          isModelFree(resolved, model),
@@ -161,6 +163,7 @@ func (h *DashboardHandler) customModelCaps(provider, resolved string, staticMode
 			Search:        detail.Search,
 			Reasoning:     detail.Reasoning,
 			Jailbreak:     detail.Jailbreak,
+			Tools:         detail.Tools,
 			ContextWindow: detail.ContextWindow,
 			MaxOutput:     detail.MaxOutput,
 			Free:          isModelFree(cm.ProviderAlias, cm.ID),

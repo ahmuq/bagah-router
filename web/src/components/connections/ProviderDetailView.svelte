@@ -722,29 +722,52 @@
     name: string
     contextWindow: number
     maxOutput: number
+    vision: boolean
+    search: boolean
+    reasoning: boolean
+    jailbreak: boolean
+    tools: boolean
     overridden: boolean
   } | null>(null)
   let limitsSaving = $state(false)
 
   function openModelLimits(
     model: { id: string; name?: string },
-    caps?: { contextWindow?: number; maxOutput?: number; limitsOverridden?: boolean }
+    caps?: {
+      contextWindow?: number
+      maxOutput?: number
+      limitsOverridden?: boolean
+      vision?: boolean
+      search?: boolean
+      reasoning?: boolean
+      jailbreak?: boolean
+      tools?: boolean
+    }
   ) {
     limitsTarget = {
       id: model.id,
       name: model.name || '',
       contextWindow: caps?.contextWindow ?? 0,
       maxOutput: caps?.maxOutput ?? 0,
+      vision: caps?.vision === true,
+      search: caps?.search === true,
+      reasoning: caps?.reasoning === true,
+      jailbreak: caps?.jailbreak === true,
+      tools: caps?.tools === true,
       overridden: caps?.limitsOverridden === true,
     }
   }
 
-  async function saveModelLimits(contextWindow: number, maxOutput: number) {
+  async function saveModelLimits(
+    contextWindow: number,
+    maxOutput: number,
+    flags: { vision: boolean; search: boolean; reasoning: boolean; jailbreak: boolean; tools: boolean }
+  ) {
     const target = limitsTarget
     if (!target) return
     limitsSaving = true
     try {
-      await api.setModelLimits({ provider: storageAlias, model: target.id, contextWindow, maxOutput })
+      await api.setModelLimits({ provider: storageAlias, model: target.id, contextWindow, maxOutput, ...flags })
       // Re-read rather than assume: clearing an override must show the catalog's
       // numbers again, and only the server knows what those are.
       const fresh = await api.getModelCaps(storageAlias).catch(() => null)
@@ -5410,6 +5433,11 @@
   modelName={limitsTarget?.name ?? ''}
   contextWindow={limitsTarget?.contextWindow ?? 0}
   maxOutput={limitsTarget?.maxOutput ?? 0}
+  vision={limitsTarget?.vision ?? false}
+  search={limitsTarget?.search ?? false}
+  reasoning={limitsTarget?.reasoning ?? false}
+  jailbreak={limitsTarget?.jailbreak ?? false}
+  tools={limitsTarget?.tools ?? false}
   overridden={limitsTarget?.overridden ?? false}
   saving={limitsSaving}
   onClose={() => (limitsTarget = null)}

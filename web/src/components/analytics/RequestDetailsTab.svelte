@@ -34,9 +34,9 @@
     providerNodes?: { id: string; name?: string }[]
     connections?: ProviderConnection[]
     /** Current server-side outcome filter, and the window's counts for the chips. */
-    status?: 'all' | 'ok' | 'error'
+    status?: string
     counts?: Record<string, number>
-    onStatusChange?: (status: 'all' | 'ok' | 'error') => void
+    onStatusChange?: (status: string) => void
     /** Rendering inside the Overview: no Details dashboard, shorter title. */
     embedded?: boolean
     /** Window latency, shown above the table. */
@@ -112,11 +112,41 @@
     return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`
   }
 
-  const statusOptions = [
-    { id: 'all' as const, label: 'All', count: (counts.ok ?? 0) + (counts.error ?? 0) },
-    { id: 'ok' as const, label: 'OK', count: counts.ok ?? 0 },
-    { id: 'error' as const, label: 'Errors', count: counts.error ?? 0 },
-  ]
+  // Codes, exactly as the reference chips: 200 pinned first, the rest of the
+  // window's codes after it. `error` is the bucket for rows written before the
+  // code was recorded, so those failures are still reachable.
+  const statusOptions = $derived.by(() => {
+    const codes = Object.keys(counts).filter((code) => /^\d+$/.test(code))
+    codes.sort((a, b) => (a === '200' ? -1 : b === '200' ? 1 : Number(b) - Number(a)))
+    const options = [
+      { id: 'all', label: 'All', count: Object.values(counts).reduce((sum, n) => sum + n, 0) },
+      ...codes.slice(0, 4).map((code) => ({ id: code, label: code, count: counts[code] ?? 0 })),
+    ]
+    const more = codes.slice(4)
+    if (more.length > 0) {
+      options.push({ id: '__more', label: 'More', count: more.reduce((sum, code) => sum + (counts[code] ?? 0), 0) })
+    }
+    if ((counts.error ?? 0) > 0) options.push({ id: 'error', label: 'ERR', count: counts.error ?? 0 })
+    return options
+  })
+  const moreCodes = $derived(Object.keys(counts).filter((code) => /^\d+$/.test(code)).slice(4))
+
+  function pickStatus(id: string) {
+    if (id === '__more') return
+    onStatusChange(id)
+  }
+
+  function statusLabel(item: RequestDetailItem): string {
+    if (item.httpStatus && item.httpStatus > 0) return String(item.httpStatus)
+    return item.status === 'success' || item.status === 'ok' ? '200' : 'ERR'
+  }
+
+  function statusTone(item: RequestDetailItem): string {
+    const code = item.httpStatus ?? (item.status === 'success' || item.status === 'ok' ? 200 : 500)
+    if (code === 499) return 'text-warning'
+    if (code >= 400) return 'text-danger'
+    return 'text-success'
+  }
 
   let selectedDetail = $state<RequestDetailItem | null>(null)
   let searchFilter = $state('')
@@ -214,7 +244,7 @@
         {#each statusOptions as option (option.id)}
           <button
             type="button"
-            onclick={() => onStatusChange(option.id)}
+            onclick={() => pickStatus(option.id)}
             class="cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-semibold tabular-nums transition-colors {status ===
             option.id
               ? 'bg-accent text-accent-fg'
@@ -223,6 +253,19 @@
             {option.label}<span class="ml-1 opacity-70">{option.count}</span>
           </button>
         {/each}
+        {#if moreCodes.length > 0}
+          <select
+            aria-label="More status codes"
+            value={status === 'all' || statusOptions.some((o) => o.id === status) ? '' : status}
+            onchange={(e) => onStatusChange((e.currentTarget as HTMLSelectElement).value)}
+            class="h-6 cursor-pointer rounded-[5px] border border-border-subtle bg-surface px-1 text-[10px] font-semibold text-text-muted"
+          >
+            <option value="">More</option>
+            {#each moreCodes as code (code)}
+              <option value={code}>{code} · {counts[code] ?? 0}</option>
+            {/each}
+          </select>
+        {/if}
       </div>
       <!-- Search Filter -->
       <div class="relative">
@@ -386,11 +429,21 @@
                 {timeAgo(item.timestamp)}
               </td>
               <td class="py-3 px-4">
-                <span class="font-sans text-[10px] font-semibold {item.status === 'success' || item.status === 'ok'
-                  ? 'text-success'
-                  : 'text-danger'}">
-                  {item.status === 'success' || item.status === 'ok' ? 'OK' : (item.status || 'ERROR').toUpperCase()}
-                </span>
+                <div class="flex flex-col gap-0.5">
+                  <span class="font-mono text-[10px] font-semibold {statusTone(item)}">{statusLabel(item)}</span>
+                  <span class="font-sans text-[9px] text-text-subtle">{item.stream ? 'streaming' : 'non-streaming'}</span>
+                  <span class="flex items-center gap-1 text-text-subtle" aria-label="Captured payload stages">
+                    <span title="Request captured" class={item.capture && item.capture & 1 ? 'text-text-muted' : 'opacity-30'}>
+                      <Icon name="upload" size={10} />
+                    </span>
+                    <span title="Response captured" class={item.capture && item.capture & 2 ? 'text-text-muted' : 'opacity-30'}>
+                      <Icon name="download" size={10} />
+                    </span>
+                    <span title="Tokens recorded" class={item.capture && item.capture & 4 ? 'text-text-muted' : 'opacity-30'}>
+                      <Icon name="token" size={10} />
+                    </span>
+                  </span>
+                </div>
               </td>
               <td class="py-3 px-4">
                 <div class="flex items-center gap-1.5 max-w-[130px] truncate" title={acc.email ? `${acc.name} (${acc.email})` : acc.name}>

@@ -8,8 +8,7 @@
     Copy,
     ExternalLink,
     Loader2,
-    Plus,
-    Power,
+      Power,
     Radio,
     Shield,
     X
@@ -93,6 +92,18 @@
   let newKeyTpm = $state(0)
   let newKeyConcurrency = $state(0)
   let newKeyModels = $state('')
+  let newKeyExpiry = $state('')
+  let newKeyQuota = $state(0)
+  let newKeyPlan = $state('')
+  let plans = $state<Array<{ id: string; name: string }>>([])
+
+  async function openCreateKey() {
+    isCreateKeyOpen = true
+    if (plans.length === 0) {
+      const res = await api.getPlans().catch(() => ({ plans: [] }))
+      plans = (res.plans ?? []).map((p) => ({ id: p.id, name: p.name }))
+    }
+  }
   let isSubmittingKey = $state(false)
   let newlyCreatedKey = $state<string | null>(null)
 
@@ -378,13 +389,17 @@
           .map((m) => m.trim())
           .filter(Boolean)
         try {
-          if (newKeyRpm > 0 || newKeyTpm > 0 || newKeyConcurrency > 0) {
-            await api.updateApiKeyPolicy(res.id, {
-              rateLimitRpm: newKeyRpm,
-              rateLimitTpm: newKeyTpm,
-              rateLimitConcurrency: newKeyConcurrency,
-            })
+          const policy: Record<string, unknown> = {}
+          if (newKeyRpm > 0) policy.rateLimitRpm = newKeyRpm
+          if (newKeyTpm > 0) policy.rateLimitTpm = newKeyTpm
+          if (newKeyConcurrency > 0) policy.rateLimitConcurrency = newKeyConcurrency
+          if (newKeyQuota > 0) policy.tokenQuota = newKeyQuota
+          if (newKeyPlan) policy.planId = newKeyPlan
+          if (newKeyExpiry) {
+            const parsed = new Date(newKeyExpiry)
+            if (!Number.isNaN(parsed.getTime())) policy.expiresAt = parsed.toISOString()
           }
+          if (Object.keys(policy).length > 0) await api.updateApiKeyPolicy(res.id, policy)
           if (models.length > 0) await api.setApiKeyModels(res.id, models)
         } catch (policyErr) {
           // The key exists; report the half-applied policy rather than
@@ -398,6 +413,9 @@
         newKeyTpm = 0
         newKeyConcurrency = 0
         newKeyModels = ''
+        newKeyExpiry = ''
+        newKeyQuota = 0
+        newKeyPlan = ''
         isCreateKeyOpen = false
         await loadStatus()
         onRefresh?.()
@@ -749,7 +767,7 @@
   <!-- BOTTOM SECTION: API Keys. The key list lives here (issue #199) so the
        endpoint a client calls and the token that authorises it are managed in
        one place; the standalone "API Keys" tab was a duplicate of this card. -->
-  <ApiKeysTable {apiKeys} onRefresh={onRefresh} onCreate={() => (isCreateKeyOpen = true)} />
+  <ApiKeysTable {apiKeys} onRefresh={onRefresh} onCreate={openCreateKey} />
 </div>
 
 <!-- MODAL: Create API Key -->
@@ -833,6 +851,45 @@
           ></textarea>
           <p class="text-[10px] text-text-subtle">Empty means every model. A pattern ending in * matches a prefix.</p>
         </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <label for="key-expiry" class="block text-xs font-semibold text-text-muted">Expires (optional)</label>
+            <input
+              id="key-expiry"
+              type="datetime-local"
+              bind:value={newKeyExpiry}
+              class="w-full px-2 py-1.5 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
+            />
+          </div>
+          <div class="space-y-1">
+            <label for="key-quota" class="block text-xs font-semibold text-text-muted">Token budget</label>
+            <input
+              id="key-quota"
+              type="number"
+              min="0"
+              bind:value={newKeyQuota}
+              placeholder="0 = unlimited"
+              class="w-full px-2 py-1.5 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
+            />
+          </div>
+        </div>
+
+        {#if plans.length > 0}
+          <div class="space-y-1">
+            <label for="key-plan" class="block text-xs font-semibold text-text-muted">Plan (optional)</label>
+            <select
+              id="key-plan"
+              bind:value={newKeyPlan}
+              class="w-full px-2 py-1.5 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500 cursor-pointer"
+            >
+              <option value="">No plan</option>
+              {#each plans as plan (plan.id)}
+                <option value={plan.id}>{plan.name}</option>
+              {/each}
+            </select>
+          </div>
+        {/if}
 
         <div class="flex gap-2 pt-2">
           <button

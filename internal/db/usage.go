@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -597,6 +598,9 @@ type RequestDetailListRow struct {
 	Protocol     string
 	ClientIP     string
 	ClientKey    string
+	HTTPStatus   int64
+	Stream       int64
+	Capture      int64
 }
 
 // requestDetailListSelect pulls the renderable values straight out of the
@@ -616,6 +620,9 @@ const requestDetailListSelect = `
 	       COALESCE(json_extract(data, '$.protocol'), ''),
 	       COALESCE(json_extract(data, '$.clientIp'), ''),
 	       COALESCE(json_extract(data, '$.clientKey'), ''),
+	       COALESCE(json_extract(data, '$.httpStatus'), 0),
+	       COALESCE(json_extract(data, '$.stream'), 0),
+	       COALESCE(json_extract(data, '$.capture'), 0),
 	       json_valid(data)
 	FROM requestDetails
 	%s
@@ -678,13 +685,19 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 		conditions = append(conditions, "timestamp >= ?")
 		args = append(args, since)
 	}
-	switch status {
-	case "ok":
+	switch {
+	case status == "ok":
 		// usageHistory stores the tracker's vocabulary, not HTTP codes: an empty
 		// status is a row written before the column did, and reads as success.
 		conditions = append(conditions, "COALESCE(status, '') IN ('', 'ok', 'success')")
-	case "error":
+	case status == "error":
 		conditions = append(conditions, "COALESCE(status, '') NOT IN ('', 'ok', 'success')")
+	case status != "":
+		// A numeric status filters by the code the client received.
+		if code, err := strconv.Atoi(status); err == nil {
+			conditions = append(conditions, "CAST(json_extract(data, '$.httpStatus') AS INTEGER) = ?")
+			args = append(args, code)
+		}
 	}
 	where := ""
 	if len(conditions) > 0 {
@@ -708,7 +721,7 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 		if err := rows.Scan(&row.ID, &row.Timestamp, &row.Provider, &row.Model,
 			&row.ConnectionID, &row.Status, &row.LatencyTTFT, &row.LatencyTotal, &row.TokensJSON,
 			&row.Account, &row.Cost, &row.Combo, &row.Protocol,
-			&row.ClientIP, &row.ClientKey,
+			&row.ClientIP, &row.ClientKey, &row.HTTPStatus, &row.Stream, &row.Capture,
 			&dataValid); err != nil {
 			return nil, total, fmt.Errorf("scan requestDetails: %w", err)
 		}
@@ -842,7 +855,9 @@ func (r *Repo) UsageStatusCountsSince(ctx context.Context, since string) (map[st
 		args = append(args, since)
 	}
 	rows, err := r.db.QueryContext(ctx,
-		"SELECT COALESCE(status, ''), COUNT(*) FROM usageHistory "+where+" GROUP BY status", args...)
+		"SELECT COALESCE(status, ''), "+
+			"CASE WHEN json_valid(meta) THEN COALESCE(json_extract(meta, '$.httpStatus'), 0) ELSE 0 END AS code, "+
+			"COUNT(*) FROM usageHistory "+where+" GROUP BY status, code", args...)
 	if err != nil {
 		return nil, fmt.Errorf("query usage status counts: %w", err)
 	}
@@ -850,14 +865,45 @@ func (r *Repo) UsageStatusCountsSince(ctx context.Context, since string) (map[st
 	counts := map[string]int64{}
 	for rows.Next() {
 		var status string
-		var count int64
-		if err := rows.Scan(&status, &count); err != nil {
+		var code, count int64
+		if err := rows.Scan(&status, &code, &count); err != nil {
 			return nil, fmt.Errorf("scan usage status count: %w", err)
 		}
-		counts[status] += count
+		switch {
+		case code > 0:
+			counts[strconv.FormatInt(code, 10)] += count
+		case status == "" || status == "ok" || status == "success":
+			// Rows written before the code was recorded belong to the success
+			// bucket; 200 is what a successful call answered.
+			counts["200"] += count
+		default:
+			counts["error"] += count
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate usage status counts: %w", err)
 	}
 	return counts, nil
+}
+
+// UsageTotalsForClientKeys folds the ledger for a set of caller keys. Share
+// links use it to report what their issued keys spent; the set is small (one
+// entry per key the link minted) and the clientKey column is indexed.
+func (r *Repo) UsageTotalsForClientKeys(clientKeys []string) (requests, prompt, completion int64, cost float64, last string, err error) {
+	if len(clientKeys) == 0 {
+		return 0, 0, 0, 0, "", nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(clientKeys)), ",")
+	args := make([]any, len(clientKeys))
+	for i, key := range clientKeys {
+		args[i] = key
+	}
+	row := r.db.QueryRow(
+		`SELECT COUNT(*), COALESCE(SUM(promptTokens),0), COALESCE(SUM(completionTokens),0),
+		        COALESCE(SUM(cost),0), COALESCE(MAX(timestamp),'')
+		 FROM usageHistory WHERE clientKey IN (`+placeholders+`)`, args...)
+	if err := row.Scan(&requests, &prompt, &completion, &cost, &last); err != nil {
+		return 0, 0, 0, 0, "", fmt.Errorf("usage totals for client keys: %w", err)
+	}
+	return requests, prompt, completion, cost, last, nil
 }
