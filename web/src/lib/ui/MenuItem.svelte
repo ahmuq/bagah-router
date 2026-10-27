@@ -7,6 +7,7 @@
   menu, and an entry of a shared menu cannot belong to one of them.
 -->
 <script lang="ts">
+  import Icon from './Icon.svelte'
   interface Props {
     label: string
     /** Material Symbols glyph shown left of the label. */
@@ -48,19 +49,12 @@
     : 'text-text-main hover:bg-surface-2'}"
 >
   {#if icon}
-    <span
-      class="material-symbols-outlined text-[17px] {pressed ? 'text-text-main' : danger
-        ? 'text-danger'
-        : 'text-text-muted'}"
-      aria-hidden="true"
-    >
-      {icon}
-    </span>
+    <Icon name={icon} size={17} class="{pressed ? 'text-text-main' : danger ? 'text-danger' : 'text-text-muted'}" />
   {/if}
   <span class="flex-1 truncate">{label}</span>
   {#if note}
     <span class="shrink-0 text-[11px] text-text-subtle">{note}</span>
   {:else if pressed}
-    <span class="material-symbols-outlined text-[16px] text-text-main" aria-hidden="true">check</span>
+    <Icon name="check" size={16} class="text-text-main" />
   {/if}
 </button>

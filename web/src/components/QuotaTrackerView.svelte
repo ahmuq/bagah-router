@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   // Port of Next.js ProviderLimits page logic for the Go dashboard quota page.
   // Matches upstream behavior: paginated provider fetch, per-connection quota
   // fetch + localStorage cache, auto-refresh w/ countdown + page visibility,
@@ -993,7 +994,7 @@
         >
           <span class="flex min-w-0 items-center gap-1.5">
             {#if providerFilter === 'all'}
-              <span class="material-symbols-outlined text-[14px] text-text-muted">apps</span>
+              <Icon name="apps" size={14} class="text-text-muted" />
             {:else}
               <img
                 src={getIconPath(providerFilter)}
@@ -1006,7 +1007,7 @@
             {/if}
             <span class="hidden truncate lg:inline">{selectedProviderLabel}</span>
           </span>
-          <span class="material-symbols-outlined text-[14px] text-text-muted">expand_more</span>
+          <Icon name="expand_more" size={14} class="text-text-muted" />
         </button>
 
         {#if providerMenuOpen}
@@ -1027,10 +1028,10 @@
                 ? 'bg-brand-500/10 text-brand-500'
                 : 'text-text-main hover:bg-surface-2'}"
             >
-              <span class="material-symbols-outlined text-[22px]">apps</span>
+              <Icon name="apps" size={22} />
               <span class="font-medium">All providers</span>
               {#if providerFilter === 'all'}
-                <span class="material-symbols-outlined ml-auto text-[20px]">check</span>
+                <Icon name="check" size={20} class="ml-auto" />
               {/if}
             </button>
             <div class="my-1 h-px bg-border-subtle"></div>
@@ -1054,7 +1055,7 @@
                   />
                   <span class="font-medium">{providerLabel(prov)}</span>
                   {#if providerFilter === prov}
-                    <span class="material-symbols-outlined ml-auto text-[20px]">check</span>
+                    <Icon name="check" size={20} class="ml-auto" />
                   {/if}
                 </button>
               {/each}
@@ -1152,9 +1153,7 @@
     <div
       class="rounded-xl border border-border-subtle bg-surface p-12 text-center shadow-[var(--shadow-soft)]"
     >
-      <span class="material-symbols-outlined text-[64px] text-text-muted opacity-20">
-        {emptyState.icon}
-      </span>
+      <Icon name={emptyState.icon} size={64} class="text-text-muted opacity-20" />
       <h3 class="mt-4 text-lg font-semibold text-text-main">{emptyState.title}</h3>
       <p class="mx-auto mt-2 max-w-md text-sm text-text-muted">{emptyState.description}</p>
     </div>
@@ -1162,9 +1161,7 @@
     <div
       class="rounded-xl border border-border-subtle bg-surface p-12 text-center shadow-[var(--shadow-soft)]"
     >
-      <span class="material-symbols-outlined text-[64px] text-text-muted opacity-20">
-        {emptyState.icon}
-      </span>
+      <Icon name={emptyState.icon} size={64} class="text-text-muted opacity-20" />
       <h3 class="mt-4 text-lg font-semibold text-text-main">{emptyState.title}</h3>
       <p class="mx-auto mt-2 max-w-md text-sm text-text-muted">{emptyState.description}</p>
     </div>
@@ -1243,9 +1240,7 @@
                           title={profileArn}
                           class="inline-flex max-w-full items-center gap-1 rounded-full border border-border-subtle px-2 py-0.5 text-[10px] text-text-muted transition-colors hover:text-primary cursor-pointer"
                         >
-                          <span class="material-symbols-outlined text-[12px]">
-                            {copiedArnId === conn.id ? 'check' : 'content_copy'}
-                          </span>
+                          <Icon name={copiedArnId === conn.id ? 'check' : 'content_copy'} size={12} />
                           <code class="truncate font-mono">{profileArn}</code>
                         </button>
                       {/if}
@@ -1267,7 +1262,7 @@
                       : 'Check Codex reset credits'}
                     class="flex h-8 min-w-10 items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-medium tabular-nums transition-colors disabled:cursor-not-allowed disabled:opacity-60 {resetCreditCount > 0 ? 'border-primary/30 bg-primary/5 text-primary hover:bg-primary/10' : 'border-border-subtle bg-surface-2 text-text-muted'}"
                   >
-                    <span class="material-symbols-outlined text-[15px]">restart_alt</span>
+                    <Icon name="restart_alt" size={15} />
                     <span>{resetCreditCount}</span>
                   </button>
                 {/if}
@@ -1284,7 +1279,7 @@
                     aria-label="Toggle auto-ping"
                     class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-surface-3 cursor-pointer {isAutoPingActive ? 'text-primary' : 'text-text-muted'}"
                   >
-                    <span class="material-symbols-outlined text-[18px]">bolt</span>
+                    <Icon name="bolt" size={18} />
                   </button>
                   <button
                     type="button"
@@ -1295,7 +1290,7 @@
                       ? 'text-primary'
                       : 'text-text-muted'}"
                   >
-                    <span class="material-symbols-outlined text-[18px]">schedule</span>
+                    <Icon name="schedule" size={18} />
                   </button>
                 {/if}
 
@@ -1308,11 +1303,7 @@
                   title="Refresh quota"
                   class="flex h-8 w-8 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main disabled:opacity-50 cursor-pointer"
                 >
-                  <span
-                    class="material-symbols-outlined text-[18px] {isLoading
-                      ? 'animate-spin'
-                      : ''}">refresh</span
-                  >
+                  <Icon name="refresh" size={18} class="{isLoading ? 'animate-spin' : ''}" />
                 </button>
 
                 <!-- Edit connection -->
@@ -1324,7 +1315,7 @@
                   title="Edit connection"
                   class="flex h-8 w-8 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-3 hover:text-primary disabled:opacity-50 cursor-pointer"
                 >
-                  <span class="material-symbols-outlined text-[18px]">edit</span>
+                  <Icon name="edit" size={18} />
                 </button>
 
                 <!-- Delete connection -->
@@ -1336,11 +1327,7 @@
                   title="Delete connection"
                   class="flex h-8 w-8 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500 disabled:opacity-50 cursor-pointer"
                 >
-                  <span
-                    class="material-symbols-outlined text-[18px] {deletingId === conn.id
-                      ? 'animate-pulse'
-                      : ''}">delete</span
-                  >
+                  <Icon name="delete" size={18} class="{deletingId === conn.id ? 'animate-pulse' : ''}" />
                 </button>
 
                 <div
@@ -1362,9 +1349,7 @@
           <div class="px-2 py-1.5">
             {#if isLoading}
               <div class="py-5 text-center text-text-muted">
-                <span class="material-symbols-outlined text-[28px] animate-spin">
-                  progress_activity
-                </span>
+                <Icon name="progress_activity" size={28} class="animate-spin" />
               </div>
             {:else if error}
               <div class="py-5 text-center">
@@ -1394,7 +1379,7 @@
               <div
                 class="mt-2 flex min-w-0 items-center gap-1 border-t border-border-subtle/60 pt-2 text-[10px] text-text-muted"
               >
-                <span class="material-symbols-outlined shrink-0 text-[14px]">visibility_off</span>
+                <Icon name="visibility_off" size={14} class="shrink-0" />
                 <span class="shrink-0">Hidden:</span>
                 <div
                   class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap pb-2"
@@ -1470,7 +1455,7 @@
             aria-label="Previous accounts page"
             class="flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle text-text-main transition-colors hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <span class="material-symbols-outlined text-[16px]">chevron_left</span>
+            <Icon name="chevron_left" size={16} />
           </button>
           <button
             type="button"
@@ -1479,7 +1464,7 @@
             aria-label="Next accounts page"
             class="flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle text-text-main transition-colors hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <span class="material-symbols-outlined text-[16px]">chevron_right</span>
+            <Icon name="chevron_right" size={16} />
           </button>
           <button
             type="button"
@@ -1537,14 +1522,14 @@
           class="text-text-muted hover:text-text-main transition-colors disabled:opacity-50 cursor-pointer"
           aria-label="Close"
         >
-          <span class="material-symbols-outlined">close</span>
+          <Icon name="close" />
         </button>
       </div>
 
       {#if resetCreditConfirming && resetCreditPending}
         <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
           <div class="flex items-start gap-3">
-            <span class="material-symbols-outlined text-amber-500">warning</span>
+            <Icon name="warning" class="text-amber-500" />
             <div class="min-w-0">
               <p class="font-semibold text-text-main">Redeem this reset credit?</p>
               <p class="mt-1 text-sm text-text-muted">{getResetCreditConfirmation(resetCreditPending)}</p>

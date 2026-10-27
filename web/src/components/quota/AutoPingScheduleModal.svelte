@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   // Port of 9router src/app/(dashboard)/dashboard/providers/[id]/
   // AutoPingScheduleModal.js (Next.js) to the Go dashboard's Svelte components.
   //
@@ -140,7 +141,7 @@
             ? 'bg-surface text-text-main shadow-sm'
             : 'text-text-muted hover:text-text-main'}"
         >
-          <span class="material-symbols-outlined text-[15px] leading-none">{option.icon}</span>
+          <Icon name={option.icon} size={15} class="leading-none" />
           <span>{option.label}</span>
         </button>
       {/each}

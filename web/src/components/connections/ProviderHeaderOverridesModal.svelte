@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   // Per-provider outbound header overrides (issue #101 part 4, upstream
   // decolua/9router v0.5.95 b3cf3fde). Upstream calls this CustomConfigCard.
   import { api } from '../../api/client'
@@ -144,7 +145,7 @@
           aria-label="Close"
           class="shrink-0 rounded-md p-1 text-text-muted hover:bg-surface-2 hover:text-text-main"
         >
-          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+          <Icon name="close" size={20} />
         </button>
       </div>
 
@@ -199,7 +200,7 @@
                   aria-label={`Remove header ${index + 1}`}
                   class="shrink-0 rounded-md p-1.5 text-text-muted hover:bg-surface-2 hover:text-text-main"
                 >
-                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">delete</span>
+                  <Icon name="delete" size={18} />
                 </button>
               </div>
               {#if rowError(row)}
@@ -216,7 +217,7 @@
             disabled={rows.length >= MAX_HEADERS}
             class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-text-muted hover:bg-surface-2 hover:text-text-main disabled:opacity-50"
           >
-            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+            <Icon name="add" size={16} />
             Add header
           </button>
           <span class="text-[11px] text-text-muted">{Object.keys(payload).length} / {MAX_HEADERS}</span>

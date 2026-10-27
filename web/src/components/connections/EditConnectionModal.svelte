@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   // The single Edit Connection modal, shared by the Providers tab and the
   // Quota Tracker (issue #158). Both used to keep their own copy of the same
   // nine `edit*` variables and the same markup, so any rule added here had to
@@ -192,7 +193,7 @@
         onclick={onClose}
         class="p-1 rounded text-text-muted hover:text-text-main cursor-pointer"
       >
-        <span class="material-symbols-outlined text-lg">close</span>
+        <Icon name="close" size={16} />
       </button>
     </div>
 
@@ -275,9 +276,7 @@
           class="px-3 py-1.5 text-xs font-semibold rounded-[8px] bg-surface-2 hover:bg-surface-3 text-text-main border border-border flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
         >
           {#if testSpinner}
-            <span class="material-symbols-outlined text-sm {isTesting ? 'animate-spin' : ''}">
-              {isTesting ? 'progress_activity' : 'science'}
-            </span>
+            <Icon name={isTesting ? 'progress_activity' : 'science'} size={13} class="{isTesting ? 'animate-spin' : ''}" />
           {/if}
           {isTesting ? 'Testing...' : testLabel}
         </button>

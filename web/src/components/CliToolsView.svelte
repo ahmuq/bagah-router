@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   import { onMount } from 'svelte'
   import {
     AlertCircle,
@@ -693,9 +694,7 @@
                     {tool.name.slice(0, 2).toUpperCase()}
                   </div>
                 {:else if tool.icon}
-                  <span class="material-symbols-outlined text-[24px]" style="color: {tool.color}">
-                    {tool.icon}
-                  </span>
+                  <Icon name={tool.icon} size={24} />
                 {:else}
                   <div
                     class="size-8 rounded-lg flex items-center justify-center font-bold text-white text-xs shadow-sm"
@@ -770,9 +769,7 @@
                 {selectedTool.name.slice(0, 2).toUpperCase()}
               </div>
             {:else if selectedTool.icon}
-              <span class="material-symbols-outlined text-[28px]" style="color: {selectedTool.color}">
-                {selectedTool.icon}
-              </span>
+              <Icon name={selectedTool.icon} size={28} />
             {:else}
               <div
                 class="size-9 rounded-lg flex items-center justify-center font-bold text-white text-sm shadow-sm"

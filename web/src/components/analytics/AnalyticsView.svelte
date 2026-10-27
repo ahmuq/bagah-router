@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { api, getAuthHeaders, normalizeLastError, type ProviderConnection, type ProviderNode } from '../../api/client'
   import { PROVIDER_CATALOG } from '../../lib/providers'
   import {
@@ -125,6 +126,15 @@
   // to, so the card can list models and providers instead of guessing.
   let comboDefs = $state<{ name: string; members: string[]; strategy?: string }[]>([])
   let detailsError = $state('')
+  // Details filter: 'all' | 'ok' | 'error'. The server filters the page (a page
+  // of 20 can hide every error in the window), so a change reloads from page 1.
+  let detailsStatus = $state<'all' | 'ok' | 'error'>('all')
+
+  function setDetailsStatus(next: 'all' | 'ok' | 'error') {
+    if (detailsStatus === next) return
+    detailsStatus = next
+    loadDetails(1, period)
+  }
   let pulseTimer: ReturnType<typeof setTimeout> | null = null
 
   function triggerPulse(provider: string) {
@@ -197,7 +207,7 @@
     try {
       const limit = 20
       const offset = (page - 1) * limit
-      const res = await api.getRequestDetails(limit, offset, window)
+      const res = await api.getRequestDetails(limit, offset, window, detailsStatus === 'all' ? '' : detailsStatus)
       if (res && Array.isArray(res.details)) {
         details = res.details
         detailsTotal = res.total || 0
@@ -498,12 +508,7 @@
     onclick={onToggle}
     class="shrink-0 cursor-pointer self-start rounded-lg p-1 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 sm:self-auto"
   >
-    <span
-      class="material-symbols-outlined text-[18px] transition-transform duration-200"
-      style:transform={open ? 'rotate(180deg)' : 'rotate(0deg)'}
-    >
-      expand_more
-    </span>
+    <Icon name="expand_more" size={18} class="transition-transform duration-200" style="transform: {open ? 'rotate(180deg)' : 'rotate(0deg)'}" />
   </button>
 {/snippet}
 
@@ -532,7 +537,7 @@
       class="flex flex-col gap-2 rounded-[14px] border border-red-500/30 bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
     >
       <div class="flex min-w-0 items-start gap-2">
-        <span class="material-symbols-outlined mt-px text-[18px] text-red-600 dark:text-red-400" aria-hidden="true">error</span>
+        <Icon name="error" size={18} class="mt-px text-red-600 dark:text-red-400" />
         <div class="min-w-0">
           <p class="text-sm font-medium text-text-main">Usage could not be loaded. The figures below are from the last successful read.</p>
           <p class="mt-0.5 break-words text-[11px] text-text-muted">{statsError}</p>
@@ -571,9 +576,7 @@
               : ''}"
           >
             <div class="flex min-w-0 items-center gap-2">
-              <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true"
-                >account_tree</span
-              >
+              <Icon name="account_tree" size={18} class="text-text-muted" />
               <div class="min-w-0">
                 <h2 class="font-headline text-sm font-bold text-text-main">Combo flow</h2>
                 <p class="font-body text-xs text-text-muted">Router → combo → members, live</p>
@@ -633,6 +636,9 @@
       {detailsPage}
       {detailsLoading}
       {detailsError}
+      status={detailsStatus}
+      counts={stats.statusCounts ?? {}}
+      onStatusChange={setDetailsStatus}
       onPageChange={loadDetails}
       onRefresh={() => loadDetails(detailsPage)}
       {providerNodes}
@@ -647,7 +653,7 @@
 {#snippet trafficCard()}
   <Card title="Traffic" subtitle={trafficSubtitle} padding="none" class="min-w-0">
     {#snippet icon()}
-      <span class="material-symbols-outlined text-[17px]">monitoring</span>
+      <Icon name="monitoring" size={17} />
     {/snippet}
     {#snippet action()}
       <div class="flex items-center gap-1.5">
@@ -707,7 +713,7 @@
     class="min-w-0 flex flex-col overflow-hidden"
   >
     {#snippet icon()}
-      <span class="material-symbols-outlined text-[17px]">bolt</span>
+      <Icon name="bolt" size={17} />
     {/snippet}
     {#snippet action()}
       <div class="inline-flex items-center gap-0.5 rounded-[7px] border border-border-subtle bg-surface-2 p-0.5" role="group" aria-label="Filter requests by outcome">

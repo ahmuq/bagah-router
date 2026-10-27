@@ -1827,6 +1827,18 @@ export const api = {
       }
     ),
   getDatabaseStats: () => request<DatabaseStats>('/api/settings/database/stats'),
+  /** Process-local runtime numbers for the Overview health tiles. */
+  getSystemHealth: () =>
+    request<{
+      uptimeSeconds: number
+      rssBytes?: number
+      cpuPercent?: number
+      goroutines: number
+      goVersion: string
+      platform: string
+      cpuCount: number
+      pid: number
+    }>('/api/system/health'),
   pruneDatabase: () =>
     request<{ success: boolean; pruned: number }>('/api/settings/database/prune', {
       method: 'POST',
@@ -2119,9 +2131,9 @@ export const api = {
   /** Details-section dashboard payload: heatmap days, lifetime cards, node health. */
   getUsageDashboard: () => request<UsageDashboardResponse>('/api/usage/dashboard'),
   /** Paged request rows; period windows the server query (?period=<preset|n>d|n>h). */
-  getRequestDetails: (limit = 50, offset = 0, period = '') =>
+  getRequestDetails: (limit = 50, offset = 0, period = '', status = '') =>
     request<any>(
-      `/api/usage/request-details?limit=${limit}&offset=${offset}${period ? `&period=${encodeURIComponent(period)}` : ''}`
+      `/api/usage/request-details?limit=${limit}&offset=${offset}${period ? `&period=${encodeURIComponent(period)}` : ''}${status ? `&status=${encodeURIComponent(status)}` : ''}`
     ),
   /** Full stored payload for one request; the list omits request/response bodies. */
   getRequestDetail: (id: string) => request<any>(`/api/usage/request-details/${encodeURIComponent(id)}`),

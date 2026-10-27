@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import Modal from '../../lib/ui/Modal.svelte'
   import Button from '../../lib/ui/Button.svelte'
   import Badge from '../../lib/ui/Badge.svelte'
@@ -113,7 +114,7 @@
                 {#if isSelected}<span class="size-1.5 rounded-full bg-white"></span>{/if}
               </span>
               <span class="size-5 rounded flex items-center justify-center shrink-0 text-text-muted">
-                <span class="material-symbols-outlined text-[15px] leading-none select-none inline-block">{p.icon}</span>
+                <Icon name={p.icon} size={15} class="leading-none select-none inline-block" />
               </span>
               <span class="text-sm font-medium text-text-main">{p.title}</span>
               {#if p.recommended}
@@ -171,7 +172,7 @@
     </div>
 
     <div class="rounded-xl border border-primary/20 bg-primary/[0.03] p-3 text-xs flex items-start gap-2.5">
-      <span class="material-symbols-outlined text-primary text-[18px] shrink-0 mt-0.5">bolt</span>
+      <Icon name="bolt" size={18} class="text-primary shrink-0 mt-0.5" />
       <div class="text-text-muted leading-relaxed">
         <span class="font-medium text-text-main">Prompt Cache Benefits: </span>
         Retaining the same model across session turns keeps upstream prompt caches warm, reducing

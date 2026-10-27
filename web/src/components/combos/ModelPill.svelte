@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { Brain, Check, Eye } from 'lucide-svelte'
 
   interface Props {
@@ -47,10 +48,6 @@
     <Brain class={isAdded ? 'w-3 h-3 text-white/90 shrink-0' : 'w-3 h-3 text-amber-500 shrink-0'} title="Reasoning / Thinking" />
   {/if}
   {#if deprecated}
-    <span
-      class="material-symbols-outlined text-[13px] leading-none shrink-0 {isAdded ? 'text-white/90' : 'text-warning'}"
-      title="Deprecated — this model was retired by the provider and cannot serve a request"
-      aria-label="Deprecated"
-    >error</span>
+    <Icon name="error" size={13} class="leading-none shrink-0 {isAdded ? 'text-white/90' : 'text-warning'}" title="Deprecated — this model was retired by the provider and cannot serve a request" aria-label="Deprecated" />
   {/if}
 </button>

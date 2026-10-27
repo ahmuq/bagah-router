@@ -18,6 +18,7 @@
   lib/ui/menuPosition instead (issue #224).
 -->
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { maxPanelWidth, placePanel, placementStyle } from '../../lib/ui/menuPosition'
   import { portal } from '../../lib/ui/portal'
   import {
@@ -135,9 +136,7 @@
     {#if !isPreset}
       <span class="rounded-md bg-surface-3 px-1.5 py-0.5 font-code text-[10px] text-text-muted">{value}</span>
     {/if}
-    <span class="material-symbols-outlined text-[16px] text-text-muted" aria-hidden="true">
-      {open ? 'expand_less' : 'expand_more'}
-    </span>
+    <Icon name={open ? 'expand_less' : 'expand_more'} size={16} class="text-text-muted" />
   </button>
 
   {#if open}
@@ -161,7 +160,7 @@
         >
           <span>{o.label}</span>
           {#if value === o.value}
-            <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">check</span>
+            <Icon name="check" size={16} class="text-brand-500" />
           {/if}
         </button>
       {/each}

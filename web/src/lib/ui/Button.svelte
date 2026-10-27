@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   // Port of decolua/9router src/shared/components/Button.js
   import type { Snippet } from 'svelte'
 
@@ -62,12 +63,12 @@
   {onclick}
 >
   {#if loading}
-    <span class="material-symbols-outlined animate-spin text-[18px]">progress_activity</span>
+    <Icon name="progress_activity" size={18} class="animate-spin" />
   {:else if icon}
-    <span class="material-symbols-outlined text-[18px]">{icon}</span>
+    <Icon name={icon} size={18} />
   {/if}
   {@render children?.()}
   {#if iconRight && !loading}
-    <span class="material-symbols-outlined text-[18px]">{iconRight}</span>
+    <Icon name={iconRight} size={18} />
   {/if}
 </button>

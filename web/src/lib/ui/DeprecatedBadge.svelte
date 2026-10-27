@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   // Marks a model the gateway has confirmed is gone upstream.
   //
   // It renders nothing when the model carries no deprecation, so a caller can
@@ -34,7 +35,7 @@
 {#if dep}
   <span class="inline-flex items-center gap-1" title={title}>
     <Badge tone="warning" size="sm">
-      <span class="material-symbols-outlined text-[13px] leading-none" aria-hidden="true">error</span>
+      <Icon name="error" size={13} class="leading-none" />
       {label}
     </Badge>
   </span>

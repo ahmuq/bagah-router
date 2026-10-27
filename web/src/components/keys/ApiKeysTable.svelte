@@ -14,6 +14,7 @@
   rather than a rename field in the table plus a separate policy dialog.
 -->
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { Check, Copy, Eye, EyeOff, Key, Plus, Trash2 } from 'lucide-svelte'
   import { api, type APIKey } from '../../api/client'
   import { notifications } from '../../lib/notifications'
@@ -299,7 +300,7 @@
             onclick={() => runBatchAction('enabled', (id) => api.setApiKeyActive(id, true))}
             class="flex items-center gap-1 rounded-lg border border-emerald-500/30 px-2 py-1 text-[11px] text-emerald-600 transition-colors hover:bg-emerald-500/10 disabled:opacity-50 dark:text-emerald-400"
           >
-            <span class="material-symbols-outlined text-[14px]">check_circle</span>
+            <Icon name="check_circle" size={14} />
             Enable
           </button>
           <button
@@ -308,7 +309,7 @@
             onclick={() => runBatchAction('paused', (id) => api.setApiKeyActive(id, false))}
             class="flex items-center gap-1 rounded-lg border border-amber-500/30 px-2 py-1 text-[11px] text-amber-600 transition-colors hover:bg-amber-500/10 disabled:opacity-50 dark:text-amber-400"
           >
-            <span class="material-symbols-outlined text-[14px]">pause</span>
+            <Icon name="pause" size={14} />
             Pause
           </button>
           <button

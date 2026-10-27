@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { onMount } from 'svelte'
   import { api } from '../../api/client'
 
@@ -111,7 +112,7 @@
       disabled={loading}
       class="inline-flex items-center gap-1 rounded-md border border-border bg-surface-2 px-2 py-1 text-[11px] font-medium text-text-muted transition-colors hover:text-text-main cursor-pointer disabled:opacity-50"
     >
-      <span class="material-symbols-outlined text-[13px] {loading ? 'animate-spin' : ''}">sync</span>
+      <Icon name="sync" size={13} class="{loading ? 'animate-spin' : ''}" />
       Refresh
     </button>
   </div>
@@ -206,7 +207,7 @@
       disabled={saving}
       class="inline-flex items-center gap-1.5 rounded-md bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-brand-600 cursor-pointer disabled:opacity-50"
     >
-      <span class="material-symbols-outlined text-[14px] {saving ? 'animate-spin' : ''}">{saving ? 'sync' : 'save'}</span>
+      <Icon name={saving ? 'sync' : 'save'} size={14} class="{saving ? 'animate-spin' : ''}" />
       {saving ? 'Saving...' : 'Save'}
     </button>
     {#if savedAt}
@@ -251,11 +252,7 @@
       <div class="divide-y divide-border rounded-lg border border-border">
         {#each audit.slice(0, 12) as entry (entry.at + entry.provider + entry.model + entry.action)}
           <div class="flex flex-wrap items-center gap-2 px-2.5 py-2 text-[11px]">
-            <span
-              class="material-symbols-outlined text-[13px] {entry.action === 'disabled' ? 'text-amber-500' : 'text-green-500'}"
-            >
-              {entry.action === 'disabled' ? 'visibility_off' : 'visibility'}
-            </span>
+            <Icon name={entry.action === 'disabled' ? 'visibility_off' : 'visibility'} size={13} class="{entry.action === 'disabled' ? 'text-amber-500' : 'text-green-500'}" />
             <code class="font-code text-text-main">{entry.provider}/{entry.model}</code>
             <span class="font-medium {entry.action === 'disabled' ? 'text-amber-600 dark:text-amber-400' : 'text-green-600 dark:text-green-400'}">
               {entry.action}

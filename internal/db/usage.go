@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -626,12 +627,24 @@ const requestDetailCount = `SELECT COUNT(*) FROM requestDetails %s`
 // does carry rows is the same "zero that means broken" class this reader's
 // siblings were fixed for, and it reaches the caller looking like a coherent
 // empty page.
-func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, since string) ([]RequestDetailListRow, int, error) {
-	where := ""
+func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, since, status string) ([]RequestDetailListRow, int, error) {
+	conditions := make([]string, 0, 2)
 	var args []any
 	if since != "" {
-		where = "WHERE timestamp >= ?"
+		conditions = append(conditions, "timestamp >= ?")
 		args = append(args, since)
+	}
+	switch status {
+	case "ok":
+		// usageHistory stores the tracker's vocabulary, not HTTP codes: an empty
+		// status is a row written before the column did, and reads as success.
+		conditions = append(conditions, "COALESCE(status, '') IN ('', 'ok', 'success')")
+	case "error":
+		conditions = append(conditions, "COALESCE(status, '') NOT IN ('', 'ok', 'success')")
+	}
+	where := ""
+	if len(conditions) > 0 {
+		where = "WHERE " + strings.Join(conditions, " AND ")
 	}
 	var total int
 	if err := r.db.QueryRowContext(ctx, fmt.Sprintf(requestDetailCount, where), args...).Scan(&total); err != nil {

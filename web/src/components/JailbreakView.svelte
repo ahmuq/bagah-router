@@ -1,5 +1,6 @@
 
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   import { onMount } from 'svelte'
   import { api, type JailbreakDoc, type JailbreakImportEntry, type JailbreakImportResult, type JailbreakMatch, type JailbreakKeyword, type JailbreakModelConfig } from '../api/client'
   import { matchesAnyJailbreakKeyword } from '../lib/jailbreakKeywords'
@@ -941,9 +942,9 @@
   <Card padding="sm" class="bg-surface-2/60">
     <details class="group">
       <summary class="cursor-pointer flex items-center gap-2 text-sm font-bold text-text-main">
-        <span class="material-symbols-outlined text-text-subtle text-[18px]">info</span>
+        <Icon name="info" size={18} class="text-text-subtle" />
         How it works
-        <span class="material-symbols-outlined text-text-subtle text-[16px] ml-auto transition-transform group-open:rotate-180">expand_more</span>
+        <Icon name="expand_more" size={16} class="text-text-subtle ml-auto transition-transform group-open:rotate-180" />
       </summary>
       <div class="pt-3 space-y-3 text-xs text-text-muted leading-relaxed">
         <p>
@@ -1179,7 +1180,7 @@
                 title="Edit"
                 class="text-text-subtle hover:text-brand-500 leading-none"
               >
-                <span class="material-symbols-outlined text-[16px]">edit</span>
+                <Icon name="edit" size={16} />
               </button>
               <button
                 type="button"
@@ -1188,7 +1189,7 @@
                 title="Duplicate"
                 class="text-text-subtle hover:text-brand-500 leading-none"
               >
-                <span class="material-symbols-outlined text-[16px]">content_copy</span>
+                <Icon name="content_copy" size={16} />
               </button>
               {#if confirmDeleteId === presetKey}
                 <button type="button" onclick={() => removePreset(presetKey)} class="text-xs text-error font-medium hover:underline">Confirm</button>
@@ -1201,7 +1202,7 @@
                   title="Delete"
                   class="text-text-subtle hover:text-error leading-none"
                 >
-                  <span class="material-symbols-outlined text-[16px]">delete</span>
+                  <Icon name="delete" size={16} />
                 </button>
               {/if}
             </div>
@@ -1375,7 +1376,7 @@
                 title="Edit"
                 class="text-text-subtle hover:text-brand-500 leading-none"
               >
-                <span class="material-symbols-outlined text-[16px]">edit</span>
+                <Icon name="edit" size={16} />
               </button>
               <!-- Toggle: the binding stays listed either way, only injection
                    is switched on or off. -->
@@ -1392,7 +1393,7 @@
                 title="Unbind"
                 class="text-text-subtle hover:text-error leading-none"
               >
-                <span class="material-symbols-outlined text-[16px]">delete</span>
+                <Icon name="delete" size={16} />
               </button>
             </div>
           </li>
@@ -1446,11 +1447,7 @@
             : 'border-border bg-surface-2'}"
         >
         <div class="flex items-center gap-2">
-          <span
-            class="material-symbols-outlined text-[16px] {testMatchResult.injected ? 'text-success' : 'text-text-subtle'}"
-          >
-            {testMatchResult.injected ? 'check_circle' : 'block'}
-          </span>
+          <Icon name={testMatchResult.injected ? 'check_circle' : 'block'} size={16} class="{testMatchResult.injected ? 'text-success' : 'text-text-subtle'}" />
           <span class="text-sm font-medium text-text-main">
             {testMatchResult.injected ? 'Injected' : 'Not injected'}
           </span>
@@ -1547,7 +1544,7 @@
             ? 'border-brand-500 bg-brand-500/10 text-text-main'
             : 'border-transparent text-text-muted hover:border-border hover:text-text-main'}"
         >
-          <span class="material-symbols-outlined text-[16px]">edit</span>
+          <Icon name="edit" size={16} />
           Write
         </button>
         <button
@@ -1559,7 +1556,7 @@
             ? 'border-brand-500 bg-brand-500/10 text-text-main'
             : 'border-transparent text-text-muted hover:border-border hover:text-text-main'}"
         >
-          <span class="material-symbols-outlined text-[16px]">upload_file</span>
+          <Icon name="upload_file" size={16} />
           From files
         </button>
         <button
@@ -1571,7 +1568,7 @@
             ? 'border-brand-500 bg-brand-500/10 text-text-main'
             : 'border-transparent text-text-muted hover:border-border hover:text-text-main'}"
         >
-          <span class="material-symbols-outlined text-[16px]">cloud_download</span>
+          <Icon name="cloud_download" size={16} />
           From URL
         </button>
       </div>
@@ -1724,7 +1721,7 @@
             aria-label="Pick prompt files"
             class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
           />
-          <span class="material-symbols-outlined text-[22px] text-text-subtle">upload_file</span>
+          <Icon name="upload_file" size={22} class="text-text-subtle" />
           <span class="text-xs font-medium text-text-main">
             {dragging ? 'Drop to queue' : 'Pick or drop several files'}
           </span>
@@ -1736,7 +1733,7 @@
           <ul class="divide-y divide-border rounded-[10px] border border-border-subtle">
             {#each pickedFiles as file, index (file.name + '|' + file.size)}
               <li class="flex items-center gap-3 px-3 py-2">
-                <span class="material-symbols-outlined text-[16px] text-text-subtle shrink-0">description</span>
+                <Icon name="description" size={16} class="text-text-subtle shrink-0" />
                 <span class="text-xs text-text-main truncate flex-1">{file.name}</span>
                 <span class="text-[11px] text-text-subtle shrink-0">{(file.size / 1024).toFixed(1)} KB</span>
                 <button
@@ -1745,7 +1742,7 @@
                   aria-label={`Remove ${file.name}`}
                   class="text-text-subtle hover:text-error leading-none shrink-0"
                 >
-                  <span class="material-symbols-outlined text-[16px]">close</span>
+                  <Icon name="close" size={16} />
                 </button>
               </li>
             {/each}

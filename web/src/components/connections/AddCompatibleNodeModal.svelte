@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { api } from '../../api/client'
   import Badge from '../../lib/ui/Badge.svelte'
   import Button from '../../lib/ui/Button.svelte'
@@ -216,7 +217,7 @@
             <span class="flex w-full items-center justify-between gap-2">
               <span class="text-sm font-medium text-text-main">{option.label}</span>
               {#if selectedType === option.value}
-                <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">check</span>
+                <Icon name="check" size={16} class="text-brand-500" />
               {/if}
             </span>
             <span class="text-xs text-text-muted">{option.summary}</span>

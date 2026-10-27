@@ -39,25 +39,11 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import subsetFont from 'subset-font'
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const assetRoot = join(webRoot, 'src', 'assets')
 const fontRoot = join(assetRoot, 'fonts')
 
-/**
- * The Material Symbols axes the stylesheet pins. Pinning them is lossless for
- * this UI: `web/src/index.css` sets exactly these values on every
- * `.material-symbols-outlined` span, and the only axis the UI varies is FILL,
- * which the sidebar's active-item state flips between 0 and 1 — so FILL keeps
- * its full range and nothing else is reachable.
- */
-const SYMBOL_AXES = {
-  wght: 400,
-  GRAD: 0,
-  opsz: 24,
-  FILL: { min: 0, max: 1, default: 0 },
-} as const
 
 /** Fontsource files copied verbatim into `src/assets/fonts`. */
 const VENDORED = [
@@ -97,33 +83,10 @@ async function vendorTextFonts(): Promise<void> {
   }
 }
 
-async function instanceSymbolFont(): Promise<void> {
-  const source = join(
-    webRoot,
-    'node_modules',
-    'material-symbols',
-    'material-symbols-outlined.woff2'
-  )
-  const original = readFileSync(source)
-  const subset = await subsetFont(original, undefined, {
-    targetFormat: 'woff2',
-    keepAllGlyphs: true,
-    variationAxes: SYMBOL_AXES,
-  })
-  const target = join(assetRoot, 'material-symbols-outlined.woff2')
-  writeFileSync(target, subset)
-  console.log(
-    `  material-symbols-outlined.woff2 — ${(original.length / 1024).toFixed(0)} KB → ${(
-      subset.length / 1024
-    ).toFixed(0)} KB`
-  )
-}
-
 async function main(): Promise<void> {
   console.log('Vendoring dashboard fonts...')
   mkdirSync(assetRoot, { recursive: true })
   await vendorTextFonts()
-  await instanceSymbolFont()
 }
 
 if (import.meta.main) await main()

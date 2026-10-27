@@ -45,7 +45,8 @@
   import { setHiddenNavEntries } from './lib/navVisibility.svelte'
   import { setDisplayCurrency } from './lib/currency.svelte'
   import { applyAnimationLevel } from './lib/displayPrefs'
-  import { initBackground } from './lib/background.svelte'
+  import { backgroundMedia, initBackground } from './lib/background.svelte'
+  const bgMedia = $derived(backgroundMedia())
 
   let activeTab = $state<ActiveTab>(
     typeof window !== 'undefined' ? pathToTab(window.location.pathname) : 'endpoint'
@@ -330,7 +331,11 @@
     }}
   />
 {:else}
-  <div class="app-bg" aria-hidden="true"></div>
+  <div class="app-bg" aria-hidden="true">
+    {#if bgMedia?.kind === 'video'}
+      <video class="app-bg-media" src={bgMedia.url} autoplay muted loop playsinline></video>
+    {/if}
+  </div>
 
   <div class="app-shell-root" data-drawer={isMobileMenuOpen ? 'open' : undefined}>
     <Toasts />

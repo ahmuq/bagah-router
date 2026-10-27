@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   // Port of decolua/9router src/shared/components/Modal.js
   import type { Snippet } from 'svelte'
 
@@ -73,7 +74,7 @@
             {#if title}
               <h2 class="flex items-center gap-2 text-[13px] font-semibold text-text-main truncate">
                 {#if icon}
-                  <span class="material-symbols-outlined text-[17px] text-text-muted">{icon}</span>
+                  <Icon name={icon} size={17} class="text-text-muted" />
                 {/if}
                 {title}
               </h2>
@@ -85,7 +86,7 @@
             aria-label="Close"
             class="topbar-icon-button"
           >
-            <span class="material-symbols-outlined" style="font-size:17px">close</span>
+            <Icon name="close" size={17} />
           </button>
         </div>
       {/if}

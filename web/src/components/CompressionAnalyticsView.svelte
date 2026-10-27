@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   import { onDestroy, type Snippet } from 'svelte'
   import {
     api,
@@ -243,7 +244,7 @@
     <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">Total Requests</span>
-        <span class="material-symbols-outlined text-[20px] text-brand-500">compress</span>
+        <Icon name="compress" size={20} class="text-brand-500" />
       </div>
       <div class="mt-3">
         <div class="text-2xl font-bold text-text-main">{totalAttempts.toLocaleString()}</div>
@@ -257,7 +258,7 @@
     <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">Tokens Saved</span>
-        <span class="material-symbols-outlined text-[20px] text-emerald-500">token</span>
+        <Icon name="token" size={20} class="text-emerald-500" />
       </div>
       <div class="mt-3">
         <div class="text-2xl font-bold text-emerald-500">
@@ -271,7 +272,7 @@
     <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">Avg Savings</span>
-        <span class="material-symbols-outlined text-[20px] text-blue-400">percent</span>
+        <Icon name="percent" size={20} class="text-blue-400" />
       </div>
       <div class="mt-3">
         <div class="text-2xl font-bold text-text-main">
@@ -285,7 +286,7 @@
     <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">Avg Duration</span>
-        <span class="material-symbols-outlined text-[20px] text-purple-400">timer</span>
+        <Icon name="timer" size={20} class="text-purple-400" />
       </div>
       <div class="mt-3">
         <div class="text-2xl font-bold text-text-main">
@@ -299,7 +300,7 @@
     <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">Receipts</span>
-        <span class="material-symbols-outlined text-[20px] text-cyan-400">receipt_long</span>
+        <Icon name="receipt_long" size={20} class="text-cyan-400" />
       </div>
       <div class="mt-3">
         <div class="text-2xl font-bold text-text-main">
@@ -315,7 +316,7 @@
     <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">Est. Saved</span>
-        <span class="material-symbols-outlined text-[20px] text-emerald-400">attach_money</span>
+        <Icon name="attach_money" size={20} class="text-emerald-400" />
       </div>
       <div class="mt-3">
         <div class="text-2xl font-bold text-emerald-500">
@@ -328,7 +329,7 @@
     <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between col-span-2 sm:col-span-1 lg:col-span-2 xl:col-span-1">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">ROI Speed</span>
-        <span class="material-symbols-outlined text-[20px] text-emerald-400">bolt</span>
+        <Icon name="bolt" size={20} class="text-emerald-400" />
       </div>
       <div class="mt-3">
         <div class="text-2xl font-bold text-emerald-500">
@@ -346,7 +347,7 @@
   <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm">
     <div class="flex flex-col gap-1 mb-4">
       <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
-        <span class="material-symbols-outlined text-[18px] text-brand-500">monitoring</span>
+        <Icon name="monitoring" size={18} class="text-brand-500" />
         Hourly Token Savings Trend
       </h3>
       <p class="text-xs text-text-subtle">Tokens saved over recent hours.</p>
@@ -402,7 +403,7 @@
     <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-4">
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-[18px] text-brand-500">tune</span>
+          <Icon name="tune" size={18} class="text-brand-500" />
           Breakdown by Mode
         </h3>
         <span class="text-xs text-text-muted">{modeList.length} mode(s)</span>
@@ -447,7 +448,7 @@
     <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-4">
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-[18px] text-brand-500">dns</span>
+          <Icon name="dns" size={18} class="text-brand-500" />
           Breakdown by Provider
         </h3>
         <span class="text-xs text-text-muted">
@@ -493,7 +494,7 @@
     <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-4">
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-[18px] text-brand-500">model_training</span>
+          <Icon name="model_training" size={18} class="text-brand-500" />
           Breakdown by Model
         </h3>
         <span class="text-xs text-text-muted">
@@ -543,7 +544,7 @@
     <div class="flex items-center justify-between">
       <div>
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-[18px] text-brand-500">trophy</span>
+          <Icon name="trophy" size={18} class="text-brand-500" />
           Top 10 Biggest Token Savers
         </h3>
         <p class="text-xs text-text-subtle">Individual requests with the highest prompt token reduction.</p>
@@ -586,7 +587,7 @@
                         class="text-text-subtle hover:text-text-main shrink-0"
                         title="Copy Request ID"
                       >
-                        <span class="material-symbols-outlined text-[13px]">content_copy</span>
+                        <Icon name="content_copy" size={13} />
                       </button>
                     {/if}
                   </div>
@@ -630,7 +631,7 @@
   {#if isPanelVisible('compression.receipts')}
   <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm">
     <h3 class="text-sm font-semibold text-text-main mb-3 flex items-center gap-1.5">
-      <span class="material-symbols-outlined text-[18px] text-brand-500">receipt_long</span>
+      <Icon name="receipt_long" size={18} class="text-brand-500" />
       Upstream Usage Receipts Telemetry
     </h3>
 

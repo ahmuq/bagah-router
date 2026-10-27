@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { parseSearchQuery } from '../../lib/modelSearchFilter'
 
   interface Props {
@@ -20,7 +21,7 @@
 </script>
 
 <div class="relative">
-  <span class="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none text-[16px]">search</span>
+  <Icon name="search" size={16} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
   <input
     type="text"
     {placeholder}
@@ -41,7 +42,7 @@
         aria-label="Clear search"
         class="p-1 rounded text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors cursor-pointer"
       >
-        <span class="material-symbols-outlined text-[14px]">close</span>
+        <Icon name="close" size={14} />
       </button>
     {/if}
   </div>

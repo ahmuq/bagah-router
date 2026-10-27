@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   import { api, type SystemVersionInfo } from '../api/client'
   import { marked } from 'marked'
   import { copyToClipboard } from '../lib/clipboard'
@@ -189,7 +190,7 @@
       <div class="flex items-center justify-between pb-3 border-b border-border-subtle">
         <div class="flex items-center gap-2.5">
           <div class="size-9 rounded-full flex items-center justify-center bg-amber-500/10 text-amber-500">
-            <span class="material-symbols-outlined text-[20px]">upgrade</span>
+            <Icon name="upgrade" size={20} />
           </div>
           <div>
             <h2 class="text-base font-semibold text-text-main">
@@ -206,7 +207,7 @@
           class="p-1 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors cursor-pointer"
           aria-label="Close"
         >
-          <span class="material-symbols-outlined text-[20px]">close</span>
+          <Icon name="close" size={20} />
         </button>
       </div>
 
@@ -216,7 +217,7 @@
           <div class="p-4 rounded-xl bg-surface-2 border border-border-subtle text-xs text-text-main leading-relaxed max-h-60 overflow-y-auto custom-scrollbar changelog-body">
             {#if isLoadingChangelog}
               <div class="flex items-center justify-center py-6 text-text-muted gap-2">
-                <span class="material-symbols-outlined animate-spin text-[20px] text-primary">progress_activity</span>
+                <Icon name="progress_activity" size={20} class="animate-spin text-primary" />
                 <span>Loading changes...</span>
               </div>
             {:else if releaseNotesHtml}
@@ -241,7 +242,7 @@
             onclick={copyInstallCmd}
             class="px-2.5 py-1 text-xs rounded-lg bg-surface hover:bg-surface-3 border border-border-subtle text-text-main transition-colors cursor-pointer shrink-0 flex items-center gap-1"
           >
-            <span class="material-symbols-outlined text-[14px]">content_copy</span>
+            <Icon name="content_copy" size={14} />
             <span>{copied ? 'Copied!' : 'Copy'}</span>
           </button>
         </div>
@@ -249,17 +250,17 @@
 
       {#if updateStatus === 'updating'}
         <div class="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 flex items-center gap-2 text-xs">
-          <span class="material-symbols-outlined animate-spin text-[18px]">progress_activity</span>
+          <Icon name="progress_activity" size={18} class="animate-spin" />
           <span>{updateMsg}</span>
         </div>
       {:else if updateStatus === 'success'}
         <div class="p-3 rounded-xl bg-green-500/10 border border-green-500/20 text-green-600 dark:text-green-400 flex items-center gap-2 text-xs">
-          <span class="material-symbols-outlined text-[18px]">check_circle</span>
+          <Icon name="check_circle" size={18} />
           <span>{updateMsg}</span>
         </div>
       {:else if updateStatus === 'error'}
         <div class="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 flex items-center gap-2 text-xs">
-          <span class="material-symbols-outlined text-[18px]">error</span>
+          <Icon name="error" size={18} />
           <span>{updateMsg}</span>
         </div>
       {/if}
@@ -288,7 +289,7 @@
           disabled={isUpdating}
           class="px-4 py-2 text-xs font-semibold rounded-lg bg-primary hover:bg-primary-hover text-white transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm"
         >
-          <span class="material-symbols-outlined text-[16px]">autorenew</span>
+          <Icon name="autorenew" size={16} />
           <span>{isUpdating ? 'Updating...' : 'Auto Update'}</span>
         </button>
       </div>
@@ -301,7 +302,7 @@
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-6">
     <div class="text-center p-8 bg-surface border border-border-subtle rounded-2xl shadow-2xl max-w-sm w-full animate-in fade-in">
       <div class="flex items-center justify-center size-14 rounded-full bg-red-500/20 text-red-500 mx-auto mb-4">
-        <span class="material-symbols-outlined text-[28px]">power_off</span>
+        <Icon name="power_off" size={28} />
       </div>
       <h2 class="text-lg font-semibold text-text-main mb-1">Server Stopped</h2>
       <p class="text-xs text-text-muted mb-4">

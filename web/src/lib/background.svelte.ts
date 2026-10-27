@@ -30,6 +30,13 @@ export interface AppBackground {
   readonly hasCustom: boolean
   /** Bumps on every upload so a replacement reloads even while one is set. */
   readonly revision: number
+  /** How opaque the card surface is over the artwork (0–100). */
+  readonly cardsAlpha: number
+  /** How far the card blurs what is behind it (0–40 px). */
+  readonly cardsBlur: number
+  /** Same two knobs for the rail and topbar. */
+  readonly chromeAlpha: number
+  readonly chromeBlur: number
 }
 
 export const BACKGROUND_DEFAULTS: AppBackground = {
@@ -42,6 +49,10 @@ export const BACKGROUND_DEFAULTS: AppBackground = {
   scale: 100,
   hasCustom: false,
   revision: 0,
+  cardsAlpha: 84,
+  cardsBlur: 18,
+  chromeAlpha: 66,
+  chromeBlur: 18,
 }
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
@@ -60,6 +71,10 @@ export function normalizeBackground(raw: unknown): AppBackground {
     scale: clamp(source.scale, 100, 180, BACKGROUND_DEFAULTS.scale),
     hasCustom: source.hasCustom === true,
     revision: clamp(source.revision, 0, Number.MAX_SAFE_INTEGER, 0),
+    cardsAlpha: clamp(source.cardsAlpha, 0, 100, BACKGROUND_DEFAULTS.cardsAlpha),
+    cardsBlur: clamp(source.cardsBlur, 0, 40, BACKGROUND_DEFAULTS.cardsBlur),
+    chromeAlpha: clamp(source.chromeAlpha, 0, 100, BACKGROUND_DEFAULTS.chromeAlpha),
+    chromeBlur: clamp(source.chromeBlur, 0, 40, BACKGROUND_DEFAULTS.chromeBlur),
   }
 }
 
@@ -83,6 +98,11 @@ function persist(next: AppBackground): void {
 
 let state = $state<AppBackground>(read())
 let objectURL: string | null = null
+let mediaKind = $state<'image' | 'video'>('image')
+
+export function backgroundMedia(): { url: string; kind: 'image' | 'video' } | null {
+  return objectURL ? { url: objectURL, kind: mediaKind } : null
+}
 
 export function backgroundSettings(): AppBackground {
   return state
@@ -97,6 +117,10 @@ export function applyBackground(): void {
   root.style.setProperty('--app-bg-opacity', state.enabled ? (state.opacity / 100).toFixed(2) : '0')
   root.style.setProperty('--app-bg-blur', `${state.blur}px`)
   root.style.setProperty('--app-bg-scale', (state.scale / 100).toFixed(2))
+  root.style.setProperty('--glass-cards-alpha', String(state.cardsAlpha))
+  root.style.setProperty('--glass-cards-blur', `${state.cardsBlur}px`)
+  root.style.setProperty('--glass-chrome-alpha', String(state.chromeAlpha))
+  root.style.setProperty('--glass-chrome-blur', `${state.chromeBlur}px`)
   root.dataset.bgActive = state.enabled ? 'true' : 'false'
 }
 
@@ -177,6 +201,7 @@ export async function initBackground(): Promise<void> {
     const blob = await readBlob()
     if (!blob) return
     swapObjectURL(blob)
+    mediaKind = blob.type.startsWith('video/') ? 'video' : 'image'
     state = { ...state, hasCustom: true }
     applyBackground()
   } catch {
@@ -185,12 +210,14 @@ export async function initBackground(): Promise<void> {
 }
 
 export async function setBackgroundImage(file: File): Promise<void> {
-  if (!file.type.startsWith('image/')) throw new Error('Choose an image file (PNG, JPEG, WebP or AVIF).')
+  const kind = file.type.startsWith('video/') ? 'video' : file.type.startsWith('image/') ? 'image' : null
+  if (!kind) throw new Error('Choose an image or a video file.')
   if (file.size > MAX_UPLOAD_BYTES) {
-    throw new Error(`That image is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is 12 MB.`)
+    throw new Error(`That file is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is 12 MB.`)
   }
   await writeBlob(file)
   swapObjectURL(file)
+  mediaKind = kind
   state = { ...state, hasCustom: true, enabled: true, revision: state.revision + 1 }
   persist(state)
   applyBackground()

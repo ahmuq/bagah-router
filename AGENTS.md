@@ -380,8 +380,8 @@ Always use the established design tokens defined in `web/src/index.css` for cons
 - **Shadows**: `shadow-[var(--shadow-card)]` (panel), `shadow-[var(--shadow-popout)]` (menu/dialog lifted).
 - **Shell classes** (do not hand-roll these): `.app-shell-root`, `.app-sidebar`, `.app-topbar`, `.app-content`, `.app-bg`, `.nav-link-item`, `.brand-header`, `.topbar-icon-button`, `.rail-toggle` (drawer trigger, hidden ≥861px).
 - **Icons**:
-  - Google Material Symbols: `<span class="material-symbols-outlined text-[18px]">icon_name</span>`
-  - Lucide Svelte: `import { IconName } from 'lucide-svelte'; <IconName size={18} />`
+  - **Only Lucide, through the shared wrapper**: `import Icon from '<rel>/lib/ui/Icon.svelte'` then `<Icon name="expand_more" size={18} />`. The `name` keeps the Material vocabulary (`close`, `visibility`, nav ids from `nav.ts`) and maps to a Lucide component in `Icon.svelte`; an unmapped name renders a neutral circle rather than crashing. Never import a Lucide icon directly in a view — add it to the map once so the bundle keeps the icon set bounded.
+  - **No icon font is shipped.** Material Symbols' 349 KB woff2 was removed with the sweep; do not reintroduce a glyph font or a CDN icon stylesheet.
 
 ---
 
@@ -444,15 +444,18 @@ This is not a hypothetical: the dashboard pulled Inter, JetBrains Mono and Mater
 - Fonts are vendored into `web/src/assets` and served from the gateway's own origin. `web/src/lib/self-hosted-fonts.test.ts` fails the build if a font-CDN URL comes back.
 - `font-display: swap` for text fonts, so a slow font never hides content. `font-display: block` for the icon font, because an icon drawn in the fallback face is a *wrong* glyph, and a row of wrong glyphs is worse than a row of blanks.
 
-#### G.2 Instance the icon font, do not ship it raw
+#### G.2 Icons are components, not a font
 
-The Material Symbols variable font ships every glyph the family defines on every axis, live: **3.9 MB**. The dashboard draws a few hundred of them.
+The dashboard used to ship Material Symbols: a 3.9 MB variable font, instanced
+down to 349 KB and loaded on every first paint. Every glyph was a ligature a
+`<span>` resolved at render time, which meant an icon was invisible until a
+font arrived and could not be tree-shaken.
 
-`bun run vendor:fonts` (`web/scripts/vendor-fonts.ts`) writes an instanced copy to `web/src/assets/material-symbols-outlined.woff2`: the axes the stylesheet pins anyway are pinned (`wght` 400, `GRAD` 0, `opsz` 24), `FILL` keeps its full 0..1 range because the sidebar flips it, and **every glyph is kept** — 3.9 MB → **349 KB**, and an icon name added to the catalog tomorrow still renders instead of showing as tofu.
-
-- The file is committed and the generator is deterministic; CI never runs it.
-- `web/src/lib/icon-font-budget.test.ts` pins the size budget.
-- **Keep every glyph.** Subsetting to the icons in use today is smaller and breaks silently the first time someone adds an icon — the failure is a blank square, and nothing in the build catches it.
+Icons are now Lucide components behind `web/src/lib/ui/Icon.svelte`: the map
+imports ~120 glyphs, and the bundler keeps only those. The font, its `@font-face`
+and the vendor step that instanced it are gone; the JS bundle grew by ~60 KB raw
+while the 349 KB font disappeared from the transfer. The `name` prop keeps the
+Material vocabulary because nav ids and stored settings already use it.
 
 #### G.3 Serve the bundle compressed
 

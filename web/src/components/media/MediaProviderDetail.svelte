@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { onMount } from 'svelte'
   import { api, getStoredAPIKey, type APIKey, type ProviderConnection, type Settings } from '../../api/client'
   import { emailPrivacy, formatEmailLabel } from '../../lib/privacy'
@@ -616,7 +617,7 @@
       href={parentPath}
       onclick={(e) => { e.preventDefault(); onBack() }}
     >
-      <span class="material-symbols-outlined text-lg">arrow_back</span>
+      <Icon name="arrow_back" size={16} />
       {kindTitle}
     </a>
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
@@ -640,7 +641,7 @@
               rel="noopener noreferrer"
               class="text-xs text-primary hover:underline inline-flex items-center gap-1"
             >
-              <span class="material-symbols-outlined text-sm">open_in_new</span>
+              <Icon name="open_in_new" size={13} />
               Get API Key
             </a>
           {/if}
@@ -656,7 +657,7 @@
               : 'border-border-subtle bg-surface text-text-muted hover:text-text-main hover:bg-surface-2'}"
             title={$emailPrivacy ? 'Show full email' : 'Mask / hide email'}
           >
-            <span class="material-symbols-outlined text-[16px]">{$emailPrivacy ? 'visibility_off' : 'visibility'}</span>
+            <Icon name={$emailPrivacy ? 'visibility_off' : 'visibility'} size={16} />
             <span class="hidden sm:inline">{$emailPrivacy ? 'Email Masked' : 'Mask Email'}</span>
           </button>
         </div>
@@ -674,7 +675,7 @@
   <!-- 2. Notice Banner (Free tier / sign up) -->
   {#if provider.notice?.text}
     <div class="flex flex-col gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 sm:flex-row sm:items-center">
-      <span class="material-symbols-outlined text-[16px] text-blue-500 shrink-0">info</span>
+      <Icon name="info" size={16} class="text-blue-500 shrink-0" />
       <p class="min-w-0 flex-1 text-xs leading-relaxed text-blue-600 dark:text-blue-400">{provider.notice.text}</p>
       {#if provider.notice.apiKeyUrl}
         <a
@@ -732,7 +733,7 @@
             onclick={() => (showAddConnModal = true)}
             class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-primary text-white font-medium hover:bg-primary/90 transition-colors cursor-pointer"
           >
-            <span class="material-symbols-outlined text-sm">add</span>
+            <Icon name="add" size={13} />
             Add Connection
           </button>
         </div>
@@ -749,7 +750,7 @@
                     class="p-1 text-text-muted hover:text-text-main disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                     title="Move Up"
                   >
-                    <span class="material-symbols-outlined text-sm">keyboard_arrow_up</span>
+                    <Icon name="keyboard_arrow_up" size={13} />
                   </button>
                   <button
                     type="button"
@@ -758,10 +759,10 @@
                     class="p-1 text-text-muted hover:text-text-main disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                     title="Move Down"
                   >
-                    <span class="material-symbols-outlined text-sm">keyboard_arrow_down</span>
+                    <Icon name="keyboard_arrow_down" size={13} />
                   </button>
                 </div>
-                <span class="material-symbols-outlined text-base text-text-muted shrink-0">key</span>
+                <Icon name="key" size={14} class="text-text-muted shrink-0" />
                 <span class="text-sm font-medium text-text-main truncate">{formatEmailLabel(conn.displayName || conn.name || conn.email || conn.id, $emailPrivacy)}</span>
                 <button
                   type="button"
@@ -778,7 +779,7 @@
                   onclick={() => handleOpenEditConn(conn)}
                   class="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg border border-border hover:bg-surface-2 text-text-main transition-colors cursor-pointer"
                 >
-                  <span class="material-symbols-outlined text-sm">edit</span>
+                  <Icon name="edit" size={13} />
                   Edit
                 </button>
                 <button
@@ -786,7 +787,7 @@
                   onclick={() => handleDeleteConn(conn.id)}
                   class="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg border border-red-500/20 text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
                 >
-                  <span class="material-symbols-outlined text-sm">delete</span>
+                  <Icon name="delete" size={13} />
                   Delete
                 </button>
               </div>
@@ -798,7 +799,7 @@
               onclick={() => (showAddConnModal = true)}
               class="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg bg-primary text-white hover:bg-primary/90 transition-colors cursor-pointer"
             >
-              <span class="material-symbols-outlined text-sm">add</span>
+              <Icon name="add" size={13} />
               Add
             </button>
           </div>
@@ -823,12 +824,7 @@
               class="group px-3 py-2 rounded-lg border flex items-center gap-2 hover:bg-sidebar/50
                 {verdict?.ok ? 'border-green-500/40' : verdict ? 'border-red-500/40' : 'border-border'}"
             >
-              <span
-                class="material-symbols-outlined text-base text-text-muted"
-                style="color: {verdict?.ok ? '#22c55e' : verdict ? '#ef4444' : 'inherit'}"
-              >
-                {verdict?.ok ? 'check_circle' : verdict ? 'cancel' : 'smart_toy'}
-              </span>
+              <Icon name={verdict?.ok ? 'check_circle' : verdict ? 'cancel' : 'smart_toy'} size={14} class="text-text-muted" />
               <div class="flex flex-col gap-1 min-w-0">
                 <code class="text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded">{m.id}</code>
                 <span class="text-[9px] text-text-muted/70 italic pl-1">{m.name || m.id}</span>
@@ -851,7 +847,7 @@
                   class="p-1 hover:bg-surface-2 rounded text-text-muted hover:text-primary transition-colors cursor-pointer disabled:cursor-not-allowed"
                   title={verdict?.error || (verdict?.ok ? `Test passed in ${verdict.latency ?? 0} ms` : 'Test Model')}
                 >
-                  <span class="material-symbols-outlined text-sm {testingModelId === m.id ? 'animate-spin' : ''}">science</span>
+                  <Icon name="science" size={13} class="{testingModelId === m.id ? 'animate-spin' : ''}" />
                 </button>
                 <button
                   type="button"
@@ -859,7 +855,7 @@
                   class="p-1 hover:bg-surface-2 rounded text-text-muted hover:text-primary transition-colors cursor-pointer"
                   title="Copy Model ID"
                 >
-                  <span class="material-symbols-outlined text-sm">{copiedModelId === m.id ? 'check' : 'content_copy'}</span>
+                  <Icon name={copiedModelId === m.id ? 'check' : 'content_copy'} size={13} />
                 </button>
               </div>
             </div>
@@ -881,7 +877,7 @@
             rel="noopener noreferrer"
             class="text-xs text-primary hover:underline inline-flex items-center gap-1"
           >
-            <span class="material-symbols-outlined text-sm">open_in_new</span>
+            <Icon name="open_in_new" size={13} />
             Get API Key
           </a>
         {/if}
@@ -997,7 +993,7 @@
                 onclick={() => (exampleInput = '')}
                 class="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-primary transition-colors cursor-pointer"
               >
-                <span class="material-symbols-outlined text-[14px]">close</span>
+                <Icon name="close" size={14} />
               </button>
             {/if}
           </div>
@@ -1029,7 +1025,7 @@
                 onclick={() => (exampleInput = '')}
                 class="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-primary transition-colors cursor-pointer"
               >
-                <span class="material-symbols-outlined text-[14px]">close</span>
+                <Icon name="close" size={14} />
               </button>
             {/if}
           </div>
@@ -1065,7 +1061,7 @@
                 onclick={() => (exampleInput = '')}
                 class="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-primary transition-colors cursor-pointer"
               >
-                <span class="material-symbols-outlined text-[14px]">close</span>
+                <Icon name="close" size={14} />
               </button>
             {/if}
           </div>
@@ -1217,7 +1213,7 @@
               onclick={copyCurl}
               class="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors cursor-pointer mr-2"
             >
-              <span class="material-symbols-outlined text-[14px]">content_copy</span>
+              <Icon name="content_copy" size={14} />
               {copiedCurl ? 'Copied' : 'Copy'}
             </button>
             <button
@@ -1226,7 +1222,7 @@
               disabled={isTestingExample}
               class="flex w-full sm:w-auto items-center justify-center gap-1.5 px-3 py-1 rounded-lg bg-primary text-white text-xs font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
-              <span class="material-symbols-outlined text-[14px]">play_arrow</span>
+              <Icon name="play_arrow" size={14} />
               {isTestingExample ? 'Running...' : 'Run'}
             </button>
           </div>
@@ -1264,7 +1260,7 @@
           onclick={() => (showAddConnModal = false)}
           class="p-1 rounded text-text-muted hover:text-text-main cursor-pointer"
         >
-          <span class="material-symbols-outlined text-lg">close</span>
+          <Icon name="close" size={16} />
         </button>
       </div>
       {#if newConnError}
@@ -1327,7 +1323,7 @@
           onclick={() => (editingConn = null)}
           class="p-1 rounded text-text-muted hover:text-text-main cursor-pointer"
         >
-          <span class="material-symbols-outlined text-lg">close</span>
+          <Icon name="close" size={16} />
         </button>
       </div>
       <div class="flex flex-col gap-1.5">

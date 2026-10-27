@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   // Port of Next.js ProviderLimits/QuotaTable.js for the Go dashboard.
   import {
     formatResetTime,
@@ -252,7 +253,7 @@
               title="Hide this quota row"
               aria-label="Hide quota {quota.name}"
             >
-              <span class="material-symbols-outlined text-[15px]">visibility_off</span>
+              <Icon name="visibility_off" size={15} />
             </button>
           {/if}
         </div>

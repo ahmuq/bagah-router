@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   // Capacity limits, as a section inside the OpenAI/Anthropic-compatible node
   // dialogs — not a card of its own: the fields use the same Input as Name, Prefix
   // and Base URL, separated from them by a rule, and collapsed to one header line
@@ -85,9 +86,7 @@
         {#if open}Optional. Applied to every request routed through this node.{:else}{nodeLimitsSummary(draft)}{/if}
       </span>
     </span>
-    <span class="material-symbols-outlined text-[20px] text-text-muted shrink-0" aria-hidden="true">
-      {open ? 'expand_less' : 'expand_more'}
-    </span>
+    <Icon name={open ? 'expand_less' : 'expand_more'} size={20} class="text-text-muted shrink-0" />
   </button>
 
   {#if open}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   // Port of upstream AddCustomModelModal.js (dashboard/providers/[id]).
   import Button from '../../lib/ui/Button.svelte'
   import Modal from '../../lib/ui/Modal.svelte'
@@ -183,7 +184,7 @@
             disabled={!modelId.trim() || testStatus === 'testing'}
           >
             {#if testStatus !== 'testing'}
-              <span class="material-symbols-outlined text-[18px]">science</span>
+              <Icon name="science" size={18} />
             {/if}
             {testStatus === 'testing' ? 'Testing...' : 'Test'}
           </Button>
@@ -308,13 +309,13 @@
 
     {#if testStatus === 'ok'}
       <div class="flex items-center gap-2 text-sm text-green-600">
-        <span class="material-symbols-outlined text-base">check_circle</span>
+        <Icon name="check_circle" size={14} />
         Model is reachable
       </div>
     {/if}
     {#if testStatus === 'error'}
       <div class="flex items-start gap-2 text-sm text-red-500">
-        <span class="material-symbols-outlined text-base shrink-0">cancel</span>
+        <Icon name="cancel" size={14} class="shrink-0" />
         <span>{testError || 'Model not reachable'}</span>
       </div>
     {/if}

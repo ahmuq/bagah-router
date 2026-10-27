@@ -41,7 +41,9 @@ describe('dashboard fonts are self-hosted', () => {
     const css = readFileSync(join(SRC, 'index.css'), 'utf8')
     expect(css).toContain("font-family: 'Inter'")
     expect(css).toContain("font-family: 'JetBrains Mono'")
-    expect(css).toContain("font-family: 'Material Symbols Outlined'")
+    // Material Symbols is gone: the icons are Lucide components now, so the
+    // 349 KB glyph font and its @font-face are not part of the bundle.
+    expect(css).not.toContain('Material Symbols')
     expect(css).not.toMatch(CDN_FONT_URL)
   })
 

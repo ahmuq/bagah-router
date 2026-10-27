@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   // Node Health table for the Details section (issue #280): providers ranked by
   // a 7-day health score, expandable to the models under each node. Port of
   // techysy/10router's ScoreTable in UsageDashboard.
@@ -94,9 +95,7 @@
           >
             <td class="py-2.5 px-3 min-w-0">
               <div class="flex min-w-0 items-center gap-1">
-                <span class="material-symbols-outlined shrink-0 text-[16px] leading-none text-text-muted" aria-hidden="true">
-                  {open ? 'expand_more' : 'chevron_right'}
-                </span>
+                <Icon name={open ? 'expand_more' : 'chevron_right'} size={16} class="shrink-0 leading-none text-text-muted" />
                 <span class="truncate font-medium text-text-main" title={cleanName(node.name)}>{cleanName(node.name)}</span>
               </div>
             </td>

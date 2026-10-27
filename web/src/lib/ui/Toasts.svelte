@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   // Port of the toast stack in upstream DashboardLayout.js.
   import { notifications, type NotificationType } from '../notifications'
 
@@ -35,7 +36,7 @@
       class="rounded-[10px] border bg-[var(--app-glass-strong)] px-3 py-2.5 shadow-[var(--shadow-popout)] backdrop-blur-xl {style.wrapper}"
     >
       <div class="flex items-start gap-2">
-        <span class="material-symbols-outlined text-[17px] leading-5">{style.icon}</span>
+        <Icon name={style.icon} size={17} class="leading-5" />
         <div class="min-w-0 flex-1">
           {#if n.title}<p class="text-[12px] font-semibold text-text-main mb-0.5">{n.title}</p>{/if}
           <p class="text-[12px] text-text-muted whitespace-pre-wrap break-words">{n.message}</p>
@@ -47,7 +48,7 @@
             class="text-current/70 hover:text-current cursor-pointer"
             aria-label="Dismiss notification"
           >
-            <span class="material-symbols-outlined text-[16px]">close</span>
+            <Icon name="close" size={16} />
           </button>
         {/if}
       </div>

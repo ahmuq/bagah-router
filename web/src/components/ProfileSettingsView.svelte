@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   import { onDestroy, onMount } from 'svelte'
   import {
     Check,
@@ -1660,14 +1661,15 @@
               ></div>
             {/if}
             <div class="flex min-w-0 items-center gap-1.5">
-              <span
-                class="material-symbols-outlined cursor-grab text-[14px] text-text-subtle active:cursor-grabbing"
+              <Icon
+                name="drag_indicator"
+                size={14}
+                class="cursor-grab text-text-subtle active:cursor-grabbing"
                 title="Drag to reorder"
-                aria-hidden="true"
                 draggable="true"
                 ondragstart={(event) => startRowDrag(event, 'nav', entry.id)}
-                ondragend={endRowDrag}>drag_indicator</span
-              >
+                ondragend={endRowDrag}
+              />
               <p class="min-w-0 truncate text-xs text-text-main">{entry.label}</p>
             </div>
             <div class="flex items-center gap-2">
@@ -1681,7 +1683,7 @@
                     markLayoutEdit(() => (navOrder = moveNavEntry(navOrder, entry.id, -1)))}
                   class="rounded p-0.5 text-text-muted transition-colors hover:text-text-main disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  <span class="material-symbols-outlined text-[14px]">arrow_upward</span>
+                  <Icon name="arrow_upward" size={14} />
                 </button>
                 <button
                   type="button"
@@ -1692,7 +1694,7 @@
                     markLayoutEdit(() => (navOrder = moveNavEntry(navOrder, entry.id, 1)))}
                   class="rounded p-0.5 text-text-muted transition-colors hover:text-text-main disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  <span class="material-symbols-outlined text-[14px]">arrow_downward</span>
+                  <Icon name="arrow_downward" size={14} />
                 </button>
               </div>
               <Toggle
@@ -1829,14 +1831,15 @@
                 {/if}
                 <div class="flex min-w-0 items-center gap-1.5">
                   {#if grabbable}
-                    <span
-                      class="material-symbols-outlined cursor-grab text-[14px] text-text-subtle active:cursor-grabbing"
+                    <Icon
+                      name="drag_indicator"
+                      size={14}
+                      class="cursor-grab text-text-subtle active:cursor-grabbing"
                       title="Drag to reorder"
-                      aria-hidden="true"
                       draggable="true"
                       ondragstart={(event) => startRowDrag(event, 'panel', itemId, group.id)}
-                      ondragend={endRowDrag}>drag_indicator</span
-                    >
+                      ondragend={endRowDrag}
+                    />
                   {/if}
                   <p class="min-w-0 text-xs text-text-main">{item?.label}</p>
                 </div>
@@ -1851,7 +1854,7 @@
                         onclick={() => markLayoutEdit(() => movePanel(group.id, itemId, -1))}
                         class="rounded p-0.5 text-text-muted transition-colors hover:text-text-main disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                       >
-                        <span class="material-symbols-outlined text-[14px]">arrow_upward</span>
+                        <Icon name="arrow_upward" size={14} />
                       </button>
                       <button
                         type="button"
@@ -1861,7 +1864,7 @@
                         onclick={() => markLayoutEdit(() => movePanel(group.id, itemId, 1))}
                         class="rounded p-0.5 text-text-muted transition-colors hover:text-text-main disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                       >
-                        <span class="material-symbols-outlined text-[14px]">arrow_downward</span>
+                        <Icon name="arrow_downward" size={14} />
                       </button>
                     </div>
                   {/if}
@@ -1910,7 +1913,8 @@
         <div class="min-w-0 flex-1 space-y-3 text-xs">
           <p class="text-text-muted leading-relaxed">
             The artwork behind the sidebar and panels. The bundled backdrop is drawn in
-            gradients; upload a wallpaper to use your own. It never leaves this browser.
+            gradients; upload a wallpaper or a muted video to use your own. It never
+            leaves this browser, and the file is capped at 12 MB so the box keeps its memory.
           </p>
 
           <div class="flex flex-wrap items-center gap-2">
@@ -1921,7 +1925,7 @@
             >
               <Upload class="w-3.5 h-3.5" />
               {bgBusy ? 'Uploading…' : bg.hasCustom ? 'Replace image' : 'Upload image'}
-              <input type="file" accept="image/*" class="hidden" onchange={handleBackgroundPick} />
+              <input type="file" accept="image/*,video/*" class="hidden" onchange={handleBackgroundPick} />
             </label>
             {#if bg.hasCustom}
               <button
@@ -1984,6 +1988,55 @@
                 aria-label="Background zoom"
               />
             </label>
+          </div>
+
+          <div class="grid gap-3 border-t border-border-subtle pt-3 sm:grid-cols-2">
+            <div class="space-y-2">
+              <p class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Panels</p>
+              <label class="flex flex-col gap-1">
+                <span class="flex items-center justify-between text-[10px] text-text-muted">
+                  Opacity <span class="font-code text-text-muted">{bg.cardsAlpha}%</span>
+                </span>
+                <input
+                  type="range" min="0" max="100" step="1" value={bg.cardsAlpha}
+                  oninput={(e) => updateBackground({ cardsAlpha: Number((e.currentTarget as HTMLInputElement).value) })}
+                  class="w-full accent-brand-500" aria-label="Panel opacity"
+                />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="flex items-center justify-between text-[10px] text-text-muted">
+                  Blur <span class="font-code text-text-muted">{bg.cardsBlur}px</span>
+                </span>
+                <input
+                  type="range" min="0" max="40" step="1" value={bg.cardsBlur}
+                  oninput={(e) => updateBackground({ cardsBlur: Number((e.currentTarget as HTMLInputElement).value) })}
+                  class="w-full accent-brand-500" aria-label="Panel blur"
+                />
+              </label>
+            </div>
+            <div class="space-y-2">
+              <p class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Sidebar &amp; topbar</p>
+              <label class="flex flex-col gap-1">
+                <span class="flex items-center justify-between text-[10px] text-text-muted">
+                  Opacity <span class="font-code text-text-muted">{bg.chromeAlpha}%</span>
+                </span>
+                <input
+                  type="range" min="0" max="100" step="1" value={bg.chromeAlpha}
+                  oninput={(e) => updateBackground({ chromeAlpha: Number((e.currentTarget as HTMLInputElement).value) })}
+                  class="w-full accent-brand-500" aria-label="Sidebar and topbar opacity"
+                />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="flex items-center justify-between text-[10px] text-text-muted">
+                  Blur <span class="font-code text-text-muted">{bg.chromeBlur}px</span>
+                </span>
+                <input
+                  type="range" min="0" max="40" step="1" value={bg.chromeBlur}
+                  oninput={(e) => updateBackground({ chromeBlur: Number((e.currentTarget as HTMLInputElement).value) })}
+                  class="w-full accent-brand-500" aria-label="Sidebar and topbar blur"
+                />
+              </label>
+            </div>
           </div>
         </div>
       </div>

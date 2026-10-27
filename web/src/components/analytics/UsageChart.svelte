@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   // Usage trend chart for the Overview section (issue #280: visualization under
   // Recent Requests, above the usage breakdown filter). Port of
   // techysy/10router's UsageChart, drawn as plain SVG — the dashboard ships no
@@ -206,7 +207,7 @@
 <div class="flex min-w-0 flex-col gap-3">
   {#if loading}
     <div class="flex items-center justify-center py-12 text-text-muted text-xs">
-      <span class="material-symbols-outlined animate-spin text-[20px] mr-2" aria-hidden="true">progress_activity</span>
+      <Icon name="progress_activity" size={20} class="animate-spin mr-2" />
       Loading chart...
     </div>
   {:else if failed}

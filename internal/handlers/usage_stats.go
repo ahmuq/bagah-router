@@ -589,7 +589,11 @@ func HandleRequestDetails(repo *db.Repo) http.HandlerFunc {
 			}
 		}
 
-		rows, total, err := repo.GetRequestDetailsPaged(r.Context(), limit, offset, detailsSince(r.URL.Query().Get("period"), time.Now()))
+		status := r.URL.Query().Get("status")
+		if status != "ok" && status != "error" {
+			status = ""
+		}
+		rows, total, err := repo.GetRequestDetailsPaged(r.Context(), limit, offset, detailsSince(r.URL.Query().Get("period"), time.Now()), status)
 		if err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -605,6 +609,7 @@ func HandleRequestDetails(repo *db.Repo) http.HandlerFunc {
 			"total":   total,
 			"limit":   limit,
 			"offset":  offset,
+			"status":  status,
 		})
 	}
 }

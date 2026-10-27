@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   // Port of decolua/9router src/shared/components/Input.js
   let {
     label = '',
@@ -54,7 +55,7 @@
   <div class="relative">
     {#if icon}
       <div class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-text-muted">
-        <span class="material-symbols-outlined text-[20px]">{icon}</span>
+        <Icon name={icon} size={20} />
       </div>
     {/if}
     <input
@@ -71,7 +72,7 @@
 
   {#if error}
     <p class="text-xs text-red-500 flex items-center gap-1">
-      <span class="material-symbols-outlined text-[14px]">error</span>
+      <Icon name="error" size={14} />
       {error}
     </p>
   {:else if hint}

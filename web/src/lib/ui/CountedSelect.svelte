@@ -14,6 +14,7 @@
   from "the one under the header" is not worth a third copy of this logic.
 -->
 <script lang="ts">
+  import Icon from './Icon.svelte'
   import { maxPanelWidth, placePanel, placementStyle } from './menuPosition'
   import { portal } from './portal'
 
@@ -129,9 +130,7 @@
     {#if current}
       <span class="text-text-muted">({current.count})</span>
     {/if}
-    <span class="material-symbols-outlined text-[16px] text-text-muted" aria-hidden="true">
-      expand_more
-    </span>
+    <Icon name="expand_more" size={16} class="text-text-muted" />
   </button>
 
   {#if open}
@@ -161,7 +160,7 @@
           <span class="flex items-center gap-2">
             <span class="text-text-muted">{o.count}</span>
             {#if value === o.value}
-              <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">check</span>
+              <Icon name="check" size={16} class="text-brand-500" />
             {/if}
           </span>
         </button>

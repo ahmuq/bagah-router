@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { onMount } from 'svelte'
   import { api, type APIKey, type Combo, type ProviderConnection, type ProviderNode, type Settings } from '../../api/client'
   import { getProvidersByKind, type ProviderCatalogItem } from '../../lib/providers'
@@ -153,7 +154,7 @@
             onclick={handleCreateCombo}
             class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-surface border border-border hover:bg-surface-2 text-text-main text-xs font-medium transition-colors cursor-pointer shadow-sm"
           >
-            <span class="material-symbols-outlined text-sm">add</span>
+            <Icon name="add" size={13} />
             Create Combo
           </button>
         {/if}
@@ -163,7 +164,7 @@
             onclick={() => (showCustomModal = true)}
             class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold transition-colors cursor-pointer shadow-sm"
           >
-            <span class="material-symbols-outlined text-sm">add</span>
+            <Icon name="add" size={13} />
             Add Custom Embedding
           </button>
         {/if}
@@ -179,7 +180,7 @@
               <Card padding="xs" class="h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer">
                 <div class="flex items-center gap-3">
                   <div class="size-8 rounded-lg flex items-center justify-center shrink-0 bg-primary/10 text-primary">
-                    <span class="material-symbols-outlined text-lg">alt_route</span>
+                    <Icon name="alt_route" size={16} />
                   </div>
                   <div class="min-w-0 flex-1">
                     <h3 class="font-semibold text-sm truncate">{combo.name}</h3>

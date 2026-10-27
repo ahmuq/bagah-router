@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { onMount } from 'svelte'
   import { api, getStoredAPIKey, type APIKey, type ProviderConnection } from '../../api/client'
   import { copyToClipboard } from '../../lib/clipboard'
@@ -226,7 +227,7 @@
             title={useTunnel ? 'Using tunnel' : 'Using local'}
             class="flex items-center gap-1 text-xs px-2 py-1.5 rounded-lg border shrink-0 transition-colors cursor-pointer {useTunnel ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border text-text-muted hover:text-primary'}"
           >
-            <span class="material-symbols-outlined text-[14px]">wifi_tethering</span>
+            <Icon name="wifi_tethering" size={14} />
             Tunnel
           </button>
         {/if}
@@ -413,7 +414,7 @@
             onclick={handleCopyCurl}
             class="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors cursor-pointer"
           >
-            <span class="material-symbols-outlined text-[14px]">{copiedCurl ? 'check' : 'content_copy'}</span>
+            <Icon name={copiedCurl ? 'check' : 'content_copy'} size={14} />
             {copiedCurl ? 'Copied' : 'Copy'}
           </button>
           <button
@@ -422,9 +423,7 @@
             disabled={running || !audioFile || !modelFull}
             class="flex w-full sm:w-auto items-center justify-center gap-1.5 px-3 py-1 rounded-lg bg-primary text-white text-xs font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
-            <span class="material-symbols-outlined text-[14px] {running ? 'animate-spin' : ''}">
-              play_arrow
-            </span>
+            <Icon name="play_arrow" size={14} class="{running ? 'animate-spin' : ''}" />
             {running ? 'Transcribing...' : 'Run'}
           </button>
         </div>
@@ -448,7 +447,7 @@
             onclick={handleCopyRes}
             class="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors cursor-pointer"
           >
-            <span class="material-symbols-outlined text-[14px]">{copiedRes ? 'check' : 'content_copy'}</span>
+            <Icon name={copiedRes ? 'check' : 'content_copy'} size={14} />
             {copiedRes ? 'Copied' : 'Copy'}
           </button>
         {/if}

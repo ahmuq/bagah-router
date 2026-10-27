@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   import { copyToClipboard } from '../lib/clipboard'
 
   interface Skill {
@@ -117,9 +118,7 @@
         class="px-2.5 py-1.5 rounded-md bg-brand-500 hover:bg-brand-600 text-white text-[11px] font-medium transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1.5"
         title={promptInstruction}
       >
-        <span class="material-symbols-outlined text-[14px]">
-          {copiedMap['main'] ? 'check' : 'content_copy'}
-        </span>
+        <Icon name={copiedMap['main'] ? 'check' : 'content_copy'} size={14} />
         <span>{copiedMap['main'] ? 'Copied!' : 'Copy prompt'}</span>
       </button>
     </div>
@@ -141,7 +140,7 @@
             ? 'bg-brand-500 text-white shadow-[var(--shadow-warm)]'
             : 'bg-brand-500/10 text-brand-600 dark:text-brand-400'}"
         >
-          <span class="material-symbols-outlined text-[20px]">{skill.icon}</span>
+          <Icon name={skill.icon} size={20} />
         </div>
 
         <!-- Details -->
@@ -175,7 +174,7 @@
             class="text-[11px] text-text-muted hover:text-brand-500 mt-2 inline-flex items-center gap-1 break-all transition-colors"
           >
             <span>{rawUrl}</span>
-            <span class="material-symbols-outlined text-[12px]">open_in_new</span>
+            <Icon name="open_in_new" size={12} />
           </a>
         </div>
 
@@ -186,9 +185,7 @@
           class="px-2.5 py-1.5 rounded-md bg-brand-500 hover:bg-brand-600 text-white text-[11px] font-medium transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1.5"
           title={rawUrl}
         >
-          <span class="material-symbols-outlined text-[13px]">
-            {isCopied ? 'check' : 'content_copy'}
-          </span>
+          <Icon name={isCopied ? 'check' : 'content_copy'} size={13} />
           <span>{isCopied ? 'Copied!' : 'Copy link'}</span>
         </button>
       </div>
@@ -210,7 +207,7 @@
         class="text-sm font-medium text-brand-500 hover:text-brand-600 hover:underline inline-flex items-center gap-1.5 transition-colors"
       >
         <span>View on GitHub</span>
-        <span class="material-symbols-outlined text-[16px]">open_in_new</span>
+        <Icon name="open_in_new" size={16} />
       </a>
     </div>
   </div>

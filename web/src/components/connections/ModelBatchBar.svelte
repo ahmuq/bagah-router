@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import type { SelectionState } from './modelListFilter'
 
   interface Props {
@@ -60,24 +61,24 @@
     <span class="h-3.5 w-px bg-border" aria-hidden="true"></span>
 
     <button type="button" class={actionClass()} onclick={onTest} disabled={busy} title="Send a minimal request to each selected model">
-      <span class="material-symbols-outlined text-[14px]">science</span>
+      <Icon name="science" size={14} />
       Test selected
     </button>
 
     {#if canDisable}
       <button type="button" class={actionClass()} onclick={onDisable} disabled={busy} title="Hide the selected models from this provider">
-        <span class="material-symbols-outlined text-[14px]">block</span>
+        <Icon name="block" size={14} />
         Disable selected
       </button>
       <button type="button" class={actionClass()} onclick={onEnable} disabled={busy} title="Show the selected models again">
-        <span class="material-symbols-outlined text-[14px]">visibility</span>
+        <Icon name="visibility" size={14} />
         Enable selected
       </button>
     {/if}
 
     {#if canDelete}
       <button type="button" class={actionClass(true)} onclick={onDelete} disabled={busy} title="Delete the selected custom models; registry models are disabled instead">
-        <span class="material-symbols-outlined text-[14px]">delete</span>
+        <Icon name="delete" size={14} />
         Delete selected
       </button>
     {/if}

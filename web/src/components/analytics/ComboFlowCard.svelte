@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { matchMemberRow, parseMember, sameProvider } from './comboMatch'
   import type { ActiveRequestItem, RecentRequestItem } from './types'
 
@@ -174,7 +175,7 @@
         {/if}
       </span>
       <div class="cf-chip" data-role="combo">
-        <span class="material-symbols-outlined cf-chip-icon">account_tree</span>
+        <Icon name="account_tree" class="cf-chip-icon" />
         <span class="cf-chip-text">
           <strong>{liveCombo}</strong>
           <small>{strategy} · {steps.length} members</small>
@@ -206,13 +207,13 @@
               {/if}
               <span class="cf-status">
                 {#if step.status === 'connected'}
-                  <span class="material-symbols-outlined cf-ico">check_circle</span>
+                  <Icon name="check_circle" class="cf-ico" />
                 {:else if step.status === 'failed'}
-                  <span class="material-symbols-outlined cf-ico">cancel</span>
+                  <Icon name="cancel" class="cf-ico" />
                 {:else if step.status === 'trying'}
-                  <span class="material-symbols-outlined cf-ico cf-spin">progress_activity</span>
+                  <Icon name="progress_activity" class="cf-ico cf-spin" />
                 {:else}
-                  <span class="material-symbols-outlined cf-ico">radio_button_unchecked</span>
+                  <Icon name="radio_button_unchecked" class="cf-ico" />
                 {/if}
                 <span class="cf-status-text">{step.note}</span>
               </span>
@@ -220,12 +221,12 @@
 
             {#if step.status === 'failed' && steps[i + 1]}
               <p class="cf-handoff">
-                <span class="material-symbols-outlined cf-ico">south</span>
+                <Icon name="south" class="cf-ico" />
                 failed, moving to #{i + 2} {steps[i + 1].provider}
               </p>
             {:else if step.status === 'connected'}
               <p class="cf-handoff cf-handoff-ok">
-                <span class="material-symbols-outlined cf-ico">check</span>
+                <Icon name="check" class="cf-ico" />
                 served here — member #{i + 2} and beyond are unused
               </p>
             {/if}

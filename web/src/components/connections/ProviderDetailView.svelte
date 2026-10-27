@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { onMount, untrack } from 'svelte'
   import {
     api,
@@ -3303,7 +3304,7 @@
       onclick={onBack}
       class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-4 cursor-pointer"
     >
-      <span class="material-symbols-outlined text-lg">arrow_back</span>
+      <Icon name="arrow_back" size={16} />
       Back to Providers
     </button>
 
@@ -3332,7 +3333,7 @@
               rel="noopener noreferrer"
               class="text-xs text-primary hover:underline inline-flex items-center gap-1"
             >
-              <span class="material-symbols-outlined text-sm">open_in_new</span>
+              <Icon name="open_in_new" size={13} />
               {providerWebsiteLabel}
             </a>
           {/if}
@@ -3368,7 +3369,7 @@
   <!-- 1. Risk Notice (for OAuth / subscription providers) -->
   {#if hasRiskNotice}
     <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-      <span class="material-symbols-outlined text-[16px] text-yellow-500 mt-0.5 shrink-0">warning</span>
+      <Icon name="warning" size={16} class="text-yellow-500 mt-0.5 shrink-0" />
       <p class="text-xs text-red-600 dark:text-yellow-400 leading-relaxed">
         ⚠️ Risk Notice: This provider uses a subscription/OAuth session not officially licensed for proxy/router use. Account may be restricted or banned. Use at your own risk.
       </p>
@@ -3378,7 +3379,7 @@
   <!-- 1b. Provider notice from upstream registry (apiKeyUrl → Get API Key button) -->
   {#if providerNoticeText}
     <div class="flex flex-col gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 sm:flex-row sm:items-center">
-      <span class="material-symbols-outlined text-[16px] text-blue-500 shrink-0">info</span>
+      <Icon name="info" size={16} class="text-blue-500 shrink-0" />
       <p class="min-w-0 flex-1 text-xs leading-relaxed text-blue-600 dark:text-blue-400">{providerNoticeText}</p>
       {#if providerNoticeApiKeyUrl}
         <a
@@ -3413,7 +3414,7 @@
             onclick={openAddKeyModal}
             class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
           >
-            <span class="material-symbols-outlined text-[18px]">add</span>
+            <Icon name="add" size={18} />
             Add API Key
           </button>
           <button
@@ -3421,7 +3422,7 @@
             onclick={() => (showEditNodeModal = true)}
             class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
           >
-            <span class="material-symbols-outlined text-[18px]">edit</span>
+            <Icon name="edit" size={18} />
             Edit
           </button>
           <button
@@ -3429,7 +3430,7 @@
             onclick={() => handleDeleteProviderNode(selectedNode!.id)}
             class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
           >
-            <span class="material-symbols-outlined text-[18px]">delete</span>
+            <Icon name="delete" size={18} />
             Delete
           </button>
         </div>
@@ -3457,7 +3458,7 @@
     <!-- Free Provider: NoAuthProxyCard -->
     <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6 flex flex-col gap-4">
       <div class="flex items-start gap-3">
-        <span class="material-symbols-outlined text-[20px] text-primary mt-0.5">lock_open</span>
+        <Icon name="lock_open" size={20} class="text-primary mt-0.5" />
         <div class="flex-1 min-w-0">
           <p class="text-sm font-medium text-text-main">No authentication required</p>
           <p class="text-xs text-text-muted mt-0.5">
@@ -3547,7 +3548,7 @@
             onclick={handleDeleteSelected}
             class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 h-7 px-3 text-xs rounded-[8px]"
           >
-            <span class="material-symbols-outlined text-[18px]">delete</span>
+            <Icon name="delete" size={18} />
             Delete Selected ({selectedConnIds.length})
           </button>
         {/if}
@@ -3558,7 +3559,7 @@
             onclick={() => (showApplyProxyModal = true)}
             class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px]"
           >
-            <span class="material-symbols-outlined text-[18px]">lan</span>
+            <Icon name="lan" size={18} />
             Apply Proxy
           </button>
         {/if}
@@ -3569,7 +3570,7 @@
           disabled={isTestingOneByOne || providerConnections.length === 0}
           class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px]"
         >
-          <span class="material-symbols-outlined text-[18px] {isTestingOneByOne ? 'animate-spin text-primary' : ''}">sync</span>
+          <Icon name="sync" size={18} class="{isTestingOneByOne ? 'animate-spin text-primary' : ''}" />
           {isTestingOneByOne ? 'Testing Connection One-by-One...' : 'Test Connection One-by-One'}
         </button>
 
@@ -3580,7 +3581,7 @@
             disabled={isStoppingOneByOne}
             class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed bg-transparent hover:bg-surface-2 text-text-muted hover:text-text-main h-7 px-3 text-xs rounded-[8px]"
           >
-            <span class="material-symbols-outlined text-[18px]">stop</span>
+            <Icon name="stop" size={18} />
             {isStoppingOneByOne ? 'Stopping...' : 'Stop'}
           </button>
         {/if}
@@ -3618,7 +3619,7 @@
             onclick={() => (showHeaderOverrides = true)}
             class="inline-flex h-7 items-center gap-1.5 rounded-[8px] px-3 text-xs font-medium text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
           >
-            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">tune</span>
+            <Icon name="tune" size={18} />
             Custom headers
           </button>
         </div>
@@ -3665,9 +3666,7 @@
           class="flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors cursor-pointer {$emailPrivacy ? 'border-brand-500/40 bg-brand-500/10 text-brand-500 font-medium' : 'border-border-subtle bg-surface text-text-muted hover:text-text-main hover:bg-surface-2'}"
           title={$emailPrivacy ? 'Tampilkan email lengkap' : 'Sensor / sembunyikan email'}
         >
-          <span class="material-symbols-outlined text-[15px]">
-            {$emailPrivacy ? 'visibility_off' : 'visibility'}
-          </span>
+          <Icon name={$emailPrivacy ? 'visibility_off' : 'visibility'} size={15} />
           <span>{$emailPrivacy ? 'Email Disensor' : 'Sensor Email'}</span>
         </button>
       </div>
@@ -3678,7 +3677,7 @@
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex items-center gap-3">
           <div class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary/10 text-primary shrink-0">
-            <span class="material-symbols-outlined text-[18px]">{isOAuth ? 'lock' : 'key'}</span>
+            <Icon name={isOAuth ? 'lock' : 'key'} size={18} />
           </div>
           <div class="min-w-0">
             <p class="text-sm text-text-muted">No connections yet</p>
@@ -3697,7 +3696,7 @@
             disabled={isAuthorizingFreebuff}
             class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-4 text-xs rounded-[8px]"
           >
-            <span class="material-symbols-outlined text-[18px]">vpn_key</span>
+            <Icon name="vpn_key" size={18} />
             {isAuthorizingFreebuff ? 'Polling Authorization...' : 'Authorize Freebuff CLI'}
           </button>
         {:else if providerId === 'antigravity'}
@@ -3706,7 +3705,7 @@
             onclick={handleAddConnectionClick}
             class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-4 text-xs rounded-[8px]"
           >
-            <span class="material-symbols-outlined text-[18px]">login</span>
+            <Icon name="login" size={18} />
             Connect Google Account
           </button>
         {:else if providerId === 'kiro'}
@@ -3715,7 +3714,7 @@
             onclick={handleAddConnectionClick}
             class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-4 text-xs rounded-[8px]"
           >
-            <span class="material-symbols-outlined text-[18px]">login</span>
+            <Icon name="login" size={18} />
             Connect Kiro
           </button>
         {:else if hasDualAuthModes}
@@ -3724,7 +3723,7 @@
             onclick={handleAddConnectionClick}
             class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-8 px-4 text-xs rounded-[8px]"
           >
-            <span class="material-symbols-outlined text-[18px]">lock</span>
+            <Icon name="lock" size={18} />
             {oauthButtonLabel}
           </button>
           <button
@@ -3732,7 +3731,7 @@
             onclick={openAddKeyModal}
             class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-4 text-xs rounded-[8px]"
           >
-            <span class="material-symbols-outlined text-[18px]">key</span>
+            <Icon name="key" size={18} />
             {apiKeyButtonLabel}
           </button>
         {:else}
@@ -3741,7 +3740,7 @@
             onclick={handleAddConnectionClick}
             class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-4 text-xs rounded-[8px]"
           >
-            <span class="material-symbols-outlined text-[18px]">add</span>
+            <Icon name="add" size={18} />
             Add Connection
           </button>
         {/if}
@@ -3797,7 +3796,7 @@
                       onclick={() => swapPriority(idx, -1)}
                       class="p-1 rounded disabled:opacity-40 {isFirst || reorderingConnId ? 'text-text-muted/30 cursor-not-allowed' : 'hover:bg-sidebar text-text-muted hover:text-primary cursor-pointer'}"
                     >
-                      <span class="material-symbols-outlined text-sm">keyboard_arrow_up</span>
+                      <Icon name="keyboard_arrow_up" size={13} />
                     </button>
                     <button
                       type="button"
@@ -3806,12 +3805,12 @@
                       onclick={() => swapPriority(idx, 1)}
                       class="p-1 rounded disabled:opacity-40 {isLast || reorderingConnId ? 'text-text-muted/30 cursor-not-allowed' : 'hover:bg-sidebar text-text-muted hover:text-primary cursor-pointer'}"
                     >
-                      <span class="material-symbols-outlined text-sm">keyboard_arrow_down</span>
+                      <Icon name="keyboard_arrow_down" size={13} />
                     </button>
                   </div>
 
                   <!-- Lock icon -->
-                  <span class="material-symbols-outlined shrink-0 text-base text-text-muted">lock</span>
+                  <Icon name="lock" size={14} class="shrink-0 text-text-muted" />
 
                   <!-- Title & badges -->
                   <div class="flex-1 min-w-0">
@@ -3835,7 +3834,7 @@
                         </span>
                       {:else if connBadge === 'testing'}
                         <span class="inline-flex items-center gap-1.5 rounded-full font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 px-2 py-0.5 text-[10px]">
-                          <span class="material-symbols-outlined text-[10px] animate-spin">progress_activity</span>
+                          <Icon name="progress_activity" size={10} class="animate-spin" />
                           testing
                         </span>
                       {:else if connBadge === 'error'}
@@ -3868,7 +3867,7 @@
                               : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'}"
                             title={cooldownInfo.title}
                           >
-                            <span class="material-symbols-outlined text-[12px] animate-pulse">hourglass_top</span>
+                            <Icon name="hourglass_top" size={12} class="animate-pulse" />
                             {cooldownInfo.label}
                           </span>
                         {/if}
@@ -3949,7 +3948,7 @@
                     <!-- Error message block -->
                     {#if lastErr && lastErr !== 'Provider test not supported' && (status?.state === 'failed' || conn.testStatus === 'failed' || conn.testStatus === 'error')}
                       <div class="mt-1.5 flex items-start gap-1.5 text-xs text-red-500 bg-red-500/10 px-2.5 py-1.5 rounded-md border border-red-500/20 max-w-full">
-                        <span class="material-symbols-outlined text-sm shrink-0 mt-0.5">error</span>
+                        <Icon name="error" size={13} class="shrink-0 mt-0.5" />
                         <span class="break-words font-medium leading-relaxed">
                           {#if conn.lastErrorModel}
                             <span class="font-mono text-[11px] mr-1">[{conn.lastErrorModel}]</span>
@@ -4015,9 +4014,7 @@
                         disabled={updatingProxyConnId === conn.id}
                         class="flex w-full flex-col items-center rounded px-2 py-1 transition-colors hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-60 {proxyBadge.hasAnyProxy ? 'text-primary' : 'text-text-muted hover:text-primary'} cursor-pointer"
                       >
-                        <span class="material-symbols-outlined text-[18px] {updatingProxyConnId === conn.id ? 'animate-spin' : ''}">
-                          {updatingProxyConnId === conn.id ? 'progress_activity' : 'lan'}
-                        </span>
+                        <Icon name={updatingProxyConnId === conn.id ? 'progress_activity' : 'lan'} size={18} class="{updatingProxyConnId === conn.id ? 'animate-spin' : ''}" />
                         <span class="text-[10px] leading-tight">Proxy</span>
                       </button>
 
@@ -4039,7 +4036,7 @@
                                 href="/dashboard/proxypools"
                                 class="mt-1.5 inline-flex items-center gap-1 font-medium text-primary hover:underline"
                               >
-                                <span class="material-symbols-outlined text-sm">add</span>
+                                <Icon name="add" size={13} />
                                 Create proxy pool
                               </a>
                             </div>
@@ -4137,7 +4134,7 @@
           disabled={isAuthorizingFreebuff}
           class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
         >
-          <span class="material-symbols-outlined text-[18px]">vpn_key</span>
+          <Icon name="vpn_key" size={18} />
           {isAuthorizingFreebuff ? 'Polling Authorization...' : 'Authorize Freebuff CLI'}
         </button>
       {:else if providerId === 'kiro'}
@@ -4146,7 +4143,7 @@
           onclick={handleAddConnectionClick}
           class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
         >
-          <span class="material-symbols-outlined text-[18px]">login</span>
+          <Icon name="login" size={18} />
           Connect Kiro
         </button>
       {:else if hasDualAuthModes}
@@ -4155,7 +4152,7 @@
           onclick={handleAddConnectionClick}
           class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
         >
-          <span class="material-symbols-outlined text-[18px]">lock</span>
+          <Icon name="lock" size={18} />
           {oauthButtonLabel}
         </button>
         <button
@@ -4163,7 +4160,7 @@
           onclick={openAddKeyModal}
           class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
         >
-          <span class="material-symbols-outlined text-[18px]">key</span>
+          <Icon name="key" size={18} />
           {apiKeyButtonLabel}
         </button>
       {:else}
@@ -4172,7 +4169,7 @@
           onclick={handleAddConnectionClick}
           class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
         >
-          <span class="material-symbols-outlined text-[18px]">add</span>
+          <Icon name="add" size={18} />
           Add
         </button>
       {/if}
@@ -4225,7 +4222,7 @@
             disabled={!newCompatibleModel.trim() || isAddingCompatibleModel}
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] bg-brand-500 px-3 text-xs font-semibold text-white shadow-sm transition-all duration-150 ease-out hover:bg-brand-600 active:scale-[0.97] disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
-            <span class="material-symbols-outlined text-[16px]">add</span>
+            <Icon name="add" size={16} />
             {isAddingCompatibleModel ? 'Adding...' : 'Add'}
           </button>
         </div>
@@ -4237,7 +4234,7 @@
             title="Fetch this endpoint's /models and add everything it lists"
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
-            <span class="material-symbols-outlined text-[16px]">download</span>
+            <Icon name="download" size={16} />
             {isImportingCompatibleModels ? 'Importing...' : 'Import from /models'}
           </button>
           <button
@@ -4247,7 +4244,7 @@
             title="Same as import, but skip anything that is not on the provider's free tier"
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
-            <span class="material-symbols-outlined text-[16px]">savings</span>
+            <Icon name="savings" size={16} />
             Import free only
           </button>
           <button
@@ -4257,7 +4254,7 @@
             title="Test all sends a real completion per model and consumes account quota"
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
-            <span class="material-symbols-outlined text-[16px]">{compatibleTestAllRunning ? 'progress_activity' : 'science'}</span>
+            <Icon name={compatibleTestAllRunning ? 'progress_activity' : 'science'} size={16} />
             {compatibleTestAllRunning ? `Testing ${compatibleTestSummary.total}/${compatibleRows.length}...` : 'Test all models'}
           </button>
           <button
@@ -4267,7 +4264,7 @@
             title="Remove all deletes this node's imported models and the aliases pointing at them; models that ship with the build stay"
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-500 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
-            <span class="material-symbols-outlined text-[16px]">{isRemovingCompatibleModels ? 'progress_activity' : 'delete_sweep'}</span>
+            <Icon name={isRemovingCompatibleModels ? 'progress_activity' : 'delete_sweep'} size={16} />
             {isRemovingCompatibleModels ? 'Removing...' : 'Remove all models'}
           </button>
           <button
@@ -4277,7 +4274,7 @@
             title="Disable every model whose last probe failed or whose account is in cooldown. They stop appearing in /v1/models and every model picker, and leave the combos they were in."
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-medium text-amber-600 transition-colors hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed dark:text-amber-400"
           >
-            <span class="material-symbols-outlined text-[16px]">heart_broken</span>
+            <Icon name="heart_broken" size={16} />
             Disable dead models
           </button>
         </div>
@@ -4327,12 +4324,7 @@
                 class="mt-1.5 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
                 aria-label="Select {row.id}"
               />
-              <span
-                class="material-symbols-outlined text-base text-text-muted mt-0.5"
-                style={tStatus === 'ok' ? 'color:#22c55e' : tStatus === 'blocked' ? 'color:#f59e0b' : tStatus === 'error' ? 'color:#ef4444' : undefined}
-              >
-                {tStatus === 'ok' ? 'check_circle' : tStatus === 'blocked' ? 'schedule' : tStatus === 'error' ? 'cancel' : 'smart_toy'}
-              </span>
+              <Icon name={tStatus === 'ok' ? 'check_circle' : tStatus === 'blocked' ? 'schedule' : tStatus === 'error' ? 'cancel' : 'smart_toy'} size={14} class="text-text-muted mt-0.5" style={tStatus === 'ok' ? 'color:#22c55e' : tStatus === 'blocked' ? 'color:#f59e0b' : tStatus === 'error' ? 'color:#ef4444' : undefined} />
               <div class="flex-1 min-w-0">
                 <p class="text-sm font-medium truncate">{row.id}</p>
                 <div class="flex items-center gap-1 mt-1">
@@ -4343,7 +4335,7 @@
                        model with no capabilities at all. -->
                   {#if row.caps.vision}
                     <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 12px;">visibility</span>
+                      <Icon name="visibility" size={12} class="leading-none cursor-help text-text-muted/70" />
                       <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
                         Vision — Supports image input
                       </div>
@@ -4351,7 +4343,7 @@
                   {/if}
                   {#if row.caps.reasoning}
                     <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 12px;">neurology</span>
+                      <Icon name="neurology" size={12} class="leading-none cursor-help text-text-muted/70" />
                       <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
                         Reasoning — Supports reasoning / thinking
                       </div>
@@ -4359,7 +4351,7 @@
                   {/if}
                   {#if row.caps.jailbreak}
                     <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-red-500/80" style="font-size: 12px;">local_fire_department</span>
+                      <Icon name="local_fire_department" size={12} class="leading-none cursor-help text-red-500/80" />
                       <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
                         Jailbreak — Uncensored / unrestricted
                       </div>
@@ -4391,9 +4383,7 @@
                       : 'Edit these limits'}
                     aria-label="Edit context and output limits for {row.id}"
                   >
-                    <span class="material-symbols-outlined" style="font-size:13px">
-                      {row.caps.limitsOverridden ? 'edit_notifications' : 'edit'}
-                    </span>
+                    <Icon name={row.caps.limitsOverridden ? 'edit_notifications' : 'edit'} size={13} />
                   </button>
                   <div class="relative group/btn">
                     <button
@@ -4401,7 +4391,7 @@
                       onclick={() => copyCompatibleModel(row.id)}
                       class="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary cursor-pointer"
                     >
-                      <span class="material-symbols-outlined text-sm">{copiedModelId === row.id ? 'check' : 'content_copy'}</span>
+                      <Icon name={copiedModelId === row.id ? 'check' : 'content_copy'} size={13} />
                     </button>
                     <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
                       {copiedModelId === row.id ? 'Copied!' : 'Copy'}
@@ -4415,9 +4405,7 @@
                         disabled={isTestingRow}
                         class="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary transition-colors cursor-pointer"
                       >
-                        <span class="material-symbols-outlined text-sm" style={isTestingRow ? 'animation: spin 1s linear infinite' : undefined}>
-                          {isTestingRow ? 'progress_activity' : 'science'}
-                        </span>
+                        <Icon name={isTestingRow ? 'progress_activity' : 'science'} size={13} style={isTestingRow ? 'animation: spin 1s linear infinite' : undefined} />
                       </button>
                       <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
                         {isTestingRow ? 'Testing...' : 'Test'}
@@ -4439,7 +4427,7 @@
                       class="p-0.5 rounded text-text-muted transition-colors hover:text-primary cursor-pointer {row.disabled ? 'text-amber-500' : ''}"
                       title={row.disabled ? 'Enable this model — it returns to /v1/models and the pickers' : 'Disable this model — it stops appearing in /v1/models and the pickers'}
                     >
-                      <span class="material-symbols-outlined text-sm">{row.disabled ? 'visibility_off' : 'visibility'}</span>
+                      <Icon name={row.disabled ? 'visibility_off' : 'visibility'} size={13} />
                     </button>
                     <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
                       {row.disabled ? 'Disabled — enable' : 'Disable'}
@@ -4448,13 +4436,13 @@
                 </div>
                 {#if row.disabled}
                   <div class="mt-2 flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1.5 rounded-md border border-amber-500/20">
-                    <span class="material-symbols-outlined text-sm shrink-0 mt-0.5">visibility_off</span>
+                    <Icon name="visibility_off" size={13} class="shrink-0 mt-0.5" />
                     <span class="font-medium leading-relaxed">Disabled — hidden from <code class="font-mono">/v1/models</code> and every model picker. The row stays here so you can enable it again.</span>
                   </div>
                 {/if}
                 {#if tError}
                   <div class="mt-2 flex items-start gap-1.5 text-xs text-red-500 bg-red-500/10 px-2.5 py-1.5 rounded-md border border-red-500/20">
-                    <span class="material-symbols-outlined text-sm shrink-0 mt-0.5">error</span>
+                    <Icon name="error" size={13} class="shrink-0 mt-0.5" />
                     <span class="break-words font-medium leading-relaxed">{tError}</span>
                   </div>
                 {/if}
@@ -4465,7 +4453,7 @@
                 class="p-1 hover:bg-red-50 rounded text-red-500 cursor-pointer"
                 title="Remove model"
               >
-                <span class="material-symbols-outlined text-sm">delete</span>
+                <Icon name="delete" size={13} />
               </button>
             </div>
           {/each}
@@ -4484,7 +4472,7 @@
             class="inline-flex items-center gap-1 rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning border border-warning/25"
             title="These models were retired by the provider and cannot serve a request"
           >
-            <span class="material-symbols-outlined text-[13px] leading-none" aria-hidden="true">error</span>
+            <Icon name="error" size={13} class="leading-none" />
             {modelDeprecationCount} deprecated
           </span>
         {/if}
@@ -4508,7 +4496,7 @@
           onclick={handleToggleAllModels}
           class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px]"
         >
-          <span class="material-symbols-outlined text-[18px]">block</span>
+          <Icon name="block" size={18} />
           {allDisabled ? 'Enable All' : 'Disable All'}
         </button>
       </div>
@@ -4518,7 +4506,7 @@
       {@const isBlockedSeverity = checkAllSummary?.severity === 'blocked'}
       {@const blockedCount = getBlockedModelIds(modelTestStatuses).length}
       <div class="mb-3 flex items-start gap-2.5 rounded-lg border {isBlockedSeverity ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400' : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'} p-3 text-xs">
-        <span class="material-symbols-outlined shrink-0 text-base">{isBlockedSeverity ? 'schedule' : 'error'}</span>
+        <Icon name={isBlockedSeverity ? 'schedule' : 'error'} size={14} class="shrink-0" />
         <div class="flex-1 font-medium leading-relaxed flex items-center justify-between gap-2 flex-wrap">
           <span>{activeModelTestError}</span>
           {#if blockedCount > 0}
@@ -4538,7 +4526,7 @@
           class="hover:opacity-75 cursor-pointer shrink-0"
           title="Dismiss"
         >
-          <span class="material-symbols-outlined text-sm">close</span>
+          <Icon name="close" size={13} />
         </button>
       </div>
     {/if}
@@ -4609,7 +4597,7 @@
               class="mt-1 sm:mt-0 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
               aria-label="Select {model.id}"
             />
-            <span class="material-symbols-outlined shrink-0 text-base text-text-muted">smart_toy</span>
+            <Icon name="smart_toy" size={14} class="shrink-0 text-text-muted" />
             <div class="flex min-w-0 flex-1 flex-col gap-1">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <code class="max-w-[72vw] truncate rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted sm:max-w-[360px]">
@@ -4633,7 +4621,7 @@
                 <span class="inline-flex items-center gap-0.5">
                   {#if rowCaps?.vision}
                     <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 12px;">visibility</span>
+                      <Icon name="visibility" size={12} class="leading-none cursor-help text-text-muted/70" />
                       <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
                         Vision — Supports image input
                       </div>
@@ -4641,7 +4629,7 @@
                   {/if}
                   {#if rowCaps?.reasoning}
                     <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 12px;">neurology</span>
+                      <Icon name="neurology" size={12} class="leading-none cursor-help text-text-muted/70" />
                       <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
                         Reasoning — Supports reasoning / thinking
                       </div>
@@ -4649,7 +4637,7 @@
                   {/if}
                   {#if rowCaps?.jailbreak}
                     <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-red-500/80" style="font-size: 12px;">local_fire_department</span>
+                      <Icon name="local_fire_department" size={12} class="leading-none cursor-help text-red-500/80" />
                       <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
                         Jailbreak — Uncensored / unrestricted
                       </div>
@@ -4682,9 +4670,7 @@
                     : 'Edit these limits'}
                   aria-label="Edit context and output limits for {model.id}"
                 >
-                  <span class="material-symbols-outlined" style="font-size:13px">
-                    {rowCaps?.limitsOverridden ? 'edit_notifications' : 'edit'}
-                  </span>
+                  <Icon name={rowCaps?.limitsOverridden ? 'edit_notifications' : 'edit'} size={13} />
                 </button>
               </span>
             </div>
@@ -4704,15 +4690,15 @@
                 title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test Passed' : 'Test')}
               >
                 {#if isTestingThis}
-                  <span class="material-symbols-outlined text-sm animate-spin text-primary">progress_activity</span>
+                  <Icon name="progress_activity" size={13} class="animate-spin text-primary" />
                 {:else if testStatus === 'ok'}
-                  <span class="material-symbols-outlined text-sm text-green-500">check</span>
+                  <Icon name="check" size={13} class="text-green-500" />
                 {:else if testStatus === 'blocked'}
-                  <span class="material-symbols-outlined text-sm text-amber-500">schedule</span>
+                  <Icon name="schedule" size={13} class="text-amber-500" />
                 {:else if testStatus === 'error'}
-                  <span class="material-symbols-outlined text-sm text-red-500">error</span>
+                  <Icon name="error" size={13} class="text-red-500" />
                 {:else}
-                  <span class="material-symbols-outlined text-sm">science</span>
+                  <Icon name="science" size={13} />
                 {/if}
               </button>
               <span class="pointer-events-none absolute mt-1 top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity z-20 bg-surface-2 px-1 rounded shadow border border-border">
@@ -4737,9 +4723,9 @@
                 class="rounded p-0.5 text-text-muted hover:bg-sidebar hover:text-primary cursor-pointer"
               >
                 {#if copiedModelId === model.id}
-                  <span class="material-symbols-outlined text-sm text-green-500">check</span>
+                  <Icon name="check" size={13} class="text-green-500" />
                 {:else}
-                  <span class="material-symbols-outlined text-sm">content_copy</span>
+                  <Icon name="content_copy" size={13} />
                 {/if}
               </button>
               <span class="pointer-events-none absolute mt-1 top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
@@ -4754,7 +4740,7 @@
               class="ml-auto rounded p-0.5 text-text-muted opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
               title="Disable this model"
             >
-              <span class="material-symbols-outlined text-sm">close</span>
+              <Icon name="close" size={13} />
             </button>
             {#if testStatus === 'error'}
               <!-- Unusable model: delete it. Custom models are removed from the
@@ -4766,7 +4752,7 @@
                 class="rounded p-0.5 text-red-500 opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
                 title={model.isCustom ? 'Delete unusable model' : 'Unusable — disable this registry model'}
               >
-                <span class="material-symbols-outlined text-sm">delete</span>
+                <Icon name="delete" size={13} />
               </button>
             {/if}
           </div>
@@ -4779,7 +4765,7 @@
         onclick={() => (showAddCustomModelModal = true)}
         class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-primary/40 px-3 py-2 text-xs text-primary transition-colors hover:border-primary hover:bg-primary/5 sm:w-auto cursor-pointer"
       >
-        <span class="material-symbols-outlined text-sm">add</span>
+        <Icon name="add" size={13} />
         Add Model
       </button>
 
@@ -4790,9 +4776,7 @@
           disabled={isImportingLiveCatalogModels}
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
         >
-          <span class="material-symbols-outlined text-sm {isImportingLiveCatalogModels ? 'animate-spin' : ''}">
-            {isImportingLiveCatalogModels ? 'progress_activity' : 'download'}
-          </span>
+          <Icon name={isImportingLiveCatalogModels ? 'progress_activity' : 'download'} size={13} class="{isImportingLiveCatalogModels ? 'animate-spin' : ''}" />
           {isImportingLiveCatalogModels
             ? 'Fetching...'
             : providerId === 'qoder' || providerId === 'qoder-cn'
@@ -4809,7 +4793,7 @@
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
           title="Send a minimal request to every model and mark the ones that fail"
         >
-          <span class="material-symbols-outlined text-sm">{isCheckingAll ? 'progress_activity' : 'troubleshoot'}</span>
+          <Icon name={isCheckingAll ? 'progress_activity' : 'troubleshoot'} size={13} />
           {isCheckingAll
             ? `Checking ${checkAllProgress.done}/${checkAllProgress.total}...`
             : `Check All Models (${visibleModels.length})`}
@@ -4821,7 +4805,7 @@
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-2 text-xs text-amber-600 transition-colors sm:w-auto cursor-pointer disabled:opacity-50 dark:text-amber-400"
           title="Disable every model whose last probe failed or whose account is in cooldown. They stop appearing in /v1/models and every model picker, and leave the combos they were in."
         >
-          <span class="material-symbols-outlined text-sm">heart_broken</span>
+          <Icon name="heart_broken" size={13} />
           Disable dead models
         </button>
       {/if}
@@ -4834,7 +4818,7 @@
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
           title="Fetch the provider's live catalog and list models you have not added yet"
         >
-          <span class="material-symbols-outlined text-sm">{isCheckingLatest ? 'progress_activity' : 'cached'}</span>
+          <Icon name={isCheckingLatest ? 'progress_activity' : 'cached'} size={13} />
           {isCheckingLatest ? 'Checking...' : 'Check Latest Models'}
         </button>
       {/if}
@@ -4847,9 +4831,7 @@
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
           title="Re-read the provider's live catalog and clear the Deprecated badge from any model it still serves"
         >
-          <span class="material-symbols-outlined text-sm {isSyncingModels ? 'animate-spin' : ''}">
-            {isSyncingModels ? 'progress_activity' : 'sync'}
-          </span>
+          <Icon name={isSyncingModels ? 'progress_activity' : 'sync'} size={13} class="{isSyncingModels ? 'animate-spin' : ''}" />
           {isSyncingModels ? 'Syncing...' : 'Sync Models'}
         </button>
       {/if}
@@ -4868,7 +4850,7 @@
                   onclick={() => handleAddLatestModel(m.id, m.name)}
                   class="shrink-0 inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-primary hover:bg-primary/10 border border-primary/40 cursor-pointer"
                 >
-                  <span class="material-symbols-outlined text-[13px]">add</span>
+                  <Icon name="add" size={13} />
                   Add
                 </button>
               </div>
@@ -4891,7 +4873,7 @@
               class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors cursor-pointer"
               title={m.contextLength ? `${m.name || m.id} · ${Math.round(m.contextLength / 1000)}k ctx` : (m.name || m.id)}
             >
-              <span class="material-symbols-outlined text-[13px]">add</span>
+              <Icon name="add" size={13} />
               {m.id.split('/').pop()}
             </button>
           {/each}
@@ -4910,7 +4892,7 @@
               onclick={() => handleEnableModel(dId)}
               class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors cursor-pointer"
             >
-              <span class="material-symbols-outlined text-[13px]">add</span>
+              <Icon name="add" size={13} />
               {dId.split('/').pop()}
             </button>
           {/each}
@@ -4939,7 +4921,7 @@
           onclick={() => (showRiskNoticeModal = false)}
           class="p-1 rounded text-text-muted hover:text-text-main cursor-pointer"
         >
-          <span class="material-symbols-outlined text-lg">close</span>
+          <Icon name="close" size={16} />
         </button>
       </div>
       <p class="text-xs text-red-600 dark:text-yellow-400 leading-relaxed mb-6">
@@ -4981,7 +4963,7 @@
           onclick={closeOAuthModal}
           class="p-1 rounded text-text-muted hover:text-text-main cursor-pointer"
         >
-          <span class="material-symbols-outlined text-lg">close</span>
+          <Icon name="close" size={16} />
         </button>
       </div>
       {#if providerId === 'kiro' && !kiroMethod && !deviceUserCode}
@@ -4989,43 +4971,43 @@
         <div class="space-y-2 mb-4">
           <button type="button" onclick={() => { kiroMethod = 'builder-id'; startKiroDeviceFlow('builder-id') }} disabled={isConnecting} class="w-full p-3 text-left border border-border rounded-lg hover:bg-sidebar transition-colors disabled:opacity-50 cursor-pointer">
             <div class="flex items-start gap-3">
-              <span class="material-symbols-outlined text-primary mt-0.5">shield</span>
+              <Icon name="shield" class="text-primary mt-0.5" />
               <div class="flex-1"><h3 class="font-semibold text-sm mb-0.5">AWS Builder ID</h3><p class="text-xs text-text-muted">Recommended. Free AWS account, device-code flow.</p></div>
             </div>
           </button>
           <button type="button" onclick={() => { kiroMethod = 'idc' }} class="w-full p-3 text-left border border-border rounded-lg hover:bg-sidebar transition-colors cursor-pointer">
             <div class="flex items-start gap-3">
-              <span class="material-symbols-outlined text-primary mt-0.5">business</span>
+              <Icon name="business" class="text-primary mt-0.5" />
               <div class="flex-1"><h3 class="font-semibold text-sm mb-0.5">AWS IAM Identity Center</h3><p class="text-xs text-text-muted">Enterprise with your organization start URL.</p></div>
             </div>
           </button>
           <button type="button" onclick={() => { kiroMethod = 'api-key' }} class="w-full p-3 text-left border border-border rounded-lg hover:bg-sidebar transition-colors cursor-pointer">
             <div class="flex items-start gap-3">
-              <span class="material-symbols-outlined text-primary mt-0.5">key</span>
+              <Icon name="key" class="text-primary mt-0.5" />
               <div class="flex-1"><h3 class="font-semibold text-sm mb-0.5">API Key</h3><p class="text-xs text-text-muted">Long-lived headless Kiro/CodeWhisperer key.</p></div>
             </div>
           </button>
           <button type="button" onclick={() => { kiroMethod = 'social-google'; startKiroSocial('google') }} disabled={isConnecting} class="w-full p-3 text-left border border-border rounded-lg hover:bg-sidebar transition-colors disabled:opacity-50 cursor-pointer">
             <div class="flex items-start gap-3">
-              <span class="material-symbols-outlined text-primary mt-0.5">account_circle</span>
+              <Icon name="account_circle" class="text-primary mt-0.5" />
               <div class="flex-1"><h3 class="font-semibold text-sm mb-0.5">Google Account</h3><p class="text-xs text-text-muted">Log in with Google, paste callback manually.</p></div>
             </div>
           </button>
           <button type="button" onclick={() => { kiroMethod = 'social-github'; startKiroSocial('github') }} disabled={isConnecting} class="w-full p-3 text-left border border-border rounded-lg hover:bg-sidebar transition-colors disabled:opacity-50 cursor-pointer">
             <div class="flex items-start gap-3">
-              <span class="material-symbols-outlined text-primary mt-0.5">code</span>
+              <Icon name="code" class="text-primary mt-0.5" />
               <div class="flex-1"><h3 class="font-semibold text-sm mb-0.5">GitHub Account</h3><p class="text-xs text-text-muted">Log in with GitHub, paste callback manually.</p></div>
             </div>
           </button>
           <button type="button" onclick={() => { kiroMethod = 'import' }} class="w-full p-3 text-left border border-border rounded-lg hover:bg-sidebar transition-colors cursor-pointer">
             <div class="flex items-start gap-3">
-              <span class="material-symbols-outlined text-primary mt-0.5">file_upload</span>
+              <Icon name="file_upload" class="text-primary mt-0.5" />
               <div class="flex-1"><h3 class="font-semibold text-sm mb-0.5">Import Token</h3><p class="text-xs text-text-muted">Paste refresh token from Kiro IDE.</p></div>
             </div>
           </button>
           <button type="button" onclick={() => { kiroMethod = 'import-cli-proxy' }} class="w-full p-3 text-left border border-border rounded-lg hover:bg-sidebar transition-colors cursor-pointer">
             <div class="flex items-start gap-3">
-              <span class="material-symbols-outlined text-primary mt-0.5">data_object</span>
+              <Icon name="data_object" class="text-primary mt-0.5" />
               <div class="flex-1"><h3 class="font-semibold text-sm mb-0.5">Import CLIProxyAPI JSON</h3><p class="text-xs text-text-muted">external_idp auth JSON (Microsoft login).</p></div>
             </div>
           </button>
@@ -5094,7 +5076,7 @@
       {/if}
       {#if providerId !== 'kiro' || kiroMethod || deviceUserCode}
       <div class="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50 mb-4">
-        <span class="material-symbols-outlined text-base text-primary animate-spin">progress_activity</span>
+        <Icon name="progress_activity" size={14} class="text-primary animate-spin" />
         <span class="text-sm">
           {providerId === 'freebuff'
             ? 'Waiting for Freebuff authorization… (auto-polling active)'
@@ -5188,7 +5170,7 @@
               onclick={() => window.open(oauthAuthUrl, '_blank')}
               class="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 text-text-main cursor-pointer"
             >
-              <span class="material-symbols-outlined text-sm">open_in_new</span>
+              <Icon name="open_in_new" size={13} />
               Open
             </button>
             <button
@@ -5196,7 +5178,7 @@
               onclick={copyAuthUrl}
               class="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 text-text-main cursor-pointer"
             >
-              <span class="material-symbols-outlined text-sm">{copiedAuthUrl ? 'check' : 'content_copy'}</span>
+              <Icon name={copiedAuthUrl ? 'check' : 'content_copy'} size={13} />
               {copiedAuthUrl ? 'Copied' : 'Copy'}
             </button>
           </div>
@@ -5315,7 +5297,7 @@
           aria-label="Close"
           class="p-1 rounded text-text-muted hover:text-text-main disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         >
-          <span class="material-symbols-outlined text-lg">close</span>
+          <Icon name="close" size={16} />
         </button>
       </div>
 
@@ -5329,7 +5311,7 @@
           disabled={isApplyingProxy || activeProxyPools.length === 0}
           class="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left border border-border hover:bg-surface-2 transition-colors disabled:opacity-50 cursor-pointer"
         >
-          <span class="material-symbols-outlined text-primary text-lg">sync_alt</span>
+          <Icon name="sync_alt" size={16} class="text-primary" />
           <div>
             <div class="text-xs font-medium text-text-main">One-to-one (rotate)</div>
             <div class="text-[11px] text-text-muted">Distribute active proxy pools round-robin</div>
@@ -5342,7 +5324,7 @@
           disabled={isApplyingProxy}
           class="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left border border-border hover:bg-surface-2 transition-colors cursor-pointer"
         >
-          <span class="material-symbols-outlined text-red-500 text-lg">link_off</span>
+          <Icon name="link_off" size={16} class="text-red-500" />
           <div>
             <div class="text-xs font-medium text-text-main">None (unbind all)</div>
             <div class="text-[11px] text-text-muted">Remove proxy pool from connections</div>
@@ -5364,7 +5346,7 @@
             disabled={isApplyingProxy || !pool.isActive}
             class="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left border border-border hover:bg-surface-2 transition-colors disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
           >
-            <span class="material-symbols-outlined text-text-muted text-lg">lan</span>
+            <Icon name="lan" size={16} class="text-text-muted" />
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2">
                 <div class="text-xs font-medium text-text-main truncate">{pool.name}</div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   import { onMount, onDestroy } from 'svelte'
   import Card from '../lib/ui/Card.svelte'
   import Toggle from '../lib/ui/Toggle.svelte'
@@ -803,7 +804,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
     <div class="flex items-center justify-between gap-4">
       <div class="flex items-center gap-3">
         <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
-          <span class="material-symbols-outlined text-xl">recommend</span>
+          <Icon name="recommend" size={18} />
         </span>
         <div>
           <h3 class="text-sm font-semibold flex items-center gap-2">
@@ -823,9 +824,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
           class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-primary text-white hover:bg-primary/90 transition-colors cursor-pointer shadow-sm disabled:opacity-50"
           onclick={applyRecommendedPreset}
         >
-          <span class="material-symbols-outlined text-sm">
-            {recommendedApplied ? 'check' : 'auto_fix_high'}
-          </span>
+          <Icon name={recommendedApplied ? 'check' : 'auto_fix_high'} size={13} />
           {recommendedApplied ? 'Applied!' : 'Apply Recommended'}
         </button>
         <button
@@ -834,9 +833,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
           onclick={() => showRecommendedGuide = !showRecommendedGuide}
           aria-label="Toggle details"
         >
-          <span class="material-symbols-outlined text-lg transition-transform {showRecommendedGuide ? 'rotate-180' : ''}">
-            expand_more
-          </span>
+          <Icon name="expand_more" size={16} class="transition-transform {showRecommendedGuide ? 'rotate-180' : ''}" />
         </button>
       </div>
     </div>
@@ -850,7 +847,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div class="p-3 rounded-lg bg-surface-1 border border-border/50">
             <div class="flex items-center gap-1.5 font-semibold text-text-main mb-1">
-              <span class="material-symbols-outlined text-sm text-primary">terminal</span>
+              <Icon name="terminal" size={13} class="text-primary" />
               1. RTK (Terminal Output)
             </div>
             <p class="text-[11px] leading-relaxed">
@@ -860,7 +857,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
 
           <div class="p-3 rounded-lg bg-surface-1 border border-border/50">
             <div class="flex items-center gap-1.5 font-semibold text-text-main mb-1">
-              <span class="material-symbols-outlined text-sm text-secondary">compress</span>
+              <Icon name="compress" size={13} class="text-secondary" />
               2. Caveman (Linguistic Economy)
             </div>
             <p class="text-[11px] leading-relaxed">
@@ -870,7 +867,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
 
           <div class="p-3 rounded-lg bg-surface-1 border border-border/50">
             <div class="flex items-center gap-1.5 font-semibold text-text-main mb-1">
-              <span class="material-symbols-outlined text-sm text-success">format_list_numbered</span>
+              <Icon name="format_list_numbered" size={13} class="text-success" />
               3. ADHD (Action-First Format)
             </div>
             <p class="text-[11px] leading-relaxed">
@@ -880,7 +877,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
         </div>
 
         <div class="p-2.5 rounded-lg bg-surface-3/50 text-[11px] flex items-start gap-2">
-          <span class="material-symbols-outlined text-sm text-warning shrink-0 mt-0.5">info</span>
+          <Icon name="info" size={13} class="text-warning shrink-0 mt-0.5" />
           <div>
             <strong class="text-text-main">Cache-Friendly Tip:</strong> Keep <code class="px-1 py-0.5 rounded bg-surface-2 font-mono">Headroom</code> and dynamic input rewriting disabled when using modern LLMs (Claude 3.5+, Gemini 1.5/2.0) to preserve upstream 90% prompt caching discounts. Keep <code class="px-1 py-0.5 rounded bg-surface-2 font-mono">Ponytail</code> off for serious programming sessions.
           </div>
@@ -892,7 +889,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
   <Card id="rtk">
     <div class="flex items-center justify-between mb-2">
       <h2 class="text-lg font-semibold flex items-center gap-2">
-        <span class="material-symbols-outlined text-primary">bolt</span>
+        <Icon name="bolt" class="text-primary" />
         Token Saver
       </h2>
     </div>
@@ -928,9 +925,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             class="px-2.5 py-1 rounded text-xs font-medium border border-border bg-surface-1 hover:bg-surface-2 text-text-main flex items-center gap-1 cursor-pointer transition-colors"
           >
             <span>{rtkExpanded ? 'Hide Settings' : 'Configure'}</span>
-            <span class="material-symbols-outlined text-sm transition-transform {rtkExpanded ? 'rotate-180' : ''}">
-              expand_more
-            </span>
+            <Icon name="expand_more" size={13} class="transition-transform {rtkExpanded ? 'rotate-180' : ''}" />
           </button>
         {/if}
         <Toggle
@@ -1054,7 +1049,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                   { id: 'docker', label: 'Docker / System (containers/ls/ps)' }
                 ] as cat}
                   <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-primary/10 text-primary border border-primary/20">
-                    <span class="material-symbols-outlined text-[13px]">check_circle</span>
+                    <Icon name="check_circle" size={13} />
                     {cat.label}
                   </span>
                 {/each}
@@ -1073,7 +1068,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                 </div>
                 {#if rtkFiltersLoading}
                   <span class="text-xs text-text-muted flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs animate-spin">refresh</span>
+                    <Icon name="refresh" size={12} class="animate-spin" />
                     Loading filters...
                   </span>
                 {/if}
@@ -1101,9 +1096,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                         class="p-0.5 rounded text-text-muted hover:text-text-main cursor-pointer"
                         title={isExpanded ? 'Collapse' : 'Expand'}
                       >
-                        <span class="material-symbols-outlined text-base transition-transform {isExpanded ? 'rotate-90' : ''}">
-                          chevron_right
-                        </span>
+                        <Icon name="chevron_right" size={14} class="transition-transform {isExpanded ? 'rotate-90' : ''}" />
                       </button>
                       <button type="button" class="min-w-0 flex-1 text-left cursor-pointer bg-transparent border-0 p-0" onclick={() => toggleFilterCategoryExpand(group.key)}>
                         <div class="flex items-center gap-2">
@@ -1182,7 +1175,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             <div class="pt-3 border-t border-border space-y-2">
               <div class="flex items-center justify-between flex-wrap gap-2">
                 <span class="text-xs font-semibold uppercase tracking-wider text-primary flex items-center gap-1.5">
-                  <span class="material-symbols-outlined text-sm">science</span>
+                  <Icon name="science" size={13} />
                   Live Test Bench
                 </span>
                 <div class="flex items-center gap-1.5">
@@ -1235,10 +1228,10 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                   class="px-4 py-1.5 rounded-lg text-xs font-medium bg-primary text-white hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer flex items-center gap-1.5 shadow-sm"
                 >
                   {#if rtkTestLoading}
-                    <span class="material-symbols-outlined text-sm animate-spin">refresh</span>
+                    <Icon name="refresh" size={13} class="animate-spin" />
                     Compressing...
                   {:else}
-                    <span class="material-symbols-outlined text-sm">compress</span>
+                    <Icon name="compress" size={13} />
                     Compress Output
                   {/if}
                 </button>
@@ -1327,9 +1320,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             class="px-2.5 py-1 rounded text-xs font-medium border border-border bg-surface-1 hover:bg-surface-2 text-text-main flex items-center gap-1 cursor-pointer transition-colors"
           >
             <span>{headroomExpanded ? 'Hide Settings' : 'Configure'}</span>
-            <span class="material-symbols-outlined text-sm transition-transform {headroomExpanded ? 'rotate-180' : ''}">
-              expand_more
-            </span>
+            <Icon name="expand_more" size={13} class="transition-transform {headroomExpanded ? 'rotate-180' : ''}" />
           </button>
         {/if}
         <Toggle
@@ -1454,9 +1445,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             class="px-2.5 py-1 rounded text-xs font-medium border border-border bg-surface-1 hover:bg-surface-2 text-text-main flex items-center gap-1 cursor-pointer transition-colors"
           >
             <span>{cavemanExpanded ? 'Hide Settings' : 'Configure'}</span>
-            <span class="material-symbols-outlined text-sm transition-transform {cavemanExpanded ? 'rotate-180' : ''}">
-              expand_more
-            </span>
+            <Icon name="expand_more" size={13} class="transition-transform {cavemanExpanded ? 'rotate-180' : ''}" />
           </button>
         {/if}
         <Toggle
@@ -1563,7 +1552,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             <div class="pt-2 border-t border-border/60 space-y-1.5">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-semibold text-text-muted flex items-center gap-1.5">
-                  <span class="material-symbols-outlined text-sm">visibility</span>
+                  <Icon name="visibility" size={13} />
                   Injected System Prompt Preview
                 </span>
                 {#if cavemanPromptPreview}
@@ -1624,7 +1613,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             <div class="pt-3 border-t border-border space-y-2">
               <div class="flex items-center justify-between flex-wrap gap-2">
                 <span class="text-xs font-semibold uppercase tracking-wider text-primary flex items-center gap-1.5">
-                  <span class="material-symbols-outlined text-sm">compress</span>
+                  <Icon name="compress" size={13} />
                   Live Prompt Compressor Bench
                 </span>
                 <div class="flex items-center gap-1.5">
@@ -1677,10 +1666,10 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                   class="px-4 py-1.5 rounded-lg text-xs font-medium bg-primary text-white hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer flex items-center gap-1.5 shadow-sm"
                 >
                   {#if cavemanTestLoading}
-                    <span class="material-symbols-outlined text-sm animate-spin">refresh</span>
+                    <Icon name="refresh" size={13} class="animate-spin" />
                     Compressing...
                   {:else}
-                    <span class="material-symbols-outlined text-sm">bolt</span>
+                    <Icon name="bolt" size={13} />
                     Compress Prompt
                   {/if}
                 </button>
@@ -1753,9 +1742,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             class="px-2.5 py-1 rounded text-xs font-medium border border-border bg-surface-1 hover:bg-surface-2 text-text-main flex items-center gap-1 cursor-pointer transition-colors"
           >
             <span>{ponytailExpanded ? 'Hide Settings' : 'Configure'}</span>
-            <span class="material-symbols-outlined text-sm transition-transform {ponytailExpanded ? 'rotate-180' : ''}">
-              expand_more
-            </span>
+            <Icon name="expand_more" size={13} class="transition-transform {ponytailExpanded ? 'rotate-180' : ''}" />
           </button>
         {/if}
         <Toggle
@@ -1821,9 +1808,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             class="px-2.5 py-1 rounded text-xs font-medium border border-border bg-surface-1 hover:bg-surface-2 text-text-main flex items-center gap-1 cursor-pointer transition-colors"
           >
             <span>{adhdExpanded ? 'Hide Settings' : 'Configure'}</span>
-            <span class="material-symbols-outlined text-sm transition-transform {adhdExpanded ? 'rotate-180' : ''}">
-              expand_more
-            </span>
+            <Icon name="expand_more" size={13} class="transition-transform {adhdExpanded ? 'rotate-180' : ''}" />
           </button>
         {/if}
         <Toggle

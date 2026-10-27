@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import {
     Check,
     Copy,
@@ -182,7 +183,7 @@
               class="inline-flex max-w-full items-center gap-1 rounded border border-dashed border-brand-500/40 px-1.5 py-0.5 font-mono text-[11px] text-brand-500 hover:border-brand-500 hover:bg-brand-500/5 transition-colors cursor-pointer"
               title="Pick the System One model that decides model routing"
             >
-              <span class="material-symbols-outlined text-[13px]">psychology</span>
+              <Icon name="psychology" size={13} />
               <span class="truncate">{routerModel || 'Auto — oc/jev-1.13-free'}</span>
             </button>
             <button
@@ -191,7 +192,7 @@
               class="inline-flex items-center gap-1 rounded border border-border/70 bg-black/[0.02] dark:bg-white/[0.02] px-2 py-0.5 text-[11px] text-text-main hover:border-brand-500/50 hover:bg-brand-500/5 transition-colors cursor-pointer"
               title="Configure routing policy and prompt cache retention"
             >
-              <span class="material-symbols-outlined text-[13px] text-text-muted">tune</span>
+              <Icon name="tune" size={13} class="text-text-muted" />
               <span class="font-medium">{policyLabel}</span>
             </button>
           </div>

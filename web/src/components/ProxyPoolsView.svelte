@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   // Port of upstream src/app/(dashboard)/dashboard/proxy-pools/page.js
   import { onMount } from 'svelte'
   import Badge from '../lib/ui/Badge.svelte'
@@ -786,11 +787,9 @@
             variant="secondary"
             onclick={() => (showRelayMenu = !showRelayMenu)}
           >
-            <span class="material-symbols-outlined text-[18px]">rocket_launch</span>
+            <Icon name="rocket_launch" size={18} />
             Deploy Relay
-            <span class="material-symbols-outlined ml-1 text-[18px]">
-              {showRelayMenu ? 'expand_less' : 'expand_more'}
-            </span>
+            <Icon name={showRelayMenu ? 'expand_less' : 'expand_more'} size={18} class="ml-1" />
           </Button>
 
           {#if showRelayMenu}
@@ -805,7 +804,7 @@
                 }}
                 class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-text-main transition-colors hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
-                <span class="material-symbols-outlined text-[20px] text-orange-500">cloud</span>
+                <Icon name="cloud" size={20} class="text-orange-500" />
                 Cloudflare Relay
               </button>
               <button
@@ -816,7 +815,7 @@
                 }}
                 class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-text-main transition-colors hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
-                <span class="material-symbols-outlined text-[20px] text-blue-500">cloud_upload</span>
+                <Icon name="cloud_upload" size={20} class="text-blue-500" />
                 Vercel Relay
               </button>
               <button
@@ -827,7 +826,7 @@
                 }}
                 class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-text-main transition-colors hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
-                <span class="material-symbols-outlined text-[20px] text-green-500">terminal</span>
+                <Icon name="terminal" size={20} class="text-green-500" />
                 Deno Relay
               </button>
               <button
@@ -838,7 +837,7 @@
                 }}
                 class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-text-main transition-colors hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
-                <span class="material-symbols-outlined text-[20px] text-teal-500">deployed_code</span>
+                <Icon name="deployed_code" size={20} class="text-teal-500" />
                 Netlify Relay
               </button>
             </div>
@@ -898,7 +897,7 @@
             onclick={handleDisableFailed}
             disabled={failedCount === 0 || bulkBusy || healthChecking}
           >
-            <span class="material-symbols-outlined text-[16px]">pause_circle</span>
+            <Icon name="pause_circle" size={16} />
             Disable Failed
           </Button>
 
@@ -908,7 +907,7 @@
             onclick={handleDeleteFailed}
             disabled={failedCount === 0 || bulkBusy || healthChecking}
           >
-            <span class="material-symbols-outlined text-[16px]">delete_sweep</span>
+            <Icon name="delete_sweep" size={16} />
             Delete Failed
           </Button>
         </div>
@@ -941,7 +940,7 @@
         <div
           class="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2"
         >
-          <span class="material-symbols-outlined text-[18px] text-primary">checklist</span>
+          <Icon name="checklist" size={18} class="text-primary" />
           <span class="text-xs font-medium text-primary">
             {selectedIds.length > 0 ? `${selectedIds.length} selected` : 'All pools'}
           </span>
@@ -951,12 +950,7 @@
               onclick={() => handleHealthCheck(false)}
               disabled={healthChecking || bulkBusy || proxyPools.length === 0}
             >
-              <span
-                class="material-symbols-outlined text-[18px]"
-                style={healthChecking ? 'animation: spin 1s linear infinite' : undefined}
-              >
-                {healthChecking ? 'progress_activity' : 'health_and_safety'}
-              </span>
+              <Icon name={healthChecking ? 'progress_activity' : 'health_and_safety'} size={18} style={healthChecking ? 'animation: spin 1s linear infinite' : undefined} />
               {healthChecking
                 ? `Checking ${healthProgress.current}/${healthProgress.total}`
                 : 'Health Check'}
@@ -968,7 +962,7 @@
                 onclick={() => bulkSetActive(true)}
                 disabled={bulkBusy || healthChecking}
               >
-                <span class="material-symbols-outlined text-[18px]">toggle_on</span>
+                <Icon name="toggle_on" size={18} />
                 Activate
               </Button>
               <Button
@@ -977,7 +971,7 @@
                 onclick={() => bulkSetActive(false)}
                 disabled={bulkBusy || healthChecking}
               >
-                <span class="material-symbols-outlined text-[18px]">toggle_off</span>
+                <Icon name="toggle_off" size={18} />
                 Deactivate
               </Button>
               <Button
@@ -986,7 +980,7 @@
                 onclick={bulkDelete}
                 disabled={bulkBusy || healthChecking}
               >
-                <span class="material-symbols-outlined text-[18px]">delete</span>
+                <Icon name="delete" size={18} />
                 Delete
               </Button>
               <Button size="sm" variant="ghost" onclick={clearSelection} disabled={bulkBusy || healthChecking}>
@@ -1004,7 +998,7 @@
             Create a proxy pool entry, then assign it to connections.
           </p>
           <Button onclick={() => openCreateModal('single')}>
-            <span class="material-symbols-outlined text-[18px]">add</span>
+            <Icon name="add" size={18} />
             Add Proxy Pool
           </Button>
         </div>
@@ -1087,12 +1081,7 @@
                   title="Test proxy"
                   disabled={testingId === pool.id}
                 >
-                  <span
-                    class="material-symbols-outlined text-[18px]"
-                    style={testingId === pool.id ? 'animation: spin 1s linear infinite' : undefined}
-                  >
-                    {testingId === pool.id ? 'progress_activity' : 'science'}
-                  </span>
+                  <Icon name={testingId === pool.id ? 'progress_activity' : 'science'} size={18} style={testingId === pool.id ? 'animation: spin 1s linear infinite' : undefined} />
                 </button>
                 <button
                   type="button"
@@ -1100,7 +1089,7 @@
                   class="p-2 rounded hover:bg-black/5 dark:hover:bg-white/5 text-text-muted hover:text-primary cursor-pointer"
                   title="Edit"
                 >
-                  <span class="material-symbols-outlined text-[18px]">edit</span>
+                  <Icon name="edit" size={18} />
                 </button>
                 <button
                   type="button"
@@ -1108,7 +1097,7 @@
                   class="p-2 rounded hover:bg-red-500/10 text-red-500 cursor-pointer"
                   title="Delete"
                 >
-                  <span class="material-symbols-outlined text-[18px]">delete</span>
+                  <Icon name="delete" size={18} />
                 </button>
               </div>
             </div>

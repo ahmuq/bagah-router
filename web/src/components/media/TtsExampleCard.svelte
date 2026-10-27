@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { onMount } from 'svelte'
   import { api, getStoredAPIKey, type APIKey, type ProviderConnection } from '../../api/client'
   import { copyToClipboard } from '../../lib/clipboard'
@@ -243,7 +244,7 @@
             title={useTunnel ? 'Using tunnel' : 'Using local'}
             class="flex items-center gap-1 text-xs px-2 py-1.5 rounded-lg border shrink-0 transition-colors cursor-pointer {useTunnel ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border text-text-muted hover:text-primary'}"
           >
-            <span class="material-symbols-outlined text-[14px]">wifi_tethering</span>
+            <Icon name="wifi_tethering" size={14} />
             Tunnel
           </button>
         {/if}
@@ -315,7 +316,7 @@
             onclick={openModal}
             class="flex w-full items-center justify-center gap-1 text-xs px-2.5 py-1.5 rounded-lg border border-border text-text-muted hover:text-primary hover:border-primary/40 transition-colors sm:w-auto sm:shrink-0 cursor-pointer"
           >
-            <span class="material-symbols-outlined text-[14px]">language</span>
+            <Icon name="language" size={14} />
             Select language
           </button>
         </div>
@@ -372,7 +373,7 @@
             onclick={() => (input = '')}
             class="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-primary transition-colors cursor-pointer"
           >
-            <span class="material-symbols-outlined text-[14px]">close</span>
+            <Icon name="close" size={14} />
           </button>
         {/if}
       </div>
@@ -402,7 +403,7 @@
             onclick={handleCopyCurl}
             class="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors cursor-pointer"
           >
-            <span class="material-symbols-outlined text-[14px]">{copiedCurl ? 'check' : 'content_copy'}</span>
+            <Icon name={copiedCurl ? 'check' : 'content_copy'} size={14} />
             {copiedCurl ? 'Copied' : 'Copy'}
           </button>
           <button
@@ -411,7 +412,7 @@
             disabled={running}
             class="inline-flex items-center justify-center gap-1.5 h-8 px-4 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
           >
-            <span class="material-symbols-outlined text-[16px]">{running ? 'hourglass_empty' : 'play_arrow'}</span>
+            <Icon name={running ? 'hourglass_empty' : 'play_arrow'} size={16} />
             {running ? 'Generating...' : 'Run'}
           </button>
         </div>
@@ -435,7 +436,7 @@
             download="speech.mp3"
             class="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors"
           >
-            <span class="material-symbols-outlined text-[14px]">download</span>
+            <Icon name="download" size={14} />
             Download
           </a>
         </div>
@@ -487,7 +488,7 @@
           onclick={() => (modalOpen = false)}
           class="text-text-muted hover:text-primary transition-colors cursor-pointer"
         >
-          <span class="material-symbols-outlined text-[20px]">close</span>
+          <Icon name="close" size={20} />
         </button>
       </div>
 
@@ -519,7 +520,7 @@
                 <div class="flex items-center gap-2 shrink-0">
                   <span class="text-xs text-text-muted">{c.voices?.length || 0} voices</span>
                   {#if selectedLang === c.code}
-                    <span class="material-symbols-outlined text-[16px] text-primary">check</span>
+                    <Icon name="check" size={16} class="text-primary" />
                   {/if}
                 </div>
               </button>

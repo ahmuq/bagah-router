@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   // Details-section dashboard (issue #280): activity heatmap and node health
   // above the request-details table.
   import { api, type UsageDashboardResponse, type UsageLifetime } from '../../api/client'
@@ -127,7 +128,7 @@
   {:else if loading}
     <Card padding="md">
       <div class="flex items-center justify-center gap-2 py-8 text-text-muted text-sm">
-        <span class="material-symbols-outlined animate-spin text-[20px]" aria-hidden="true">progress_activity</span>
+        <Icon name="progress_activity" size={20} class="animate-spin" />
         Loading dashboard...
       </div>
     </Card>
@@ -210,11 +211,6 @@
     onclick={onToggle}
     class="shrink-0 cursor-pointer self-start rounded-lg p-1 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 sm:self-auto"
   >
-    <span
-      class="material-symbols-outlined text-[18px] transition-transform duration-200"
-      style:transform={open ? 'rotate(180deg)' : 'rotate(0deg)'}
-    >
-      expand_more
-    </span>
+    <Icon name="expand_more" size={18} class="transition-transform duration-200" style="transform: {open ? 'rotate(180deg)' : 'rotate(0deg)'}" />
   </button>
 {/snippet}

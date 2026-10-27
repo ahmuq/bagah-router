@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   /**
    * Model Lab — send one prompt through the gateway and read the answer.
    *
@@ -159,7 +160,7 @@
 <div class="flex min-w-0 flex-col gap-3">
   <Card title="Model Lab" subtitle="One prompt through /v1/chat/completions, against a routed model" padding="md">
     {#snippet icon()}
-      <span class="material-symbols-outlined text-[17px]">science</span>
+      <Icon name="science" size={17} />
     {/snippet}
 
     {#if !apiKey}

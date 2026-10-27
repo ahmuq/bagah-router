@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   // Breakdown — Cartethyia's ranked bar list: each group is a row whose fill is
   // proportional to the largest group in the window, with the hit count, cost
   // and token total right-aligned in mono. It replaces the sortable table this
@@ -83,7 +84,7 @@
 
 <Card title="Breakdown" {subtitle} padding="none" class="min-w-0">
   {#snippet icon()}
-    <span class="material-symbols-outlined text-[17px]">category</span>
+    <Icon name="category" size={17} />
   {/snippet}
 
   {#snippet action()}

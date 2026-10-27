@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   // Port of upstream src/app/(dashboard)/dashboard/providers/[id]/AddApiKeyModal.js
   // Single/Bulk add, credential label per provider, Check (validate) button,
   // Priority + Proxy Pool, provider-specific sub-forms (Azure, Cloudflare
@@ -485,7 +486,7 @@
           aria-label="Close"
           class="md:hidden p-1.5 rounded-[10px] text-text-muted hover:bg-surface-2 hover:text-text-main transition-colors cursor-pointer"
         >
-          <span class="material-symbols-outlined text-[20px]">close</span>
+          <Icon name="close" size={20} />
         </button>
       </div>
 
@@ -856,7 +857,7 @@
                     {/each}
                   </select>
                   <div class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none text-text-muted">
-                    <span class="material-symbols-outlined text-[20px]">expand_more</span>
+                    <Icon name="expand_more" size={20} />
                   </div>
                 </div>
               </div>
@@ -989,7 +990,7 @@
                   {/each}
                 </select>
                 <div class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none text-text-muted">
-                  <span class="material-symbols-outlined text-[20px]">expand_more</span>
+                  <Icon name="expand_more" size={20} />
                 </div>
               </div>
             </div>

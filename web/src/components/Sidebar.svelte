@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   import { api, type SystemVersionInfo } from '../api/client'
   import { TAB_ROUTES, type ActiveTab } from '../lib/router'
   import { isNavLinkActive, orderedNavGroups } from '../lib/nav'
@@ -118,7 +119,7 @@
               : 'A newer release is available'}
             onclick={() => (showUpdateModal = true)}
           >
-            <span class="material-symbols-outlined" style="font-size:11px">rocket_launch</span>
+            <Icon name="rocket_launch" size={11} />
             {updateInfo.latestVersion ? `Update v${updateInfo.latestVersion}` : 'update'}
           </button>
         {/if}
@@ -131,7 +132,7 @@
         onclick={onClose}
         aria-label="Close navigation"
       >
-        <span class="material-symbols-outlined" style="font-size:16px">close</span>
+        <Icon name="close" size={16} />
       </button>
     {/if}
   </div>
@@ -154,15 +155,10 @@
                 aria-expanded={isMediaOpen}
               >
                 <span class="nav-link-icon">
-                  <span class="material-symbols-outlined">{entry.icon}</span>
+                  <Icon name={entry.icon} />
                 </span>
                 <span class="flex-1 text-left truncate">{entry.label}</span>
-                <span
-                  class="material-symbols-outlined transition-transform duration-200"
-                  style="font-size:14px; transform: {isMediaOpen ? 'rotate(180deg)' : 'rotate(0deg)'}"
-                >
-                  expand_more
-                </span>
+                <Icon name="expand_more" size={14} class="transition-transform duration-200" />
               </button>
 
               {#if isMediaOpen}
@@ -175,7 +171,7 @@
                       class="nav-link-item {childActive ? 'active' : ''}"
                     >
                       <span class="nav-link-icon">
-                        <span class="material-symbols-outlined" style="font-size:16px">{child.icon}</span>
+                        <Icon name={child.icon} size={16} />
                       </span>
                       <span class="truncate">{child.label}</span>
                     </a>
@@ -191,7 +187,7 @@
                 aria-current={active ? 'page' : undefined}
               >
                 <span class="nav-link-icon">
-                  <span class="material-symbols-outlined {active ? 'fill-1' : ''}">{entry.icon}</span>
+                  <Icon name={entry.icon} class="{active ? ' ' : ''}" />
                 </span>
                 <span class="truncate">{entry.label}</span>
               </a>
@@ -210,13 +206,7 @@
         <p class="user-name">Providers</p>
         <p class="user-role">{activeConnections} of {totalConnections} connected</p>
       </div>
-      <span
-        class="material-symbols-outlined {activeConnections > 0 ? 'text-success' : 'text-text-subtle'}"
-        style="font-size:16px"
-        aria-hidden="true"
-      >
-        radio_button_checked
-      </span>
+      <Icon name="radio_button_checked" size={16} class="{activeConnections > 0 ? 'text-success' : 'text-text-subtle'}" />
     </div>
   </div>
 </aside>

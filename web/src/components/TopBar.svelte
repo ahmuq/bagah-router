@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   import { api } from '../api/client'
   import ProviderIcon from './connections/ProviderIcon.svelte'
   import ChangelogModal from './ChangelogModal.svelte'
@@ -238,7 +239,7 @@
         class="topbar-icon-button rail-toggle"
         aria-label="Toggle menu"
       >
-        <span class="material-symbols-outlined" style="font-size:18px">menu</span>
+        <Icon name="menu" size={18} />
       </button>
     {/if}
 
@@ -251,7 +252,7 @@
         >
           Providers
         </button>
-        <span class="material-symbols-outlined text-text-subtle" style="font-size:14px">chevron_right</span>
+        <Icon name="chevron_right" size={14} class="text-text-subtle" />
         <div class="flex items-center gap-2 min-w-0">
           <ProviderIcon id={selectedProvider.id} size="sm" />
           <h1 class="topbar-title">
@@ -262,7 +263,7 @@
     {:else}
       <div class="topbar-meta">
         <h1 class="topbar-title">
-          <span class="material-symbols-outlined topbar-title-icon">{currentMeta.icon}</span>
+          <Icon name={currentMeta.icon} class="topbar-title-icon" />
           <span class="truncate">{displayTitle}</span>
         </h1>
         {#if displayDescription}
@@ -287,9 +288,7 @@
       aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
       title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
     >
-      <span class="material-symbols-outlined" style="font-size:17px">
-        {isDark ? 'light_mode' : 'dark_mode'}
-      </span>
+      <Icon name={isDark ? 'light_mode' : 'dark_mode'} size={17} />
     </button>
     <Menu label="Account and display options" triggerIcon="account_circle" minWidth="15rem" hideLabel>
       <MenuItem label="Donate" icon="volunteer_activism" onSelect={() => (isDonateOpen = true)} />
@@ -335,7 +334,7 @@
     >
       <div class="flex items-center justify-between pb-3 border-b border-border-subtle">
         <h2 class="text-lg font-semibold text-text-main flex items-center gap-2">
-          <span class="material-symbols-outlined text-pink-500">volunteer_activism</span>
+          <Icon name="volunteer_activism" class="text-pink-500" />
           Support 9router-go
         </h2>
         <button
@@ -344,7 +343,7 @@
           class="p-1 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors cursor-pointer"
           aria-label="Close"
         >
-          <span class="material-symbols-outlined text-[20px]">close</span>
+          <Icon name="close" size={20} />
         </button>
       </div>
 
@@ -363,7 +362,7 @@
           class="flex items-center gap-3 p-3.5 rounded-xl border border-border-subtle bg-surface-2 hover:border-brand-500/40 transition-colors group"
         >
           <div class="size-10 rounded-full flex items-center justify-center bg-brand-500/10 text-brand-500">
-            <span class="material-symbols-outlined text-[22px]">star</span>
+            <Icon name="star" size={22} />
           </div>
           <div class="min-w-0">
             <div class="text-sm font-semibold text-text-main group-hover:text-brand-500 transition-colors">
@@ -380,7 +379,7 @@
           class="flex items-center gap-3 p-3.5 rounded-xl border border-border-subtle bg-surface-2 hover:border-pink-500/40 transition-colors group"
         >
           <div class="size-10 rounded-full flex items-center justify-center bg-pink-500/10 text-pink-500">
-            <span class="material-symbols-outlined text-[22px]">rocket_launch</span>
+            <Icon name="rocket_launch" size={22} />
           </div>
           <div class="min-w-0">
             <div class="text-sm font-semibold text-text-main group-hover:text-pink-500 transition-colors">
@@ -400,7 +399,7 @@
           class="flex items-center gap-3 p-3.5 rounded-xl border border-border-subtle bg-surface-2 hover:border-sky-600/50 dark:hover:border-sky-400/50 transition-colors group"
         >
           <div class="size-10 rounded-full flex items-center justify-center bg-sky-500/10 text-sky-600 dark:text-sky-400">
-            <span class="material-symbols-outlined text-[22px]">send</span>
+            <Icon name="send" size={22} />
           </div>
           <div class="min-w-0">
             <div class="text-sm font-semibold text-text-main group-hover:text-sky-700 dark:group-hover:text-sky-400 transition-colors">

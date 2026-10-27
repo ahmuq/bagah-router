@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   // ThemeToggle — the sun/moon control in the topbar. Cartethyia's console opens
   // dark and offers light as the alternate; a stored preference always wins, so
   // an operator who chose light keeps it across reloads.
@@ -29,7 +30,5 @@
   aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
   title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
 >
-  <span class="material-symbols-outlined" style="font-size:17px">
-    {theme === 'dark' ? 'light_mode' : 'dark_mode'}
-  </span>
+  <Icon name={theme === 'dark' ? 'light_mode' : 'dark_mode'} size={17} />
 </button>

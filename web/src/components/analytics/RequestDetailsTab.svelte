@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { RefreshCw, X } from 'lucide-svelte'
   import Badge from '../../lib/ui/Badge.svelte'
   import Button from '../../lib/ui/Button.svelte'
@@ -32,6 +33,10 @@
     /** Custom provider nodes, so a synthetic id renders as its configured name. */
     providerNodes?: { id: string; name?: string }[]
     connections?: ProviderConnection[]
+    /** Current server-side outcome filter, and the window's counts for the chips. */
+    status?: 'all' | 'ok' | 'error'
+    counts?: Record<string, number>
+    onStatusChange?: (status: 'all' | 'ok' | 'error') => void
   }
 
   let {
@@ -44,7 +49,16 @@
     onRefresh,
     providerNodes = [],
     connections = [],
+    status = 'all',
+    counts = {},
+    onStatusChange = () => {},
   }: Props = $props()
+
+  const statusOptions = [
+    { id: 'all' as const, label: 'All', count: (counts.ok ?? 0) + (counts.error ?? 0) },
+    { id: 'ok' as const, label: 'OK', count: counts.ok ?? 0 },
+    { id: 'error' as const, label: 'Errors', count: counts.error ?? 0 },
+  ]
 
   let selectedDetail = $state<RequestDetailItem | null>(null)
   let searchFilter = $state('')
@@ -131,12 +145,26 @@
       <p class="font-body text-xs text-text-muted">Total recorded: {detailsTotal.toLocaleString()} requests</p>
     </div>
 
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
+      <!-- Outcome chips: the filter runs on the server, so a page of twenty
+           cannot hide every error in the window. -->
+      <div class="inline-flex items-center gap-0.5 rounded-[7px] border border-border-subtle bg-surface p-0.5" role="group" aria-label="Filter requests by outcome">
+        {#each statusOptions as option (option.id)}
+          <button
+            type="button"
+            onclick={() => onStatusChange(option.id)}
+            class="cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-semibold tabular-nums transition-colors {status ===
+            option.id
+              ? 'bg-accent text-accent-fg'
+              : 'text-text-muted hover:text-text-main'}"
+          >
+            {option.label}<span class="ml-1 opacity-70">{option.count}</span>
+          </button>
+        {/each}
+      </div>
       <!-- Search Filter -->
       <div class="relative">
-        <span class="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[15px] text-text-subtle">
-          search
-        </span>
+        <Icon name="search" size={15} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-subtle" />
         <input
           type="text"
           placeholder="Filter model, account, provider..."
@@ -154,7 +182,7 @@
 
   {#if detailsError}
     <div role="alert" class="flex items-start gap-2 border-b border-red-500/30 px-5 py-3 bg-red-500/5">
-      <span class="material-symbols-outlined mt-px text-[18px] text-red-600 dark:text-red-400" aria-hidden="true">error</span>
+      <Icon name="error" size={18} class="mt-px text-red-600 dark:text-red-400" />
       <div class="min-w-0 flex-1">
         <p class="font-headline text-xs font-semibold text-red-600 dark:text-red-400">Failed to load request history</p>
         <p class="mt-0.5 break-words font-body text-[11px] text-text-muted">{detailsError}</p>
@@ -215,7 +243,7 @@
               </td>
               <td class="py-3 px-4">
                 <div class="flex items-center gap-1.5 max-w-[130px] truncate" title={acc.email ? `${acc.name} (${acc.email})` : acc.name}>
-                  <span class="material-symbols-outlined text-[13px] text-text-subtle shrink-0">person</span>
+                  <Icon name="person" size={13} class="text-text-subtle shrink-0" />
                   <span class="truncate font-sans font-medium text-text-main text-[11px]">{acc.name}</span>
                 </div>
               </td>
@@ -316,8 +344,21 @@
 <!-- Detail Modal (OmniRoute style) -->
 {#if selectedDetail && isPanelVisible('details.payload')}
   {@const acc = resolveAccount(selectedDetail)}
-  <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-    <div class="w-full max-w-4xl lg:max-w-5xl max-h-[90vh] rounded-2xl bg-surface border border-border shadow-2xl flex flex-col overflow-hidden">
+  <!-- A drawer, not a centred dialog: a request is inspected against the table
+       it came from, and the reference console keeps that context visible. -->
+  <div
+    class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm"
+    role="presentation"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) closeDetail()
+    }}
+  >
+    <div
+      class="absolute right-0 top-0 flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-border-subtle bg-popover shadow-[var(--shadow-popout)]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Request detail"
+    >
       <!-- Modal Header -->
       <div class="px-6 py-4 border-b border-border flex items-center justify-between bg-surface-2">
         <div class="flex flex-wrap items-center gap-2">
@@ -331,12 +372,12 @@
             <Badge variant="neutral" size="sm">{providerDisplayName(selectedDetail.provider, providerNodes)}</Badge>
           </span>
           <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface border border-border text-xs font-medium text-text-main" title={acc.email ? `${acc.name} (${acc.email})` : acc.name}>
-            <span class="material-symbols-outlined text-[13px] text-brand-500">person</span>
+            <Icon name="person" size={13} class="text-brand-500" />
             {acc.name}
           </span>
           {#if selectedDetail.combo}
             <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-500/10 border border-purple-500/20 text-[11px] font-mono font-medium text-purple-400">
-              <span class="material-symbols-outlined text-[12px]">layers</span>
+              <Icon name="layers" size={12} />
               {selectedDetail.combo}
             </span>
           {/if}
@@ -480,7 +521,7 @@
                 class="text-text-subtle hover:text-text-main p-0.5 rounded hover:bg-surface-3 transition-colors shrink-0"
                 title="Copy Account"
               >
-                <span class="material-symbols-outlined text-[13px]">content_copy</span>
+                <Icon name="content_copy" size={13} />
               </button>
             </div>
           </div>
@@ -513,7 +554,7 @@
                   class="text-text-subtle hover:text-text-main p-0.5 rounded hover:bg-surface-3 transition-colors shrink-0"
                   title="Copy Request ID"
                 >
-                  <span class="material-symbols-outlined text-[14px]">content_copy</span>
+                  <Icon name="content_copy" size={14} />
                 </button>
               </div>
             </div>
@@ -528,7 +569,7 @@
               onclick={() => copyToClipboard(JSON.stringify(selectedDetail, null, 2))}
               class="flex items-center gap-1 text-text-muted hover:text-text-main transition-colors lowercase font-normal"
             >
-              <span class="material-symbols-outlined text-[13px]">content_copy</span>
+              <Icon name="content_copy" size={13} />
               copy json
             </button>
           </div>

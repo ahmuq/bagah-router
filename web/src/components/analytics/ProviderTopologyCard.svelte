@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { onMount } from 'svelte'
   import type { ActiveRequestItem } from './types'
   import ProviderArtwork from '../providers/ProviderArtwork.svelte'
@@ -470,7 +471,7 @@
       title="Zoom In"
       aria-label="Zoom In"
     >
-      <span class="material-symbols-outlined text-[16px]">add</span>
+      <Icon name="add" size={16} />
     </button>
     <button
       type="button"
@@ -479,7 +480,7 @@
       title="Zoom Out"
       aria-label="Zoom Out"
     >
-      <span class="material-symbols-outlined text-[16px]">remove</span>
+      <Icon name="remove" size={16} />
     </button>
     <button
       type="button"
@@ -488,7 +489,7 @@
       title="Fit View"
       aria-label="Fit View"
     >
-      <span class="material-symbols-outlined text-[16px]">crop_free</span>
+      <Icon name="crop_free" size={16} />
     </button>
   </div>
 </div>

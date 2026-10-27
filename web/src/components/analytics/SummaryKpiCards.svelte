@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { fmtTokens } from '../../lib/compactNumber'
   import { costIn } from '../../lib/currency.svelte'
   import Card from '../../lib/ui/Card.svelte'
@@ -33,7 +34,7 @@
 
 <Card title="Usage" subtitle={headline} padding="md" class="min-w-0">
   {#snippet icon()}
-    <span class="material-symbols-outlined text-[17px]">analytics</span>
+    <Icon name="analytics" size={17} />
   {/snippet}
 
   <div class="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">

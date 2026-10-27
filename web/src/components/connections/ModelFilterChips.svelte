@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import type { ModelListFilter, SortMode } from './modelListFilter'
 
   interface Props {
@@ -154,7 +155,7 @@
     <span class="w-14 shrink-0 text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">Caps</span>
     {#each capChips as chip (chip.key)}
       <button type="button" class={chipClass(chip.on)} onclick={chip.toggle} title={chip.title}>
-        {#if chip.on}<span class="material-symbols-outlined text-[12px] leading-none">check</span>{/if}
+        {#if chip.on}<Icon name="check" size={12} class="leading-none" />{/if}
         {chip.label}
       </button>
     {/each}
@@ -168,7 +169,7 @@
       <span class="w-14 shrink-0 text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">Status</span>
       {#each statusChips as chip (chip.key)}
         <button type="button" class={chipClass(chip.on)} onclick={chip.toggle} title={chip.title}>
-          {#if chip.on}<span class="material-symbols-outlined text-[12px] leading-none">check</span>{/if}
+          {#if chip.on}<Icon name="check" size={12} class="leading-none" />{/if}
           {chip.label}
         </button>
       {/each}
@@ -178,7 +179,7 @@
        node renders no status chips at all, and nesting the dropdown inside
        that block left it with no way to reorder its list. -->
   <div class="flex items-center gap-1">
-    <span class="material-symbols-outlined text-[14px] text-text-muted">sort</span>
+    <Icon name="sort" size={14} class="text-text-muted" />
     <select
       aria-label="Sort models"
       value={filter.sort}

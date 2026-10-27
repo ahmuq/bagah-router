@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   import { onMount, onDestroy, type Snippet } from 'svelte'
   import {
     api,
@@ -335,7 +336,7 @@
       <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Cache Rate</span>
-          <span class="material-symbols-outlined text-[20px] text-emerald-500">speed</span>
+          <Icon name="speed" size={20} class="text-emerald-500" />
         </div>
         <div class="mt-3">
           <div class="text-2xl font-bold text-text-main">{cacheRate.toFixed(1)}%</div>
@@ -349,7 +350,7 @@
       <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Reuse Ratio</span>
-          <span class="material-symbols-outlined text-[20px] text-blue-400">savings</span>
+          <Icon name="savings" size={20} class="text-blue-400" />
         </div>
         <div class="mt-3">
           <div class="text-2xl font-bold text-text-main">{reuseRatio.toFixed(1)}%</div>
@@ -361,7 +362,7 @@
       <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Cached Tokens</span>
-          <span class="material-symbols-outlined text-[20px] text-cyan-400">token</span>
+          <Icon name="token" size={20} class="text-cyan-400" />
         </div>
         <div class="mt-3">
           <div class="text-2xl font-bold text-text-main">
@@ -375,7 +376,7 @@
       <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Creation Tokens</span>
-          <span class="material-symbols-outlined text-[20px] text-purple-400">upload</span>
+          <Icon name="upload" size={20} class="text-purple-400" />
         </div>
         <div class="mt-3">
           <div class="text-2xl font-bold text-text-main">
@@ -389,7 +390,7 @@
       <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between col-span-2 sm:col-span-1">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Cost Saved</span>
-          <span class="material-symbols-outlined text-[20px] text-emerald-400">attach_money</span>
+          <Icon name="attach_money" size={20} class="text-emerald-400" />
         </div>
         <div class="mt-3">
           <div class="text-2xl font-bold text-emerald-500">
@@ -407,7 +408,7 @@
     <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm">
       <div class="mb-4">
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-[18px] text-brand-500">monitoring</span>
+          <Icon name="monitoring" size={18} class="text-brand-500" />
           Hourly Cache Trend
         </h3>
         <p class="text-xs text-text-subtle">Requests and cached tokens over time.</p>
@@ -477,7 +478,7 @@
     {#if isPanelVisible('cache.provider')}
     <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm">
       <h3 class="text-sm font-semibold text-text-main mb-3 flex items-center gap-1.5">
-        <span class="material-symbols-outlined text-[18px] text-brand-500">dns</span>
+        <Icon name="dns" size={18} class="text-brand-500" />
         Breakdown by Provider
       </h3>
 
@@ -535,7 +536,7 @@
     {#if isPanelVisible('cache.model')}
     <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm">
       <h3 class="text-sm font-semibold text-text-main mb-3 flex items-center gap-1.5">
-        <span class="material-symbols-outlined text-[18px] text-brand-500">model_training</span>
+        <Icon name="model_training" size={18} class="text-brand-500" />
         Breakdown by Model
       </h3>
 
@@ -595,7 +596,7 @@
       <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Memory Entries</span>
-          <span class="material-symbols-outlined text-[20px] text-blue-400">memory</span>
+          <Icon name="memory" size={20} class="text-blue-400" />
         </div>
         <div class="mt-3">
           <div class="text-2xl font-bold text-text-main">{sc?.memoryEntries ?? 0}</div>
@@ -607,7 +608,7 @@
       <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Hit Rate</span>
-          <span class="material-symbols-outlined text-[20px] text-emerald-500">percent</span>
+          <Icon name="percent" size={20} class="text-emerald-500" />
         </div>
         <div class="mt-3">
           <div class="text-2xl font-bold text-emerald-500">{sc?.hitRate ?? '0.0'}%</div>
@@ -619,7 +620,7 @@
       <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Hits / Misses</span>
-          <span class="material-symbols-outlined text-[20px] text-purple-400">sync_alt</span>
+          <Icon name="sync_alt" size={20} class="text-purple-400" />
         </div>
         <div class="mt-3">
           <div class="text-2xl font-bold text-text-main">{sc?.hits ?? 0} / {sc?.misses ?? 0}</div>
@@ -631,7 +632,7 @@
       <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Tokens Saved</span>
-          <span class="material-symbols-outlined text-[20px] text-emerald-400">savings</span>
+          <Icon name="savings" size={20} class="text-emerald-400" />
         </div>
         <div class="mt-3">
           <div class="text-2xl font-bold text-emerald-400">{(sc?.tokensSaved ?? 0).toLocaleString()}</div>
@@ -646,7 +647,7 @@
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-[18px] text-brand-500">tune</span>
+            <Icon name="tune" size={18} class="text-brand-500" />
             Cache Invalidation & Cleanup
           </h3>
           <p class="text-xs text-text-subtle">Invalidate cached responses by model or clear the entire store.</p>
@@ -658,7 +659,7 @@
             onclick={handleClearAll}
             class="flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-semibold text-red-500 hover:bg-red-500/20 transition-colors"
           >
-            <span class="material-symbols-outlined text-[16px]">delete_sweep</span>
+            <Icon name="delete_sweep" size={16} />
             Clear All Cache
           </button>
         </div>
@@ -689,7 +690,7 @@
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex items-center gap-2">
           <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-[18px] text-brand-500">table_rows</span>
+            <Icon name="table_rows" size={18} class="text-brand-500" />
             Cached Entries
           </h3>
           <span class="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold text-text-muted">
@@ -700,9 +701,7 @@
         <!-- Search input -->
         <div class="flex items-center gap-2">
           <div class="relative">
-            <span class="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[16px] text-text-subtle">
-              search
-            </span>
+            <Icon name="search" size={16} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-subtle" />
             <input
               type="text"
               placeholder="Search signature/key..."
@@ -716,7 +715,7 @@
 
       {#if entriesLoading}
         <div class="py-12 text-center text-xs text-text-subtle flex items-center justify-center gap-2">
-          <span class="material-symbols-outlined animate-spin text-[18px]">sync</span>
+          <Icon name="sync" size={18} class="animate-spin" />
           Loading entries...
         </div>
       {:else if entries.length === 0}
@@ -748,7 +747,7 @@
                         class="text-text-subtle hover:text-text-main shrink-0"
                         title="Copy signature"
                       >
-                        <span class="material-symbols-outlined text-[14px]">content_copy</span>
+                        <Icon name="content_copy" size={14} />
                       </button>
                     </div>
                   </td>
@@ -773,7 +772,7 @@
                       class="text-text-subtle hover:text-red-500 transition-colors"
                       title="Delete entry"
                     >
-                      <span class="material-symbols-outlined text-[16px]">delete</span>
+                      <Icon name="delete" size={16} />
                     </button>
                   </td>
                 </tr>

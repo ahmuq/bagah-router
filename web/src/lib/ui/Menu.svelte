@@ -23,6 +23,7 @@
   header is tightest.
 -->
 <script lang="ts">
+  import Icon from './Icon.svelte'
   import type { Snippet } from 'svelte'
   import { portal } from './portal'
   import { maxPanelWidth, placePanel, placementStyle } from './menuPosition'
@@ -148,9 +149,7 @@
       ? 'inline-flex w-full items-center justify-center gap-2 rounded-[9px] border border-border-subtle bg-surface-2 px-3 py-2 text-xs font-semibold text-text-main transition-colors hover:bg-surface-3'
       : 'topbar-icon-button'} focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 disabled:opacity-50"
   >
-    <span class="material-symbols-outlined" style="font-size:{fullWidth ? 18 : 17}px" aria-hidden="true">
-      {triggerIcon}
-    </span>
+    <Icon name={triggerIcon} />
     {#if !hideLabel}
       <!-- A dense row passes `hideLabel` and gets the bare glyph; a card or a
            header keeps the word, because several verbs hide behind it. -->

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte'
   import { ArrowDown, ArrowUp, Brain, Eye, Headphones, X } from 'lucide-svelte'
   import Button from '../../lib/ui/Button.svelte'
   import Card from '../../lib/ui/Card.svelte'
@@ -74,7 +75,7 @@
           />
 
           <div class="size-8 rounded-lg bg-brand-500/10 flex items-center justify-center shrink-0">
-            <span class="material-symbols-outlined text-brand-500 text-[18px]">visibility</span>
+            <Icon name="visibility" size={18} class="text-brand-500" />
           </div>
 
           <div class="min-w-0 flex-1">
@@ -172,7 +173,7 @@
           />
 
           <div class="size-8 rounded-lg bg-brand-500/10 flex items-center justify-center shrink-0">
-            <span class="material-symbols-outlined text-brand-500 text-[18px]">graphic_eq</span>
+            <Icon name="graphic_eq" size={18} class="text-brand-500" />
           </div>
 
           <div class="min-w-0 flex-1">

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/ui/Icon.svelte'
   import { api } from '../api/client'
   import { marked } from 'marked'
 
@@ -75,7 +76,7 @@
       <!-- Header -->
       <div class="flex items-center justify-between px-6 py-4 border-b border-border-subtle shrink-0">
         <div class="flex items-center gap-2.5">
-          <span class="material-symbols-outlined text-primary text-[22px]">history</span>
+          <Icon name="history" size={22} class="text-primary" />
           <h2 class="text-lg font-semibold text-text-main tracking-tight">Change Log</h2>
         </div>
         <div class="flex items-center gap-2">
@@ -85,7 +86,7 @@
             rel="noopener noreferrer"
             class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium text-text-muted hover:text-text-main hover:bg-surface-2 border border-border-subtle transition-colors"
           >
-            <span class="material-symbols-outlined text-[16px]">open_in_new</span>
+            <Icon name="open_in_new" size={16} />
             GitHub Releases
           </a>
           <button
@@ -94,7 +95,7 @@
             class="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors cursor-pointer"
             aria-label="Close"
           >
-            <span class="material-symbols-outlined text-[20px]">close</span>
+            <Icon name="close" size={20} />
           </button>
         </div>
       </div>
@@ -103,15 +104,13 @@
       <div class="p-6 overflow-y-auto flex-1 custom-scrollbar">
         {#if loading}
           <div class="flex flex-col items-center justify-center py-16 text-text-muted gap-3">
-            <span class="material-symbols-outlined animate-spin text-[32px] text-primary">
-              progress_activity
-            </span>
+            <Icon name="progress_activity" size={32} class="animate-spin text-primary" />
             <p class="text-sm font-medium">Loading change log...</p>
           </div>
         {:else if error}
           <div class="flex flex-col items-center justify-center py-12 text-center gap-4">
             <div class="w-12 h-12 rounded-full bg-red-500/10 text-red-500 flex items-center justify-center">
-              <span class="material-symbols-outlined text-[24px]">error</span>
+              <Icon name="error" size={24} />
             </div>
             <div class="max-w-md">
               <p class="text-sm font-semibold text-text-main">Failed to load change log</p>
@@ -152,7 +151,7 @@
           class="text-xs text-text-muted hover:text-primary transition-colors flex items-center gap-1"
         >
           <span>View on GitHub</span>
-          <span class="material-symbols-outlined text-[14px]">arrow_outward</span>
+          <Icon name="arrow_outward" size={14} />
         </a>
         <button
           type="button"
