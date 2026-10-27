@@ -372,6 +372,13 @@
         ></textarea>
       </label>
 
+      {#if shareKind === 'handoff'}
+        <p class="rounded-[8px] border border-border-subtle bg-surface-2 px-3 py-1.5 text-[10px] leading-relaxed text-text-muted">
+          A handoff reveals an existing key: the model list below is applied to <em>that key</em>
+          (its own allowlist, visible on the Keys page). Limits and expiry shown to recipients are
+          the key's own policy, not this link's fields.
+        </p>
+      {/if}
       <label class="flex flex-col gap-1">
         <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">
           Allowed models <span class="font-normal normal-case text-text-subtle">(empty = every model; prefixes allowed)</span>

@@ -147,6 +147,7 @@ func (h *DashboardHandler) HandleListShareLinks(w http.ResponseWriter, r *http.R
 		if err := json.Unmarshal([]byte(raw), &link); err != nil || link.Code == "" {
 			continue
 		}
+		entryModels := link.Models
 		entry := map[string]any{
 			"code":         link.Code,
 			"kind":         linkKind(link),
@@ -155,7 +156,7 @@ func (h *DashboardHandler) HandleListShareLinks(w http.ResponseWriter, r *http.R
 			"expiresAt":    link.ExpiresAt,
 			"status":       shareStatus(link, now),
 			"url":          "/share/" + link.Code,
-			"models":       link.Models,
+			"models":       entryModels,
 			"rpm":          link.RPM,
 			"tpm":          link.TPM,
 			"concurrency":  link.Concurrency,
@@ -164,6 +165,13 @@ func (h *DashboardHandler) HandleListShareLinks(w http.ResponseWriter, r *http.R
 			"oneTimeLimit": link.OneTimeLimit,
 			"modelPrefix":  link.ModelPrefix,
 			"notes":        link.Notes,
+		}
+		if linkKind(link) == "handoff" && link.KeyID != "" {
+			if allowed, err := h.Repo.GetAllowedModels(link.KeyID); err == nil && len(allowed) > 0 {
+				entry["models"] = allowed
+			} else {
+				entry["models"] = []string{}
+			}
 		}
 		links = append(links, entry)
 	}
@@ -258,6 +266,18 @@ func (h *DashboardHandler) HandleCreateShareLink(w http.ResponseWriter, r *http.
 		}
 		models = aliased
 		createdAliases = created
+	}
+	// Handoff reveals an existing key, and "allowed models" on this form means
+	// what the recipient may call: apply it to the key itself. Leaving it out
+	// promised a restriction that never existed — the key kept its
+	// unrestricted allowlist.
+	if kind == "handoff" && len(models) > 0 {
+		keyID := strings.TrimSpace(payload.KeyID)
+		if err := h.Repo.SetAllowedModels(keyID, models); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		keikey.DefaultAuthCache().InvalidateByID(keyID)
 	}
 	link := shareLink{
 		Code:           code,
@@ -527,6 +547,14 @@ func (h *DashboardHandler) HandleUpdateShareLink(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// A handoff link edits the revealed key's allowlist when the form supplies
+	// one — same promise as create. An empty list keeps the key's own policy.
+	if linkKind(link) == "handoff" && payload.Models != nil && len(link.Models) > 0 && link.KeyID != "" {
+		if err := h.Repo.SetAllowedModels(link.KeyID, link.Models); err != nil {
+			log.Warn("share", "handoff allowlist update failed", "key", link.KeyID, "error", err)
+		}
+		keikey.DefaultAuthCache().InvalidateByID(link.KeyID)
+	}
 	// Propagate the edit to every issued key. The page advertises the link's
 	// policy the moment it is saved; leaving existing recipients on the old
 	// limits would mean an operator tightening a link after abuse did not

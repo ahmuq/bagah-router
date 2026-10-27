@@ -696,3 +696,73 @@ func TestShareLinks_CreateDedupesModels(t *testing.T) {
 		t.Fatalf("models = %v, want one deduped entry", policy.Models)
 	}
 }
+
+// TestShareLinks_HandoffModelsRestrictTheKey pins the handoff form's meaning:
+// an "allowed models" list on a handoff link restricts the revealed key
+// itself. Before this, the form accepted a list the gateway never applied and
+// the key kept its unrestricted allowlist.
+func TestShareLinks_HandoffModelsRestrictTheKey(t *testing.T) {
+	repo := setupTestRepoForCaps(t)
+	router := setupTestRouter(repo)
+
+	if err := repo.CreateApiKey("h-key", "sk-handoff-models-abcdef", "h", "m"); err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+
+	create := httptest.NewRequest(http.MethodPost, "/api/share-links",
+		strings.NewReader(`{"kind":"handoff","keyId":"h-key","expiresInHours":24,"models":["deepseek/deepseek-chat","deepseek/deepseek-reasoner"]}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, create)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+
+	allowed, err := repo.GetAllowedModels("h-key")
+	if err != nil {
+		t.Fatalf("read allowlist: %v", err)
+	}
+	if len(allowed) != 2 {
+		t.Fatalf("key allowlist = %v, want the two handoff models", allowed)
+	}
+
+	t.Run("edit narrows the key again", func(t *testing.T) {
+		update := httptest.NewRequest(http.MethodPut, "/api/share-links/"+created.Code,
+			strings.NewReader(`{"models":["deepseek/deepseek-chat"]}`))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, update)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("update = %d: %s", rec.Code, rec.Body.String())
+		}
+		allowed, err := repo.GetAllowedModels("h-key")
+		if err != nil {
+			t.Fatalf("read allowlist: %v", err)
+		}
+		if len(allowed) != 1 || allowed[0] != "deepseek/deepseek-chat" {
+			t.Fatalf("key allowlist = %v, want exactly the edited model", allowed)
+		}
+	})
+
+	t.Run("empty list leaves the key's policy alone", func(t *testing.T) {
+		// Empty input means "no change" for handoff: there is no way to tell
+		// "restrict to nothing" apart from "I did not touch this", and wiping
+		// an operator's allowlist on a blank form is the worse mistake.
+		if err := repo.SetAllowedModels("h-key", []string{"deepseek/deepseek-chat"}); err != nil {
+			t.Fatalf("reset allowlist: %v", err)
+		}
+		update := httptest.NewRequest(http.MethodPut, "/api/share-links/"+created.Code,
+			strings.NewReader(`{"models":[]}`))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, update)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("update = %d: %s", rec.Code, rec.Body.String())
+		}
+		allowed, err := repo.GetAllowedModels("h-key")
+		if err != nil || len(allowed) != 1 {
+			t.Fatalf("key allowlist = %v (%v), want it untouched", allowed, err)
+		}
+	})
+}
