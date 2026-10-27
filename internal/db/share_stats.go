@@ -110,6 +110,7 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 	rows, err := r.db.Query(
 		`SELECT timestamp, status, COALESCE(model, ''),
 		        CASE WHEN json_valid(meta) THEN COALESCE(json_extract(meta, '$.clientIp'), '') ELSE '' END,
+		        CASE WHEN json_valid(meta) THEN COALESCE(json_extract(meta, '$.userAgent'), '') ELSE '' END,
 		        promptTokens, completionTokens
 		 FROM usageHistory
 		 WHERE clientKey IN (`+strings.Join(placeholders, ",")+`)
@@ -130,12 +131,13 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 	hourBuckets := map[string]*ShareFamilyHourPoint{}
 	modelRows := map[string]*ShareFamilyModelRow{}
 	ipRows := map[string]*ShareFamilyClientIpRow{}
+	ipAgents := map[string]map[string]int{}
 	activeIPs := map[string]bool{}
 
 	for rows.Next() {
-		var ts, status, model, ip string
+		var ts, status, model, ip, userAgent string
 		var prompt, completion int64
-		if err := rows.Scan(&ts, &status, &model, &ip, &prompt, &completion); err != nil {
+		if err := rows.Scan(&ts, &status, &model, &ip, &userAgent, &prompt, &completion); err != nil {
 			return nil, fmt.Errorf("share family stats: scan: %w", err)
 		}
 		rowTime, err := time.Parse(time.RFC3339, ts)
@@ -198,6 +200,12 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 			if rowTime.After(dayAgoFloor) {
 				activeIPs[ip] = true
 			}
+			if label := shareClientType(userAgent); label != "" {
+				if ipAgents[ip] == nil {
+					ipAgents[ip] = map[string]int{}
+				}
+				ipAgents[ip][label]++
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -209,7 +217,18 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 	for _, mr := range modelRows {
 		stats.Models = append(stats.Models, *mr)
 	}
-	for _, ir := range ipRows {
+	for ip, ir := range ipRows {
+		// The agent badge: the most frequent label seen from that address,
+		// "unknown" when the lane recorded no User-Agent. Mirrors the
+		// reference's Client column.
+		best, bestCount := "unknown", 0
+		for label, count := range ipAgents[ip] {
+			if count > bestCount {
+				best, bestCount = label, count
+			}
+		}
+		label := best
+		ir.ClientType = &label
 		stats.ClientIps = append(stats.ClientIps, *ir)
 	}
 	return stats, nil
@@ -232,21 +251,60 @@ func normalizeHourStrip(buckets map[string]*ShareFamilyHourPoint, now time.Time)
 	return out
 }
 
-// maskShareClientIP truncates an address the way the reference does before it
-// leaves the gateway: IPv4 keeps its /24, IPv6 keeps its routing prefix. The
-// public share page is outside the tenant — a full recipient address there is
-// someone else's PII.
+// maskShareClientIP truncates an address exactly like the reference's
+// maskClientIp: IPv4 keeps the first three octets ("203.0.113.xxx"), IPv6 the
+// first four hextets, and an IPv4-mapped address keeps its prefix with the
+// embedded tail masked. The public share page is outside the tenant — a full
+// recipient address there is someone else's PII.
 func maskShareClientIP(raw string) string {
-	ip := net.ParseIP(strings.TrimSpace(raw))
-	if ip == nil {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
 		return ""
 	}
-	if v4 := ip.To4(); v4 != nil {
-		return fmt.Sprintf("%d.%d.%d.0", v4[0], v4[1], v4[2])
+	// IPv4-mapped IPv6 keeps the visible prefix, masking only the tail.
+	if i := strings.LastIndex(trimmed, ":"); i >= 0 {
+		tail := trimmed[i+1:]
+		if octets := strings.Split(tail, "."); len(octets) == 4 {
+			return trimmed[:i+1] + strings.Join(octets[:3], ".") + ".xxx"
+		}
 	}
-	parts := strings.Split(ip.String(), ":")
-	if len(parts) < 3 {
+	if ip := net.ParseIP(trimmed); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			return fmt.Sprintf("%d.%d.%d.xxx", v4[0], v4[1], v4[2])
+		}
+		parts := strings.Split(ip.String(), ":")
+		if len(parts) >= 4 {
+			return strings.Join(parts[:4], ":") + ":xxxx"
+		}
+		return "xxxx"
+	}
+	return "***"
+}
+
+// shareClientType folds a User-Agent into the short agent badge the reference
+// renders next to an address: the product token when it is one this gateway
+// knows, otherwise the leading word, capped so a long UA cannot stretch the
+// column.
+func shareClientType(ua string) string {
+	if ua == "" {
 		return ""
 	}
-	return strings.Join(parts[:3], ":") + "::"
+	lower := strings.ToLower(ua)
+	for _, known := range []string{"codex", "claude", "opencode", "kilo", "cursor", "droid", "gemini", "goose", "cline", "windsurf", "roo"} {
+		if strings.Contains(lower, known) {
+			return known
+		}
+	}
+	first := ua
+	if i := strings.IndexAny(first, "/ "); i > 0 {
+		first = first[:i]
+	}
+	first = strings.TrimSpace(first)
+	if first == "" {
+		return "unknown"
+	}
+	if len(first) > 24 {
+		first = first[:24]
+	}
+	return first
 }

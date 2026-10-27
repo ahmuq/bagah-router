@@ -490,7 +490,7 @@ func TestShareLinks_StatsEndpoint(t *testing.T) {
 	router := setupTestRouter(repo)
 
 	create := httptest.NewRequest(http.MethodPost, "/api/share-links",
-		strings.NewReader(`{"label":"Stats","expiresInHours":24,"models":["deepseek/deepseek-chat"]}`))
+		strings.NewReader(`{"label":"Stats","expiresInHours":24,"models":["deepseek/deepseek-chat"],"modelPrefix":"bansos"}`))
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, create)
 	if rec.Code != http.StatusOK {
@@ -521,7 +521,8 @@ func TestShareLinks_StatsEndpoint(t *testing.T) {
 	// address in meta.
 	if err := repo.InsertUsageHistory("deepseek", "deepseek-chat", "conn-1",
 		handlerutil.MaskAPIKey(issued.Key), "/v1/chat/completions",
-		100, 50, 0, "success", 150, `{"clientIp":"203.0.113.42"}`, `{}`, handlerutil.MaskAPIKey(issued.Key)); err != nil {
+		100, 50, 0, "success", 150,
+		`{"clientIp":"203.0.113.42","userAgent":"codex-cli/1.2.3"}`, `{}`, handlerutil.MaskAPIKey(issued.Key)); err != nil {
 		t.Fatalf("seed usage: %v", err)
 	}
 
@@ -537,8 +538,12 @@ func TestShareLinks_StatsEndpoint(t *testing.T) {
 			TodayTokens int64 `json:"todayTokens"`
 		} `json:"totals"`
 		ClientIps []struct {
-			IP string `json:"ip"`
+			IP         string  `json:"ip"`
+			ClientType *string `json:"clientType"`
 		} `json:"clientIps"`
+		Models []struct {
+			ModelID string `json:"modelId"`
+		} `json:"models"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
 		t.Fatalf("decode stats: %v", err)
@@ -546,8 +551,14 @@ func TestShareLinks_StatsEndpoint(t *testing.T) {
 	if stats.Totals.Requests != 1 || stats.Totals.TotalTokens != 150 || stats.Totals.TodayTokens != 150 {
 		t.Fatalf("totals = %+v, want the seeded request", stats.Totals)
 	}
-	if len(stats.ClientIps) != 1 || stats.ClientIps[0].IP != "203.0.113.0" {
-		t.Fatalf("clientIps = %+v, want the /24-masked address", stats.ClientIps)
+	if len(stats.ClientIps) != 1 || stats.ClientIps[0].IP != "203.0.113.xxx" {
+		t.Fatalf("clientIps = %+v, want the reference's a.b.c.xxx mask", stats.ClientIps)
+	}
+	if stats.ClientIps[0].ClientType == nil || *stats.ClientIps[0].ClientType != "codex" {
+		t.Fatalf("clientType = %v, want the codex agent badge", stats.ClientIps[0].ClientType)
+	}
+	if len(stats.Models) != 1 || stats.Models[0].ModelID != "bansos/deepseek-chat" {
+		t.Fatalf("models = %+v, want the public prefixed name", stats.Models)
 	}
 }
 

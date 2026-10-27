@@ -229,6 +229,28 @@ type clientBetaKey struct{}
 // context. They have to be merged into the upstream request rather than dropped:
 // a client asking for a beta the gateway does not list would otherwise fail
 // without ever being told why. (Upstream mergeAnthropicBeta, v0.5.91.)
+type clientUserAgentKey struct{}
+
+// WithClientUserAgent carries the caller's User-Agent so the usage writer can
+// record which client made the request. The share page shows it as a short
+// agent badge next to each address — the reference's "Client" column.
+func WithClientUserAgent(ctx context.Context, ua string) context.Context {
+	if len(ua) > 256 {
+		ua = ua[:256]
+	}
+	return context.WithValue(ctx, clientUserAgentKey{}, ua)
+}
+
+// ClientUserAgentFromContext returns the recorded agent string, empty when the
+// lane never set one.
+func ClientUserAgentFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	ua, _ := ctx.Value(clientUserAgentKey{}).(string)
+	return ua
+}
+
 func WithClientAnthropicBeta(ctx context.Context, beta string) context.Context {
 	if beta == "" || ctx == nil {
 		return ctx

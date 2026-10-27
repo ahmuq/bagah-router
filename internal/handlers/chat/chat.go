@@ -248,6 +248,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	// rewrites body: the Request panel shows what the client actually sent.
 	ctx := h.beginCapture(r.Context(), body)
 	ctx = withDispatchClock(ctx)
+	ctx = handlerutil.WithClientUserAgent(ctx, r.UserAgent())
 
 	var reqBody struct {
 		Model  string `json:"model"`
@@ -318,6 +319,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	workingBody["stream"] = reqBody.Stream
 	ctx = handlerutil.WithSessionID(ctx, handlerutil.ExtractSessionID(r))
+	ctx = handlerutil.WithClientUserAgent(ctx, r.UserAgent())
 	ctx = withProviderLimitState(ctx)
 	ctx = translator.WithRequestedModel(ctx, stripModelContextMarker(reqBody.Model))
 	// Record the dispatching key so the outbound guardrail tap can resolve the

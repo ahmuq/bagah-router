@@ -13,6 +13,8 @@ import (
 
 	json "encoding/json/v2"
 
+	"9router/proxy/internal/db"
+
 	"9router/proxy/internal/auth"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/keikey"
@@ -941,6 +943,35 @@ func linkKind(link shareLink) string {
 // shareModelInfo gives the recipient the two numbers they budget against,
 // resolved from the same capability chain the catalog uses. An empty provider
 // asks for the model-only resolution: the link is not provider-scoped.
+// publicizeShareModels maps ledger model ids onto the public names a prefixed
+// link advertises and merges rows that collapse to the same public name. The
+// target is resolved through the alias chain, so an edited prefix that left
+// alias-to-alias hops still renders one honest name.
+func (h *DashboardHandler) publicizeShareModels(prefix string, models []db.ShareFamilyModelRow) []db.ShareFamilyModelRow {
+	merged := make(map[string]db.ShareFamilyModelRow, len(models))
+	for _, row := range models {
+		target := row.ModelID
+		for hop := 0; hop < 8; hop++ {
+			resolved, err := h.Repo.GetModelAlias(target)
+			if err != nil || resolved == "" || resolved == target {
+				break
+			}
+			target = resolved
+		}
+		public := prefix + "/" + shareModelShortName(target)
+		acc := merged[public]
+		acc.ModelID = public
+		acc.Requests += row.Requests
+		acc.Tokens += row.Tokens
+		merged[public] = acc
+	}
+	out := make([]db.ShareFamilyModelRow, 0, len(merged))
+	for _, row := range merged {
+		out = append(out, row)
+	}
+	return out
+}
+
 // linkIDs is the key family a link speaks for: every minted key, or the handoff
 // key it reveals. A handoff page that reported zero recipients and zero traffic
 // looked broken while its key was busy.
@@ -1187,6 +1218,12 @@ func (h *DashboardHandler) HandleShareStats(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	family.Recipients.Total = len(linkIDs(link))
+	// Public model names: the ledger records the real model, but the share page
+	// promised "<prefix>/<short>" — showing the provider path there leaks
+	// exactly what the prefix exists to hide.
+	if link.ModelPrefix != "" {
+		family.Models = h.publicizeShareModels(link.ModelPrefix, family.Models)
+	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"keys":             len(link.IssuedKeys),
 		"requests":         requests,

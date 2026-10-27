@@ -637,14 +637,16 @@
               <table class="mt-2 w-full border-collapse text-[11px]">
                 <thead>
                   <tr class="border-b border-border-subtle font-code text-[9px] uppercase tracking-[0.08em] text-text-subtle">
+                    <th class="w-6 px-2 py-1.5 text-left font-bold">#</th>
                     <th class="px-2 py-1.5 text-left font-bold">Model</th>
                     <th class="px-2 py-1.5 text-right font-bold">Requests</th>
                     <th class="px-2 py-1.5 text-right font-bold">Tokens</th>
                   </tr>
                 </thead>
                 <tbody class="font-code text-text-muted">
-                  {#each topModels as row (row.modelId)}
+                  {#each topModels as row, index (row.modelId)}
                     <tr class="border-b border-border-subtle/50">
+                      <td class="px-2 py-1.5 text-[10px] text-text-subtle">{index + 1}</td>
                       <td class="max-w-[260px] truncate px-2 py-1.5 font-mono text-text-main" title={row.modelId}>{row.modelId}</td>
                       <td class="px-2 py-1.5 text-right tabular-nums">{fmtCount(row.requests)}</td>
                       <td class="px-2 py-1.5 text-right tabular-nums">{fmtTok(row.tokens)}</td>
@@ -660,6 +662,7 @@
                 <thead>
                   <tr class="border-b border-border-subtle font-code text-[9px] uppercase tracking-[0.08em] text-text-subtle">
                     <th class="px-2 py-1.5 text-left font-bold">Address</th>
+                    <th class="px-2 py-1.5 text-left font-bold">Client</th>
                     <th class="px-2 py-1.5 text-right font-bold">Requests</th>
                     <th class="px-2 py-1.5 text-right font-bold">Tokens</th>
                     <th class="px-2 py-1.5 text-right font-bold">Last seen</th>
@@ -669,6 +672,15 @@
                   {#each topIps as row (row.ip)}
                     <tr class="border-b border-border-subtle/50">
                       <td class="px-2 py-1.5 font-mono text-text-main">{row.ip}</td>
+                      <td class="px-2 py-1.5">
+                        <span
+                          class="inline-block max-w-full truncate rounded-full border border-border-subtle bg-surface-2 px-2 py-px font-code text-[9px] {row.clientType
+                            ? 'text-text-muted'
+                            : 'italic text-text-subtle'}"
+                        >
+                          {row.clientType || 'unknown'}
+                        </span>
+                      </td>
                       <td class="px-2 py-1.5 text-right tabular-nums">{fmtCount(row.requests)}</td>
                       <td class="px-2 py-1.5 text-right tabular-nums">{fmtTok(row.tokens)}</td>
                       <td class="px-2 py-1.5 text-right text-[10px]">{row.lastSeenAt ? timeAgoShort(row.lastSeenAt) : '—'}</td>
