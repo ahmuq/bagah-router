@@ -635,6 +635,8 @@ type detailListItem struct {
 	// ReportedModel is the model name the upstream answered with, when its
 	// response named one; shown as "Reported by upstream" when it differs.
 	ReportedModel string `json:"reportedModel,omitempty"`
+	// PayloadStages is the capture bitmask the four stage icons render.
+	PayloadStages int64 `json:"payloadStages,omitempty"`
 }
 
 // HandleRequestDetails returns paged request detail objects for the Details tab.
@@ -759,6 +761,7 @@ func newDetailListItem(row db.RequestDetailListRow) detailListItem {
 		Capture:         row.Capture,
 		ReasoningEffort: row.ReasoningEffort,
 		ReportedModel:   row.ReportedModel,
+		PayloadStages:   row.PayloadStages,
 	}
 }
 

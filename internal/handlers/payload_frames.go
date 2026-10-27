@@ -10,8 +10,33 @@ import (
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/middleware"
 	"9router/proxy/internal/payloadcapture"
 )
+
+// callerOwnsRequest guards captured bodies: when the caller authenticated with
+// an API key (the dashboard group admits active keys), the frame is served only
+// if the detail row's clientKey matches that key's ledger mask. Request ids are
+// time+model strings, so without this any key could enumerate another tenant's
+// prompts by walking a window.
+func callerOwnsRequest(repo *db.Repo, r *http.Request, requestID string) bool {
+	key := middleware.GetAuthenticatedApiKey(r)
+	if key == nil {
+		// Session or CLI caller: the operator is the owner of everything.
+		return true
+	}
+	detail, err := repo.GetRequestDetailByID(requestID)
+	if err != nil || detail == "" {
+		return false
+	}
+	var row struct {
+		ClientKey string `json:"clientKey"`
+	}
+	if err := json.Unmarshal([]byte(detail), &row); err != nil {
+		return false
+	}
+	return row.ClientKey != "" && row.ClientKey == handlerutil.MaskAPIKey(key.Key)
+}
 
 // HandleRequestPayload serves one request's captured frame: the four body
 // surfaces (client request, provider request, provider response, client
@@ -26,6 +51,10 @@ func HandleRequestPayload(repo *db.Repo) http.HandlerFunc {
 		id, err := url.PathUnescape(r.PathValue("id"))
 		if err != nil || id == "" {
 			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request id")
+			return
+		}
+		if !callerOwnsRequest(repo, r, id) {
+			handlerutil.WriteJSONError(w, http.StatusNotFound, "request_not_found")
 			return
 		}
 		row, err := repo.GetLatestTelemetryPayloadByRequest(r.Context(), id)
@@ -81,24 +110,42 @@ func HandleRequestPayloadDownload(repo *db.Repo) http.HandlerFunc {
 			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request id")
 			return
 		}
+		if !callerOwnsRequest(repo, r, id) {
+			handlerutil.WriteJSONError(w, http.StatusNotFound, "request_not_found")
+			return
+		}
 		safe := strings.NewReplacer("/", "_", "\\", "_", "..", "_").Replace(id)
 		filename := "request-" + safe + "-detail.json"
 		var body []byte
-		if row, err := repo.GetLatestTelemetryPayloadByRequest(r.Context(), id); err == nil && row != nil {
-			if store := payloadcapture.Get(); store != nil {
-				frame, readErr := store.Read(payloadcapture.FrameReference{
-					Storage: row.Storage, File: row.File, Offset: row.Offset,
-					Length: row.Length, Checksum: row.Checksum, Version: row.Version,
-				})
-				if readErr == nil {
-					if encoded, marshalErr := json.Marshal(frame); marshalErr == nil {
-						body = encoded
-						filename = "request-" + safe + "-payload.json"
-					}
-				}
-			}
+		row, rowErr := repo.GetLatestTelemetryPayloadByRequest(r.Context(), id)
+		if rowErr != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, rowErr.Error())
+			return
 		}
-		if body == nil {
+		if row != nil {
+			// A frame that exists but cannot be read is a storage fault, not a
+			// reason to hand over a different artifact under a success status.
+			store := payloadcapture.Get()
+			if store == nil {
+				handlerutil.WriteJSONError(w, http.StatusGone, "payload_store_unavailable")
+				return
+			}
+			frame, readErr := store.Read(payloadcapture.FrameReference{
+				Storage: row.Storage, File: row.File, Offset: row.Offset,
+				Length: row.Length, Checksum: row.Checksum, Version: row.Version,
+			})
+			if readErr != nil {
+				handlerutil.WriteJSONError(w, http.StatusGone, "frame_unreadable: "+readErr.Error())
+				return
+			}
+			encoded, marshalErr := json.Marshal(frame)
+			if marshalErr != nil {
+				handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to encode frame")
+				return
+			}
+			body = encoded
+			filename = "request-" + safe + "-payload.json"
+		} else {
 			detail, detailErr := repo.GetRequestDetailByID(id)
 			if detailErr != nil {
 				handlerutil.WriteJSONError(w, http.StatusNotFound, "request_not_found")

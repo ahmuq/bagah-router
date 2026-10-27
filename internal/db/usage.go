@@ -458,7 +458,8 @@ type UsageChartRow struct {
 // cost a sort of the whole window for nothing.
 const usageChartSinceQuery = `SELECT timestamp, COALESCE(model, ''),
 	       COALESCE(promptTokens, 0), COALESCE(completionTokens, 0),
-	       COALESCE(CAST(json_extract(tokens, '$.cached_tokens') AS INTEGER), 0), COALESCE(cost, 0.0)
+	       CASE WHEN json_valid(tokens) THEN COALESCE(CAST(json_extract(tokens, '$.cached_tokens') AS INTEGER), 0) ELSE 0 END,
+	       COALESCE(cost, 0.0)
 	FROM usageHistory
 	WHERE timestamp >= ?`
 
@@ -611,6 +612,10 @@ type RequestDetailListRow struct {
 	// ReportedModel is the model name the upstream answered with, when its
 	// response named one — the "Reported by upstream" line's data.
 	ReportedModel string
+	// PayloadStages is the capture bitmask (1/2/4/8). The list carries it so
+	// the four stage icons describe the frame; without it the table fell back
+	// to the legacy capture bits and painted the wrong stages.
+	PayloadStages int64
 }
 
 // requestDetailListSelect pulls the renderable values straight out of the
@@ -635,6 +640,7 @@ const requestDetailListSelect = `
 	       COALESCE(json_extract(data, '$.capture'), 0),
 	       COALESCE(json_extract(data, '$.reasoningEffort'), ''),
 	       COALESCE(json_extract(data, '$.reportedModel'), ''),
+	       COALESCE(json_extract(data, '$.payload.stages'), 0),
 	       json_valid(data)
 	FROM requestDetails
 	%s
@@ -749,7 +755,7 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 			&row.ConnectionID, &row.Status, &row.LatencyTTFT, &row.LatencyTotal, &row.TokensJSON,
 			&row.Account, &row.Cost, &row.Combo, &row.Protocol,
 			&row.ClientIP, &row.ClientKey, &row.HTTPStatus, &row.Stream, &row.Capture,
-			&row.ReasoningEffort, &row.ReportedModel, &dataValid); err != nil {
+			&row.ReasoningEffort, &row.ReportedModel, &row.PayloadStages, &dataValid); err != nil {
 			return nil, total, fmt.Errorf("scan requestDetails: %w", err)
 		}
 		// A stored `data` that is NULL or not JSON is a broken read, not an

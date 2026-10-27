@@ -246,7 +246,15 @@
         let buffer = ''
         while (!isCancelled) {
           const { done, value } = await reader.read()
-          if (done) break
+          if (done) {
+            // A clean end of stream is still a disconnect: leaving the pill
+            // green would keep announcing live numbers that stopped updating.
+            usageStreamLive = false
+            if (!isCancelled) {
+              reconnectTimeout = setTimeout(connectStream, 3000)
+            }
+            break
+          }
 
           buffer += decoder.decode(value, { stream: true })
           const lines = buffer.split('\n')

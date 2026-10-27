@@ -92,6 +92,9 @@ export interface RequestDetailItem {
   payloadState?: string
   /** The model name the upstream's own response claimed, when present. */
   reportedModel?: string
+  /** Capture bitmask carried by the list (1 request, 2 provider request,
+   * 4 provider response, 8 client response) — the stage icons' source. */
+  payloadStages?: number
   /** Payload capture summary: state, kept stage bitmask, expiry and signals. */
   payload?: {
     state?: string

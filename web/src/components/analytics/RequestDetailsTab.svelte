@@ -199,7 +199,12 @@
   /** Whether the row's payload stages bitset (new `payload.stages`, falling
    * back to the legacy `capture` bits) kept the given stage. */
   function hasStage(item: RequestDetailItem, bit: number): boolean {
-    const stages = item.payload?.stages ?? item.capture ?? 0
+    // The list carries the capture bitmask the writer recorded. The legacy
+    // `capture` field used different meanings (1 request, 2 response, 4
+    // tokens); painting it as four hop stages lit the wrong icons on every
+    // row — a row with tokens always showed "provider response".
+    const stages = item.payloadStages ?? item.payload?.stages
+    if (stages == null) return false
     return (stages & bit) !== 0
   }
 
@@ -243,7 +248,11 @@
         payloadFrame = res.payload
       }
     } catch {
-      payloadFrame = undefined
+      // Only the row this read belongs to may clear the frame; a stale
+      // failure used to blank the newer row that was already open.
+      if (selectedDetail?.id === id) {
+        payloadFrame = undefined
+      }
     }
   }
 

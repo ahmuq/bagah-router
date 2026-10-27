@@ -135,10 +135,16 @@
       total,
     }))
     if (tail.length > 0) {
-      series.push({
-        family: 'other',
-        total: tail.reduce((sum, [, t]) => sum + t, 0),
-      })
+      const tailSum = tail.reduce((sum, [, t]) => sum + t, 0)
+      // The backend already folds its long tail into a family literally named
+      // "other"; pushing a second "other" gave the keyed legend two identical
+      // keys and crashed the tooltip. Merge into the existing series instead.
+      const existing = series.find((entry) => entry.family === 'other')
+      if (existing) {
+        existing.total += tailSum
+      } else {
+        series.push({ family: 'other', total: tailSum })
+      }
     }
     return series
   })
@@ -150,7 +156,8 @@
     buckets.map((b) => {
       const values = families.map((s) =>
         s.family === 'other'
-          ? Object.entries(b.byModel || {})
+          ? (b.byModel?.['other'] || 0) +
+            Object.entries(b.byModel || {})
               .filter(([family]) => !keptFamilies.includes(family))
               .reduce((sum, [, t]) => sum + (t || 0), 0)
           : b.byModel?.[s.family] || 0

@@ -337,10 +337,16 @@ func (a *rawAggregate) unfoldRow(row db.UsageHistoryRow) {
 	if clientKey == "" {
 		clientKey = "local-no-key"
 	}
-	bucket(a.byClient, clientKey).add(row, promptTok, complTok, cachedTok)
+	subtractFrom(bucket(a.byClient, clientKey), row, promptTok, complTok, cachedTok)
+	if t := a.byClient[clientKey]; t != nil && t.requests <= 0 {
+		delete(a.byClient, clientKey)
+	}
 
 	if clientIP := clientIPFromMeta(row.Meta); clientIP != "" {
-		bucket(a.byClientIp, clientIP).add(row, promptTok, complTok, cachedTok)
+		subtractFrom(bucket(a.byClientIp, clientIP), row, promptTok, complTok, cachedTok)
+		if t := a.byClientIp[clientIP]; t != nil && t.requests <= 0 {
+			delete(a.byClientIp, clientIP)
+		}
 	}
 
 	if row.ConnectionID != "" {
@@ -569,6 +575,8 @@ func snapshotOf(a *rawAggregate) *rawAggregate {
 		byAccount:    copyBuckets(a.byAccount),
 		byAPIKey:     copyBuckets(a.byAPIKey),
 		byEndpoint:   copyBuckets(a.byEndpoint),
+		byClient:     copyBuckets(a.byClient),
+		byClientIp:   copyBuckets(a.byClientIp),
 		providerMeta: maps.Clone(a.providerMeta),
 		modelMeta:    maps.Clone(a.modelMeta),
 		accountMeta:  maps.Clone(a.accountMeta),

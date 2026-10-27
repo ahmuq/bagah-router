@@ -94,13 +94,20 @@ func Build(input BuildInput, maxBytes int) *Frame {
 	var kept [][]byte
 	for _, s := range surfaces {
 		body, keptStage := fitSurface(s, maxBytes, &accounted)
+		var raw json.RawMessage
+		if keptStage {
+			raw = rawBodyOrString(body)
+			if raw == nil {
+				keptStage = false
+			}
+		}
 		if !keptStage && s.found && len(s.head) > 0 {
 			// The marker needs to land on its own surface, not a null — the
 			// drawer must be able to say "there was a body here and this is
 			// how big it was".
-			body = markerFor(s)
+			raw = markerFor(s)
 		}
-		assignSurface(frame, s.key, body)
+		assignSurface(frame, s.key, raw)
 		if keptStage {
 			kept = append(kept, s.head)
 			frame.Stages |= stageForSurface(s.key)
@@ -128,7 +135,10 @@ func collectSurfaces(input BuildInput) []surfaceBody {
 		// is larger, and fills the surface when the holder never got one;
 		// dropping it here left the Client Response panel empty on exactly
 		// the lanes that needed the fallback most.
-		if body := trimmedBody(input.ClientResponseBody); body != nil {
+		//
+		// Full mode only: metadata promises "the provider request line", and
+		// this fallback used to hand it the model's answer as well.
+		if body := trimmedBody(input.ClientResponseBody); body != nil && input.Holder.Cfg.Mode == ModeFull {
 			filled := false
 			for i := range out {
 				if out[i].key == SurfaceClientResponseBody {
@@ -173,7 +183,7 @@ func appendStage(out []surfaceBody, snap map[int]*Bounded, stage int, key string
 // stored body (nil when nothing was kept) and whether real content survived.
 // A stage the collector already cut short is never stored as a partial body:
 // its marker quotes the full offered size instead.
-func fitSurface(s surfaceBody, maxBytes int, accounted *int) (json.RawMessage, bool) {
+func fitSurface(s surfaceBody, maxBytes int, accounted *int) ([]byte, bool) {
 	if !s.found || len(s.head) == 0 || s.truncated {
 		return nil, false
 	}
@@ -181,7 +191,7 @@ func fitSurface(s surfaceBody, maxBytes int, accounted *int) (json.RawMessage, b
 		return nil, false
 	}
 	*accounted += len(s.head)
-	return json.RawMessage(s.head), true
+	return s.head, true
 }
 
 // markerFor builds the truncation marker for a surface that lost its body.
@@ -191,6 +201,26 @@ func markerFor(s surfaceBody) json.RawMessage {
 		return nil
 	}
 	return marker
+}
+
+// rawBodyOrString keeps every stored body valid JSON. Request/response bodies
+// are usually JSON already and stay raw; a streaming response is SSE text
+// ("data: {...}\n\n"), and json.RawMessage would refuse to marshal the frame —
+// Write returned failed_write and full-mode capture persisted NOTHING for the
+// common streaming path. Non-JSON text is stored as a JSON string, which the
+// drawer renders verbatim.
+func rawBodyOrString(body []byte) json.RawMessage {
+	if len(body) == 0 {
+		return nil
+	}
+	if json.Valid(body) {
+		return json.RawMessage(body)
+	}
+	encoded, err := json.Marshal(string(body))
+	if err != nil {
+		return nil
+	}
+	return encoded
 }
 
 // assignSurface writes one serialized body to its frame field.

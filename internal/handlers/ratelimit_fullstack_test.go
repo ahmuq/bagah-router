@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,5 +156,70 @@ func TestFullStackRPMLimitEnforced(t *testing.T) {
 	}
 	if got := do(); got != http.StatusTooManyRequests {
 		t.Errorf("second request = %d, want 429", got)
+	}
+}
+
+// TestFullStackWindowedQuotaRefusesSpentDayAndMonth pins the share key's
+// windowed budgets end to end: a key with a daily cap is refused once today's
+// ledger tokens cross it, the refusal names the window and its reset, and a
+// monthly cap behaves the same over the calendar month.
+func TestFullStackWindowedQuotaRefusesSpentDayAndMonth(t *testing.T) {
+	tests := []struct {
+		name         string
+		dailyQuota   int
+		monthlyQuota int
+		windowName   string
+	}{
+		{name: "daily window", dailyQuota: 100, windowName: "Daily"},
+		{name: "monthly window", monthlyQuota: 100, windowName: "Monthly"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, cleanup := setupFullStackDB(t)
+			defer cleanup()
+
+			// Distinct per subtest: the auth cache is process-global and keyed
+			// by the raw secret, so a shared literal would serve the previous
+			// case's row (and its quotas) to this one.
+			rawKey := "sk-window-" + strings.ReplaceAll(tt.name, " ", "-")
+			if err := repo.CreateApiKey("win1", rawKey, "window", "m"); err != nil {
+				t.Fatalf("CreateApiKey: %v", err)
+			}
+			if err := repo.SetApiKeyWindowQuotas("win1", tt.dailyQuota, tt.monthlyQuota); err != nil {
+				t.Fatalf("SetApiKeyWindowQuotas: %v", err)
+			}
+
+			router := newFullStackRouter(repo)
+			do := func() *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+				req.Header.Set("Authorization", "Bearer "+rawKey)
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				return rec
+			}
+
+			if rec := do(); rec.Code != http.StatusOK {
+				t.Fatalf("under-window status = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+
+			// Spend past this window, under the masked form the gateway writes.
+			if err := repo.InsertUsageHistory("openai", "gpt-4o", "c1",
+				handlerutil.MaskAPIKey(rawKey), "/v1/chat/completions",
+				80, 30, 0, "success", 110, "{}", "{}"); err != nil {
+				t.Fatalf("InsertUsageHistory: %v", err)
+			}
+
+			rec := do()
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("over-window status = %d, want 403: %s", rec.Code, rec.Body.String())
+			}
+			if got := rec.Header().Get("X-Token-Quota-Window"); got != tt.windowName {
+				t.Errorf("X-Token-Quota-Window = %q, want %q", got, tt.windowName)
+			}
+			if rec.Header().Get("X-Token-Quota-Reset") == "" {
+				t.Error("X-Token-Quota-Reset missing: a windowed refusal must say when it clears")
+			}
+		})
 	}
 }

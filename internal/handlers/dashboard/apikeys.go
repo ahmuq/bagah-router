@@ -100,6 +100,13 @@ func (h *DashboardHandler) HandleGetApiKeys(w http.ResponseWriter, r *http.Reque
 			// exhausted key looked untouched and every untouched one looked
 			// exhausted.
 			"usedTokens": apiKeyUsedTokens(r.Context(), h.Repo, k.ID),
+			// Share provenance (the list's "shared · …" line): which link minted
+			// the key, the parent it belongs to and the claiming address.
+			// Address and link are operator-visible only.
+			"shareLinkCode":     k.ShareLinkCode,
+			"parentKeyId":       k.ParentKeyID,
+			"issuedClientIp":    ternary(privileged, k.IssuedClientIP, ""),
+			"issuedClientIpKey": ternary(privileged, k.IssuedClientIPKey, ""),
 		})
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, sanitized)
@@ -413,4 +420,13 @@ func (h *DashboardHandler) HandleToggleApiKey(w http.ResponseWriter, r *http.Req
 		"id":       id,
 		"isActive": newStatus,
 	})
+}
+
+// ternary picks one of two strings; the key list uses it to keep provenance
+// values out of unprivileged responses without a second map literal.
+func ternary(cond bool, whenTrue, whenFalse string) string {
+	if cond {
+		return whenTrue
+	}
+	return whenFalse
 }

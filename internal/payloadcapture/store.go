@@ -141,23 +141,34 @@ func (s *Store) run(ctx context.Context) {
 	}
 }
 
-// Close stops the worker and releases the open file. Called at shutdown; a
-// frame lost to a full disk here is a log line, not a panic.
+// Close stops the worker and releases the open file. Accepted frames are
+// drained first (bounded): a write that returned Accepted must not be lost to
+// shutdown, which is the promise the bounded backlog exists to keep. A frame
+// lost past the drain window is a log line from the writer, not a panic.
 func (s *Store) Close() {
 	s.stopped.Store(true)
 	close(s.quit)
-	done := make(chan struct{})
-	go func() { s.drainWG.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(maxBacklogWait):
-	}
+	s.drainJobs()
 	s.mu.Lock()
 	if s.w != nil {
 		_ = s.w.Close()
 		s.w = nil
 	}
 	s.mu.Unlock()
+}
+
+// drainJobs writes whatever the queue still holds after the worker stopped.
+// It runs once, from Close, on the closing goroutine.
+func (s *Store) drainJobs() {
+	for {
+		select {
+		case job := <-s.jobs:
+			s.backlogB.Add(-int64(len(job.frameJSON)))
+			job.execute(s)
+		default:
+			return
+		}
+	}
 }
 
 // Write enqueues one built frame. Non-blocking: a full backlog drops the
@@ -243,7 +254,14 @@ func (s *Store) appendFrame(frameJSON []byte) (*FrameReference, error) {
 		if s.size[s.cur] > 0 {
 			s.cur = fmt.Sprintf("%d-%s%s", time.Now().UnixMilli(), randHex(8), frameSuffix)
 		}
-		s.size[s.cur] = 0
+		// A restart in the same hour with the same PID reuses the name; the
+		// in-memory offset table starts empty, so seed it from the file that
+		// is actually there or every reference would point at the wrong bytes.
+		if info, statErr := os.Stat(filepath.Join(s.dir, s.cur)); statErr == nil {
+			s.size[s.cur] = info.Size()
+		} else {
+			s.size[s.cur] = 0
+		}
 		if s.w != nil {
 			_ = s.w.Close()
 			s.w = nil
@@ -339,8 +357,17 @@ func (s *Store) PruneFiles(before, writtenBefore time.Time) (deleted int) {
 	if err != nil {
 		return 0
 	}
+	// The file the writer holds open is never pruned: removing it would leave
+	// the writer appending to an unlinked inode and the reference pointing at
+	// a path that no longer exists.
+	s.mu.Lock()
+	current := s.cur
+	s.mu.Unlock()
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), frameSuffix) {
+			continue
+		}
+		if entry.Name() == current {
 			continue
 		}
 		path := filepath.Join(s.dir, entry.Name())

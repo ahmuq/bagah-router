@@ -4,6 +4,7 @@ import (
 	"9router/proxy/internal/auth"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
+	"context"
 	"net/http"
 )
 
@@ -193,7 +194,17 @@ func RequireDashboardAuth(repo *db.Repo) func(http.Handler) http.Handler {
 			}
 			if key := ExtractApiKey(r); key != "" {
 				if obj, err := repo.GetApiKeyByKey(key); err == nil && obj != nil && obj.IsActive == 1 {
-					next.ServeHTTP(w, r)
+					// A share link hands an API key to an untrusted party. That
+					// key is data-plane only: admitting it here would let the
+					// recipient rewrite its own limits, mint unrestricted keys,
+					// rotate someone else's secret, and read every share link's
+					// handoff token. Session or CLI only, for any dashboard path.
+					if (obj.MachineID != nil && *obj.MachineID == "share") || obj.ShareLinkCode != "" {
+						handlerutil.WriteJSONError(w, http.StatusForbidden, "share keys cannot access the dashboard")
+						return
+					}
+					// Stamp the key so audit and ownership checks can name it.
+					next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ApiKeyContextKey, obj)))
 					return
 				}
 			}

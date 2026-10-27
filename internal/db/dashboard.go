@@ -371,22 +371,49 @@ func (r *Repo) SetApiKeyShareProvenance(keyID, parentKeyID, shareLinkCode, issue
 // DeactivateShareKeys turns off every active key a link issued. Called when the
 // link is revoked: the reference revokes the parent and its children in one
 // transaction, so a revoked link cannot leave working credentials behind.
-func (r *Repo) DeactivateShareKeys(ctx context.Context, shareLinkCode string) (int64, error) {
+func (r *Repo) DeactivateShareKeys(ctx context.Context, shareLinkCode string) ([]string, error) {
 	if shareLinkCode == "" {
-		return 0, nil
+		return nil, nil
 	}
-	res, err := r.db.ExecContext(ctx,
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT id FROM apiKeys WHERE shareLinkCode = ? AND isActive = 1`, shareLinkCode)
+	if err != nil {
+		return nil, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
+	}
+	var ids []string
+	// Scoped closer: the UPDATE below runs after the read finishes, and a
+	// deferred Close would hold the statement open across it.
+	closeRows := func() {
+		if err := rows.Close(); err != nil {
+			_ = err // read path; an error here has nothing left to affect
+		}
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			closeRows()
+			return nil, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		closeRows()
+		return nil, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
+	}
+	closeRows()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	// The caller invalidates the auth cache per id; without that a revoked key
+	// keeps authenticating for the cache TTL, which is exactly what
+	// HandleToggleApiKey already guards against.
+	if _, err := r.db.ExecContext(ctx,
 		`UPDATE apiKeys SET isActive = 0 WHERE shareLinkCode = ? AND isActive = 1`,
 		shareLinkCode,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
+	); err != nil {
+		return nil, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
-	}
-	return n, nil
+	return ids, nil
 }
 
 // SetApiKeyWindowQuotas writes a key's daily and monthly token caps (0 =

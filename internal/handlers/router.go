@@ -156,8 +156,6 @@ func SetupRoutes(r interface {
 	r.Get("/api/usage/request-details/{id}", HandleRequestDetail(repo))
 	// Captured payload frames for one request: the four body surfaces the
 	// detail row only summarizes, read back from the frame store.
-	r.Get("/api/usage/request-details/{id}/payload", HandleRequestPayload(repo))
-	r.Get("/api/usage/request-details/{id}/payload/download", HandleRequestPayloadDownload(repo))
 	r.Get("/api/usage/providers", dashH.HandleGetUsageProviders)
 	r.Get("/api/usage/{connectionId}", dashH.HandleGetConnectionUsage)
 	r.Get("/api/usage/{connectionId}/reset-credits", dashH.HandleListCodexResetCredits)
@@ -224,11 +222,6 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 
 	r.Get("/api/usage/{connectionId}/reset-credits", dashH.HandleListCodexResetCredits)
 	r.Post("/api/usage/{connectionId}/reset-credits/consume", dashH.HandleConsumeCodexResetCredit)
-
-	// Captured payload frames for one request: the four body surfaces the
-	// detail row only summarizes, served under the dashboard guard too.
-	r.Get("/api/usage/request-details/{id}/payload", HandleRequestPayload(repo))
-	r.Get("/api/usage/request-details/{id}/payload/download", HandleRequestPayloadDownload(repo))
 
 	// Cache Analytics & Management
 	r.Get("/api/cache", dashH.HandleGetCache)

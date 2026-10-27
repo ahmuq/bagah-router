@@ -1,6 +1,7 @@
 package payloadcapture
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -161,16 +162,121 @@ func refFileName(t *testing.T, dir string) string {
 func TestStoreBacklogRejectsWhenFull(t *testing.T) {
 	dir := t.TempDir()
 	store := NewStore(dir)
-	// No Start: the queue fills to its bound, then writes must report the
-	// backlog as the reason instead of blocking or panicking.
-	var lastState CaptureState
-	for i := 0; i < MaxBacklogItems+8; i++ {
+	// Writes are best-effort: the store's worker may drain the queue between
+	// attempts (Write starts it on first acceptance), so the contract to pin
+	// is "a full queue rejects with failed_backlog", not "the last write
+	// fails". Asserting the last write made this test a scheduling coin flip.
+	sawBacklog := false
+	for i := 0; i < MaxBacklogItems*4; i++ {
 		res := store.Write(&Frame{RequestID: "r"}, time.Now().Add(time.Hour), nil)
 		if !res.Accepted {
-			lastState = res.State
+			if res.State != StateFailedBacklog {
+				t.Fatalf("rejection state = %q, want failed_backlog", res.State)
+			}
+			sawBacklog = true
 		}
 	}
-	if lastState != StateFailedBacklog {
-		t.Fatalf("last rejection state = %q, want failed_backlog", lastState)
+	if !sawBacklog {
+		t.Fatalf("no write was ever rejected: the backlog bound never bound")
+	}
+	store.Close()
+}
+
+// TestMetadataModeKeepsOnlyProviderLine pins the metadata contract: the
+// operator asked for "what was dispatched", not the conversation — the client
+// body must be dropped even though the handler handed it over.
+func TestMetadataModeKeepsOnlyProviderLine(t *testing.T) {
+	holder := NewHolder(Config{Mode: ModeMetadata, Depth: DepthMinimum, Retention: time.Hour})
+	holder.Add(StageRequest, []byte(`{"prompt":"secret conversation"}`))
+	holder.Add(StageProviderRequest, []byte(`{"model":"m","stream":true}`))
+	holder.Add(StageProviderResponse, []byte(`{"choices":[]}`))
+	holder.Add(StageClientResponse, []byte(`{"choices":[]}`))
+	frame := Build(BuildInput{Holder: holder}, holder.MaxBytes)
+	if frame.RequestBody != nil {
+		t.Errorf("metadata mode kept the client body: %s", frame.RequestBody)
+	}
+	if len(frame.ProviderRequestBody) == 0 {
+		t.Errorf("metadata mode dropped the provider request line")
+	}
+	if frame.Stages != StageProviderRequest {
+		t.Errorf("stages = %d, want only the provider-request bit", frame.Stages)
+	}
+}
+
+// TestRetentionBounds pins fail-closed clamping: a nonsense window falls back
+// to the default (never "keep forever"), and an absurd one caps at a week.
+func TestRetentionBounds(t *testing.T) {
+	tests := []struct {
+		in   time.Duration
+		want time.Duration
+	}{
+		{0, DefaultRetention},
+		{-time.Minute, DefaultRetention},
+		{30 * time.Second, DefaultRetention},
+		{time.Hour, time.Hour},
+		{30 * 24 * time.Hour, MaxRetention},
+	}
+	for _, tt := range tests {
+		if got := ClampRetention(tt.in); got != tt.want {
+			t.Errorf("ClampRetention(%s) = %s, want %s", tt.in, got, tt.want)
+		}
+	}
+}
+
+// TestStreamingFramePersists pins the path that used to store NOTHING: an SSE
+// response is not JSON, and json.Marshal refuses a RawMessage that is not —
+// the frame write failed and full-mode capture silently recorded
+// failed_write for every streaming request.
+func TestStreamingFramePersists(t *testing.T) {
+	dir := t.TempDir()
+	store := NewStore(dir)
+	store.Start(context.Background())
+	defer store.Close()
+
+	holder := NewHolder(Config{Mode: ModeFull, Depth: DepthMinimum, Retention: time.Hour})
+	holder.Add(StageRequest, []byte(`{"model":"m","stream":true}`))
+	holder.Add(StageProviderResponse, []byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n"))
+	holder.Add(StageClientResponse, []byte("event: message\ndata: {\"type\":\"content_block_delta\"}\n\n"))
+	expires := time.Now().UTC().Add(time.Hour)
+	frame := Build(BuildInput{
+		RequestID:  "req-sse",
+		CapturedAt: time.Now().UTC(),
+		ExpiresAt:  expires,
+		Holder:     holder,
+	}, holder.MaxBytes)
+
+	refCh := make(chan *FrameReference, 1)
+	errCh := make(chan error, 1)
+	res := store.Write(frame, expires, func(ref *FrameReference, err error) {
+		refCh <- ref
+		errCh <- err
+	})
+	if !res.Accepted {
+		t.Fatalf("streaming frame rejected: state=%q", res.State)
+	}
+	select {
+	case ref := <-refCh:
+		if err := <-errCh; err != nil || ref == nil {
+			t.Fatalf("frame write: ref=%v err=%v", ref, err)
+		}
+		got, err := store.Read(*ref)
+		if err != nil {
+			t.Fatalf("read back streaming frame: %v", err)
+		}
+		if len(got.ProviderResponseBody) == 0 || len(got.ClientResponseBody) == 0 {
+			t.Fatalf("streaming bodies lost: provider=%q client=%q", got.ProviderResponseBody, got.ClientResponseBody)
+		}
+		// Stored as JSON strings; decoding them yields the original SSE text.
+		var providerText string
+		if err := json.Unmarshal(got.ProviderResponseBody, &providerText); err != nil {
+			t.Fatalf("provider body is not a decodable string: %v (%s)", err, got.ProviderResponseBody)
+		}
+		if !strings.Contains(providerText, "data: [DONE]") {
+			t.Errorf("provider body lost its tail: %q", providerText)
+		}
+	case err := <-errCh:
+		t.Fatalf("frame write failed: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("writer never drained the frame")
 	}
 }

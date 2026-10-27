@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"net"
 	"strings"
 	"time"
 )
@@ -91,18 +92,27 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 	}
 
 	placeholders := make([]string, len(masks))
-	args := make([]any, 0, len(masks)+1)
+	args := make([]any, 0, len(masks))
 	for i, m := range masks {
 		placeholders[i] = "?"
 		args = append(args, m)
 	}
-	args = append(args, now.Add(-30*24*time.Hour).UTC().Format(time.RFC3339))
 
+	// Windows are UTC, the clock the limiter acts on — computing the day floor
+	// from a local date and stamping it UTC shifted "today" by the host offset,
+	// so the bar and the enforced window disagreed by up to a timezone.
+	//
+	// No floor on the read: Totals.TotalTokens feeds the Lifetime row against
+	// the key's tokenQuota, which is enforced over the whole ledger. A 30-day
+	// floor made the bar drop headroom that the gate would not grant.
+	// The client address comes from meta: usageHistory has no clientIp column
+	// (reading one failed the prepared statement and 500'd the endpoint).
 	rows, err := r.db.Query(
-		`SELECT timestamp, status, COALESCE(model, ''), COALESCE(clientIp, ''),
+		`SELECT timestamp, status, COALESCE(model, ''),
+		        CASE WHEN json_valid(meta) THEN COALESCE(json_extract(meta, '$.clientIp'), '') ELSE '' END,
 		        promptTokens, completionTokens
 		 FROM usageHistory
-		 WHERE clientKey IN (`+strings.Join(placeholders, ",")+`) AND timestamp >= ?
+		 WHERE clientKey IN (`+strings.Join(placeholders, ",")+`)
 		 ORDER BY timestamp ASC`,
 		args...,
 	)
@@ -111,6 +121,7 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 	}
 	defer rows.Close()
 
+	now = now.UTC()
 	lastHourFloor := now.Add(-time.Hour)
 	todayFloor := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	monthFloor := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -171,6 +182,7 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 		mr.Requests++
 		mr.Tokens += tokens
 
+		ip = maskShareClientIP(ip)
 		if ip != "" {
 			ir, ok := ipRows[ip]
 			if !ok {
@@ -187,6 +199,9 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 				activeIPs[ip] = true
 			}
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("share family stats: %w", err)
 	}
 	stats.Recipients.Active = len(activeIPs)
 
@@ -215,4 +230,23 @@ func normalizeHourStrip(buckets map[string]*ShareFamilyHourPoint, now time.Time)
 		}
 	}
 	return out
+}
+
+// maskShareClientIP truncates an address the way the reference does before it
+// leaves the gateway: IPv4 keeps its /24, IPv6 keeps its routing prefix. The
+// public share page is outside the tenant — a full recipient address there is
+// someone else's PII.
+func maskShareClientIP(raw string) string {
+	ip := net.ParseIP(strings.TrimSpace(raw))
+	if ip == nil {
+		return ""
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return fmt.Sprintf("%d.%d.%d.0", v4[0], v4[1], v4[2])
+	}
+	parts := strings.Split(ip.String(), ":")
+	if len(parts) < 3 {
+		return ""
+	}
+	return strings.Join(parts[:3], ":") + "::"
 }

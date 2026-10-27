@@ -71,10 +71,9 @@
   })
 
   function formModels(): string[] {
-    return shareModels
-      .split(/[\n,]/)
-      .map((m) => m.trim())
-      .filter(Boolean)
+    // Deduped: a repeated line used to reach the page as a keyed-each
+    // duplicate and crash the model section.
+    return [...new Set(shareModels.split(/[\n,]/).map((m) => m.trim()).filter(Boolean))]
   }
 
   function resetForm() {

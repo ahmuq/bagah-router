@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"9router/proxy/internal/db"
+	"9router/proxy/internal/handlerutil"
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -373,6 +375,19 @@ func TestShareLinks_EditUpdatesLinkAndIssuedKeys(t *testing.T) {
 		t.Fatalf("issued key allowlist = %v, want the edited two models", allowed)
 	}
 
+	t.Run("an edit that would collide two short names is refused", func(t *testing.T) {
+		// Two different real models sharing one public short name: the alias
+		// would point at whichever was written second, so the edit must 409
+		// instead of silently redirecting one of them.
+		req := httptest.NewRequest(http.MethodPut, "/api/share-links/"+created.Code,
+			strings.NewReader(`{"models":["a/x/DeepSeek-V4.1","b/y/DeepSeek-V4.1"],"modelPrefix":"bansos"}`))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("colliding edit = %d, want 409 (body: %s)", rec.Code, rec.Body.String())
+		}
+	})
+
 	t.Run("unknown link is a clean 404", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPut, "/api/share-links/nope",
 			strings.NewReader(`{"label":"x"}`))
@@ -459,5 +474,214 @@ func TestShareLinks_IssueRecordsProvenanceAndRevokeRevokesFamily(t *testing.T) {
 	}
 	if key.IsActive != 0 {
 		t.Errorf("issued key isActive = %d, want 0 after the link was revoked", key.IsActive)
+	}
+}
+
+// TestShareLinks_StatsEndpoint pins the public stats route: the family fold
+// reads the ledger with the mask the writer uses, counts the issued key's
+// traffic, and masks recipient addresses before they leave the gateway.
+func TestShareLinks_StatsEndpoint(t *testing.T) {
+	repo := setupTestRepoForCaps(t)
+	// The stats read folds usageHistory, which the minimal dashboard fixture
+	// does not create.
+	if err := db.EnsureCoreSchema(repo.RawDB()); err != nil {
+		t.Fatalf("ensure core schema: %v", err)
+	}
+	router := setupTestRouter(repo)
+
+	create := httptest.NewRequest(http.MethodPost, "/api/share-links",
+		strings.NewReader(`{"label":"Stats","expiresInHours":24,"models":["deepseek/deepseek-chat"]}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, create)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+
+	issue := httptest.NewRequest(http.MethodPost, "/api/share-links/public/"+created.Code+"/issue",
+		strings.NewReader(`{"name":"recipient"}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, issue)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("issue = %d: %s", rec.Code, rec.Body.String())
+	}
+	var issued struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil {
+		t.Fatalf("decode issue: %v", err)
+	}
+
+	// The ledger writes clientKey with handlerutil.MaskAPIKey and keeps the
+	// address in meta.
+	if err := repo.InsertUsageHistory("deepseek", "deepseek-chat", "conn-1",
+		handlerutil.MaskAPIKey(issued.Key), "/v1/chat/completions",
+		100, 50, 0, "success", 150, `{"clientIp":"203.0.113.42"}`, `{}`, handlerutil.MaskAPIKey(issued.Key)); err != nil {
+		t.Fatalf("seed usage: %v", err)
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/share-links/public/"+created.Code+"/stats", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stats = %d: %s", rec.Code, rec.Body.String())
+	}
+	var stats struct {
+		Totals struct {
+			Requests    int   `json:"requests"`
+			TotalTokens int64 `json:"totalTokens"`
+			TodayTokens int64 `json:"todayTokens"`
+		} `json:"totals"`
+		ClientIps []struct {
+			IP string `json:"ip"`
+		} `json:"clientIps"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
+		t.Fatalf("decode stats: %v", err)
+	}
+	if stats.Totals.Requests != 1 || stats.Totals.TotalTokens != 150 || stats.Totals.TodayTokens != 150 {
+		t.Fatalf("totals = %+v, want the seeded request", stats.Totals)
+	}
+	if len(stats.ClientIps) != 1 || stats.ClientIps[0].IP != "203.0.113.0" {
+		t.Fatalf("clientIps = %+v, want the /24-masked address", stats.ClientIps)
+	}
+}
+
+// TestShareLinks_HandoffPolicyIsTheKeysOwn pins that a handoff page describes
+// the revealed key, not the link: limits and models the link never applied
+// told recipients "unlimited" about a capped key.
+func TestShareLinks_HandoffPolicyIsTheKeysOwn(t *testing.T) {
+	repo := setupTestRepoForCaps(t)
+	router := setupTestRouter(repo)
+
+	if err := repo.CreateApiKey("hand-key", "sk-handoff-abcdefghijkl", "handoff", "m"); err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+	if err := repo.SetApiKeyRateLimit("hand-key", 12, 34, 2); err != nil {
+		t.Fatalf("set limits: %v", err)
+	}
+	if err := repo.SetAllowedModels("hand-key", []string{"deepseek/deepseek-chat"}); err != nil {
+		t.Fatalf("allow: %v", err)
+	}
+
+	create := httptest.NewRequest(http.MethodPost, "/api/share-links",
+		strings.NewReader(`{"kind":"handoff","keyId":"hand-key","expiresInHours":24,"models":[],"oneTimeLimit":999}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, create)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/share-links/public/"+created.Code, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("public = %d: %s", rec.Code, rec.Body.String())
+	}
+	var policy struct {
+		RPM    int      `json:"requestsPerMinute"`
+		Models []string `json:"models"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &policy); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if policy.RPM != 12 {
+		t.Errorf("rpm = %d, want the key's own 12", policy.RPM)
+	}
+	if len(policy.Models) != 1 || policy.Models[0] != "deepseek/deepseek-chat" {
+		t.Errorf("models = %v, want the key's allowlist", policy.Models)
+	}
+}
+
+// TestShareLinks_UpdatePropagatesPolicyToIssuedKeys pins the other half of the
+// edit contract: saving new limits must reach keys already in recipients'
+// hands, or an operator tightening a link after abuse tightens nobody.
+func TestShareLinks_UpdatePropagatesPolicyToIssuedKeys(t *testing.T) {
+	repo := setupTestRepoForCaps(t)
+	router := setupTestRouter(repo)
+
+	create := httptest.NewRequest(http.MethodPost, "/api/share-links",
+		strings.NewReader(`{"label":"Tighten","expiresInHours":24,"models":["deepseek/deepseek-chat"]}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, create)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d", rec.Code)
+	}
+	var created struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+
+	issue := httptest.NewRequest(http.MethodPost, "/api/share-links/public/"+created.Code+"/issue",
+		strings.NewReader(`{"name":"r"}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, issue)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("issue = %d: %s", rec.Code, rec.Body.String())
+	}
+	var issued struct {
+		KeyID string `json:"keyId"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &issued)
+
+	update := httptest.NewRequest(http.MethodPut, "/api/share-links/"+created.Code,
+		strings.NewReader(`{"rpm":5,"tpm":6,"concurrency":2,"dailyLimit":1000,"monthlyLimit":2000,"oneTimeLimit":3000}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, update)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	key, err := repo.GetApiKeyByID(issued.KeyID)
+	if err != nil || key == nil {
+		t.Fatalf("read key: %v", err)
+	}
+	if key.RateLimitRPM == nil || *key.RateLimitRPM != 5 {
+		t.Errorf("rpm = %v, want 5", key.RateLimitRPM)
+	}
+	if key.DailyQuota == nil || *key.DailyQuota != 1000 {
+		t.Errorf("daily quota = %v, want 1000", key.DailyQuota)
+	}
+	if key.MonthlyQuota == nil || *key.MonthlyQuota != 2000 {
+		t.Errorf("monthly quota = %v, want 2000", key.MonthlyQuota)
+	}
+	if key.TokenQuota == nil || *key.TokenQuota != 3000 {
+		t.Errorf("lifetime budget = %v, want 3000", key.TokenQuota)
+	}
+}
+
+// TestShareLinks_CreateDedupesModels pins the create-side dedupe: the share
+// page renders models in keyed blocks, and a repeated line crashed it.
+func TestShareLinks_CreateDedupesModels(t *testing.T) {
+	repo := setupTestRepoForCaps(t)
+	router := setupTestRouter(repo)
+	create := httptest.NewRequest(http.MethodPost, "/api/share-links",
+		strings.NewReader(`{"expiresInHours":24,"models":["deepseek/deepseek-chat","deepseek/deepseek-chat"," deepseek/deepseek-chat "]}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, create)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/share-links/public/"+created.Code, nil))
+	var policy struct {
+		Models []string `json:"models"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &policy)
+	if len(policy.Models) != 1 {
+		t.Fatalf("models = %v, want one deduped entry", policy.Models)
 	}
 }

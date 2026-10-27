@@ -436,10 +436,10 @@ func (h *ChatHandler) filterModelsByAccess(key *models.APIKey, data []ModelInfoO
 // SDK and CLI does — must see the names it is allowed to request; a listing
 // without them sends the client hunting for models that do not exist.
 //
-// Only exact alias names are considered, and only those the key's allowlist
-// already permits: a wildcard in the allowlist does not enumerate aliases
-// here, because a pattern is not an invitation to publish every name it would
-// match.
+// The allowlist decides, patterns included: a key allowed "bansos/*" is
+// allowed to call every alias in that namespace, so its listing shows them —
+// a listing that hides a callable name sends clients hunting for models the
+// gateway would accept. Aliases outside the permitted set are never shown.
 func (h *ChatHandler) aliasModelEntries(key *models.APIKey, existing []ModelInfoObject) []ModelInfoObject {
 	if h.Repo == nil || key == nil {
 		return nil

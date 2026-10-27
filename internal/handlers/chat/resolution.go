@@ -164,10 +164,16 @@ func (h *ChatHandler) resolveAliasChain(modelStr string) (string, bool, error) {
 	current := modelStr
 	resolved := false
 	seen := make(map[string]bool, 4)
-	for i := 0; i < 16; i++ {
+	const maxHops = 16
+	for i := 0; i < maxHops; i++ {
 		target, err := h.Repo.GetModelAlias(current)
-		if err != nil || target == "" || target == current {
-			break
+		if err != nil {
+			// Fail closed: treating an unreadable alias table as "no alias"
+			// forwarded the alias name itself as a literal model id.
+			return "", false, fmt.Errorf("read model alias %q: %w", current, err)
+		}
+		if target == "" || target == current {
+			return current, resolved, nil
 		}
 		if seen[current] {
 			// A cycle is a mapping an operator made by mistake. Resolving it
@@ -179,7 +185,10 @@ func (h *ChatHandler) resolveAliasChain(modelStr string) (string, bool, error) {
 		current = target
 		resolved = true
 	}
-	return current, resolved, nil
+	// Exhausting the ladder means the chain is longer than this gateway is
+	// willing to walk; answering with an intermediate alias would forward a
+	// name no provider knows.
+	return "", false, fmt.Errorf("routing alias chain exceeds %d hops (requested %q)", maxHops, modelStr)
 }
 
 // flattenComboModels recursively expands combo-name entries into concrete
