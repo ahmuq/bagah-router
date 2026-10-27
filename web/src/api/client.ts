@@ -1830,8 +1830,15 @@ export const api = {
   /** Process-local runtime numbers for the Overview health tiles. */
   /** Share links: enrollment URLs that hand a recipient one key. */
   getShareLinks: () =>
-    request<{ links: Array<{ code: string; keyId: string; label: string; createdAt: string; expiresAt: string; status: string; url: string; keyName?: string; keyDisplay?: string }> }>('/api/share-links'),
-  createShareLink: (payload: { keyId: string; label?: string; expiresInHours?: number }) =>
+    request<{ links: Array<{ code: string; label: string; createdAt: string; expiresAt: string; status: string; url: string; models?: string[]; rpm?: number; tpm?: number; concurrency?: number }> }>('/api/share-links'),
+  createShareLink: (payload: {
+    label?: string
+    expiresInHours?: number
+    models?: string[]
+    rpm?: number
+    tpm?: number
+    concurrency?: number
+  }) =>
     request<{ status: string; code: string; url: string; expiresAt: string }>('/api/share-links', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -1842,9 +1849,34 @@ export const api = {
     }),
   /** Public read for /share/<code>; no session required. */
   getPublicShareLink: (code: string) =>
-    request<{ label: string; expiresAt: string; keyName: string; key: string; baseUrl: string }>(
-      `/api/share-links/public/${encodeURIComponent(code)}`
-    ),
+    request<{
+      kind: 'enroll'
+      label: string
+      expiresAt: string
+      baseUrl: string
+      models: string[]
+      rpm: number
+      tpm: number
+      concurrency: number
+      canIssue: boolean
+    }>(`/api/share-links/public/${encodeURIComponent(code)}`),
+  /** The recipient mints its own key from the enrollment link. */
+  issueShareKey: (code: string, name: string) =>
+    request<{
+      status: string
+      key: string
+      id: string
+      name: string
+      baseUrl: string
+      models: string[]
+      rpm: number
+      tpm: number
+      concurrency: number
+      expiresAt: string
+    }>(`/api/share-links/public/${encodeURIComponent(code)}/issue`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
   getSystemHealth: () =>
     request<{
       uptimeSeconds: number
@@ -2148,9 +2180,10 @@ export const api = {
   /** Details-section dashboard payload: heatmap days, lifetime cards, node health. */
   getUsageDashboard: () => request<UsageDashboardResponse>('/api/usage/dashboard'),
   /** Paged request rows; period windows the server query (?period=<preset|n>d|n>h). */
-  getRequestDetails: (limit = 50, offset = 0, period = '', status = '') =>
+  getRequestDetails: (limit = 50, offset = 0, period = '', status = '', sort = '', dir = '') =>
     request<any>(
-      `/api/usage/request-details?limit=${limit}&offset=${offset}${period ? `&period=${encodeURIComponent(period)}` : ''}${status ? `&status=${encodeURIComponent(status)}` : ''}`
+      `/api/usage/request-details?limit=${limit}&offset=${offset}${period ? `&period=${encodeURIComponent(period)}` : ''}` +
+        `${status ? `&status=${encodeURIComponent(status)}` : ''}${sort ? `&sort=${encodeURIComponent(sort)}&dir=${encodeURIComponent(dir)}` : ''}`
     ),
   /** Full stored payload for one request; the list omits request/response bodies. */
   getRequestDetail: (id: string) => request<any>(`/api/usage/request-details/${encodeURIComponent(id)}`),

@@ -40,7 +40,6 @@
   let version = $state<SystemVersionInfo | null>(null)
   let usage = $state<UsageSnapshot>({})
   let dbStats = $state<DatabaseStats | null>(null)
-  let health = $state<{ uptimeSeconds?: number; rssBytes?: number; cpuPercent?: number; goroutines?: number; platform?: string; goVersion?: string; cpuCount?: number; pid?: number } | null>(null)
   let failed = $state(false)
 
   const connected = $derived(connections.filter((c) => c.isActive !== 0).length)
@@ -50,17 +49,6 @@
   const errors = $derived(usage.statusCounts?.error ?? 0)
   const errorRate = $derived(requests > 0 ? Math.round((errors / requests) * 1000) / 10 : 0)
   const dbMegabytes = $derived(dbStats ? dbStats.databaseSizeBytes / 1024 / 1024 : 0)
-  const rssMegabytes = $derived(health?.rssBytes ? health.rssBytes / 1024 / 1024 : 0)
-
-  function formatUptime(seconds?: number): string {
-    if (!seconds || seconds < 0) return '—'
-    const days = Math.floor(seconds / 86400)
-    const hours = Math.floor((seconds % 86400) / 3600)
-    const minutes = Math.floor((seconds % 3600) / 60)
-    if (days > 0) return `${days}d ${hours}h`
-    if (hours > 0) return `${hours}h ${minutes}m`
-    return `${minutes}m`
-  }
 
   const providerRows = $derived(
     Object.entries(usage.byProvider ?? {})
@@ -71,17 +59,15 @@
   const maxProviderRequests = $derived(providerRows.reduce((max, row) => Math.max(max, row.requests), 1))
 
   async function load() {
-    const [versionResult, usageResult, dbResult, healthResult] = await Promise.allSettled([
+    const [versionResult, usageResult, dbResult] = await Promise.allSettled([
       api.getSystemVersion(),
       api.getUsageStats('today'),
       api.getDatabaseStats(),
-      api.getSystemHealth(),
     ])
     if (versionResult.status === 'fulfilled') version = versionResult.value
     if (usageResult.status === 'fulfilled') usage = usageResult.value as UsageSnapshot
     if (dbResult.status === 'fulfilled') dbStats = dbResult.value
-    if (healthResult.status === 'fulfilled') health = healthResult.value
-    failed = [versionResult, usageResult, dbResult, healthResult].every((r) => r.status === 'rejected')
+    failed = [versionResult, usageResult, dbResult].every((r) => r.status === 'rejected')
   }
 
   let timer: ReturnType<typeof setInterval> | null = null
@@ -135,32 +121,6 @@
         value={String(inFlight)}
         detail="Requests being served right now"
         tone={inFlight > 0 ? 'success' : 'accent'}
-      />
-    </div>
-  </Card>
-
-  <Card title="Process" subtitle="This gateway process on its host" padding="md">
-    {#snippet icon()}
-      <Icon name="memory" size={17} />
-    {/snippet}
-    <div class="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-      <StatCard label="Uptime" value={formatUptime(health?.uptimeSeconds)} detail="Since process start" tone="success" />
-      <StatCard
-        label="Process RSS"
-        value={health?.rssBytes ? `${rssMegabytes.toFixed(1)} MB` : '—'}
-        detail={health?.rssBytes ? 'Resident memory' : 'Not reported on this platform'}
-        tone="info"
-      />
-      <StatCard
-        label="CPU"
-        value={health?.cpuPercent !== undefined ? `${health.cpuPercent.toFixed(1)}%` : '—'}
-        detail={health?.cpuCount ? `${health.cpuCount} cores` : 'Process average'}
-        tone="warning"
-      />
-      <StatCard
-        label="Runtime"
-        value={health?.platform || '—'}
-        detail={health?.goVersion || 'Go version unavailable'}
       />
     </div>
   </Card>

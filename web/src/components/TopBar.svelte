@@ -2,6 +2,7 @@
   import Icon from '../lib/ui/Icon.svelte'
   import { api } from '../api/client'
   import ProviderIcon from './connections/ProviderIcon.svelte'
+  import SystemHealthPopover from './SystemHealthPopover.svelte'
   import ChangelogModal from './ChangelogModal.svelte'
   import Menu from '../lib/ui/Menu.svelte'
   import MenuItem from '../lib/ui/MenuItem.svelte'
@@ -281,6 +282,7 @@
        the dashboard ships English only, and the item's handler was an empty
        function, so clicking it did nothing (issue #240). -->
   <div class="flex items-center gap-1.5 shrink-0">
+    <SystemHealthPopover />
     <button
       type="button"
       onclick={toggleTheme}

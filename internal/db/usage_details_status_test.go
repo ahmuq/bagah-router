@@ -62,7 +62,7 @@ func TestGetRequestDetailsPagedFiltersByStatus(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rows, total, err := NewRepo(database).GetRequestDetailsPaged(context.Background(), 50, 0, "", tt.status)
+			rows, total, err := NewRepo(database).GetRequestDetailsPaged(context.Background(), 50, 0, "", tt.status, "", "")
 			if err != nil {
 				t.Fatalf("GetRequestDetailsPaged: %v", err)
 			}

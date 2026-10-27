@@ -75,6 +75,9 @@ export interface RequestDetailItem {
   combo?: string
   protocol?: string
   cacheSource?: string
+  /** Caller identity recorded with the request (masked where shown). */
+  clientKey?: string
+  clientIp?: string
   cost?: number
   error?: string
   latency?: {

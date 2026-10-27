@@ -112,6 +112,10 @@ func (h *ChatHandler) LogFailure(
 		startedAt = now.Add(-time.Duration(latencyMs) * time.Millisecond)
 	}
 
+	failureClientKey := ""
+	if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil {
+		failureClientKey = maskAPIKey(caller.Key)
+	}
 	reqData, marshalErr := json.Marshal(map[string]any{
 		"id":             reqID,
 		"provider":       info.Provider,
@@ -126,6 +130,8 @@ func (h *ChatHandler) LogFailure(
 		"protocol":       info.Protocol,
 		"cacheSource":    info.CacheSource,
 		"status":         "error",
+		"clientKey":      failureClientKey,
+		"clientIp":       middleware.ClientIPFromContext(ctx),
 		"timestamp":      now.Format("2006-01-02T15:04:05.000Z"),
 		"startedAt":      startedAt.Format("2006-01-02T15:04:05.000Z"),
 		"endedAt":        now.Format("2006-01-02T15:04:05.000Z"),
@@ -367,6 +373,8 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		"protocol":       info.Protocol,
 		"cacheSource":    info.CacheSource,
 		"status":         "success",
+		"clientKey":      clientKey,
+		"clientIp":       clientIP,
 		"timestamp":      now.Format("2006-01-02T15:04:05.000Z"),
 		"startedAt":      startedAtUsage.Format("2006-01-02T15:04:05.000Z"),
 		"endedAt":        now.Format("2006-01-02T15:04:05.000Z"),

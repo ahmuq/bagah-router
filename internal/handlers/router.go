@@ -513,6 +513,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	// its own, and this route must be mounted before that group's auth guard.
 	shareH := dashboard.NewDashboardHandler(repo)
 	r.Get("/api/share-links/public/{code}", shareH.HandlePublicShareLink)
+	r.Post("/api/share-links/public/{code}/issue", shareH.HandleIssueShareKey)
 	// Dashboard pages require the login session when requireLogin is on; the
 	// guard redirects browsers to /login (upstream dashboardGuard).
 	r.Group(func(r chi.Router) {

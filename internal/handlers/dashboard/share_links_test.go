@@ -9,17 +9,14 @@ import (
 	"time"
 )
 
-// A share link is a public bearer capability for a key; the whole feature is
-// these four behaviours — create, read without a session, expire, revoke.
-func TestShareLinks_CreateReadExpireRevoke(t *testing.T) {
+// A share link is an enrollment: the link carries policy, and the recipient
+// mints its own key. These are the behaviours that make it safe to hand out.
+func TestShareLinks_EnrollmentLifecycle(t *testing.T) {
 	repo := setupTestRepoForCaps(t)
-	if err := repo.CreateApiKey("k-share", "sk-share-abcdefghijklmnop", "shared key", "m"); err != nil {
-		t.Fatalf("seed key: %v", err)
-	}
 	router := setupTestRouter(repo)
 
 	create := httptest.NewRequest(http.MethodPost, "/api/share-links",
-		strings.NewReader(`{"keyId":"k-share","label":"Alice","expiresInHours":24}`))
+		strings.NewReader(`{"label":"Alice","expiresInHours":24,"models":["claude-opus-5-5"],"rpm":60,"tpm":1000,"concurrency":4}`))
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, create)
 	if rec.Code != http.StatusOK {
@@ -36,39 +33,72 @@ func TestShareLinks_CreateReadExpireRevoke(t *testing.T) {
 		t.Fatalf("share code %q is too short to be unguessable", created.Code)
 	}
 
-	list := httptest.NewRequest(http.MethodGet, "/api/share-links", nil)
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, list)
-	var listed struct {
-		Links []struct {
-			Code   string `json:"code"`
-			Status string `json:"status"`
-			Label  string `json:"label"`
-		} `json:"links"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil {
-		t.Fatalf("decode list: %v", err)
-	}
-	if len(listed.Links) != 1 || listed.Links[0].Status != "active" || listed.Links[0].Label != "Alice" {
-		t.Fatalf("list = %+v, want one active Alice link", listed.Links)
-	}
-
 	public := httptest.NewRequest(http.MethodGet, "/api/share-links/public/"+created.Code, nil)
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, public)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("public read = %d: %s", rec.Code, rec.Body.String())
 	}
-	var payload struct {
-		Key     string `json:"key"`
-		Label   string `json:"label"`
-		BaseURL string `json:"baseUrl"`
+	var policy struct {
+		Kind   string   `json:"kind"`
+		Models []string `json:"models"`
+		RPM    int      `json:"rpm"`
+		Key    string   `json:"key"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+	if err := json.Unmarshal(rec.Body.Bytes(), &policy); err != nil {
 		t.Fatalf("decode public: %v", err)
 	}
-	if payload.Key != "sk-share-abcdefghijklmnop" || payload.Label != "Alice" || payload.BaseURL == "" {
-		t.Fatalf("public payload = %+v", payload)
+	if policy.Key != "" {
+		t.Error("the public link must not reveal an existing secret")
+	}
+	if policy.Kind != "enroll" || policy.RPM != 60 || len(policy.Models) != 1 {
+		t.Fatalf("policy = %+v, want an enroll link with the stored policy", policy)
+	}
+
+	issue := httptest.NewRequest(http.MethodPost, "/api/share-links/public/"+created.Code+"/issue",
+		strings.NewReader(`{"name":"Alice laptop"}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, issue)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("issue = %d: %s", rec.Code, rec.Body.String())
+	}
+	var issued struct {
+		Key  string `json:"key"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil {
+		t.Fatalf("decode issue: %v", err)
+	}
+	if !strings.HasPrefix(issued.Key, "sk-") || issued.ID == "" || issued.Name != "Alice laptop" {
+		t.Fatalf("issued = %+v", issued)
+	}
+
+	keys, err := repo.GetApiKeys()
+	if err != nil {
+		t.Fatalf("GetApiKeys: %v", err)
+	}
+	found := false
+	for _, key := range keys {
+		if key.ID == issued.ID {
+			found = true
+			if key.RateLimitRPM == nil || *key.RateLimitRPM != 60 {
+				t.Errorf("issued key rpm = %v, want 60", key.RateLimitRPM)
+			}
+			if key.RateLimitConcurrency == nil || *key.RateLimitConcurrency != 4 {
+				t.Errorf("issued key concurrency = %v, want 4", key.RateLimitConcurrency)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("issued key %s is not in the key table", issued.ID)
+	}
+	models, err := repo.GetAllowedModels(issued.ID)
+	if err != nil {
+		t.Fatalf("GetAllowedModels: %v", err)
+	}
+	if len(models) != 1 || models[0] != "claude-opus-5-5" {
+		t.Errorf("issued key allowlist = %v, want the link's model", models)
 	}
 
 	revoke := httptest.NewRequest(http.MethodDelete, "/api/share-links/"+created.Code, nil)
@@ -78,16 +108,13 @@ func TestShareLinks_CreateReadExpireRevoke(t *testing.T) {
 		t.Fatalf("revoke = %d: %s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/share-links/public/"+created.Code, nil))
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/share-links/public/"+created.Code+"/issue", nil))
 	if rec.Code != http.StatusGone {
-		t.Fatalf("revoked public read = %d, want 410", rec.Code)
+		t.Fatalf("issue after revoke = %d, want 410", rec.Code)
 	}
 
-	// Expiry is evaluated on every read, so a link that outlives its window
-	// stops answering without anything having to sweep the table.
 	expired := shareLink{
 		Code:      "expired-code",
-		KeyID:     "k-share",
 		Label:     "old",
 		CreatedAt: time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339),
 		ExpiresAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
@@ -97,9 +124,9 @@ func TestShareLinks_CreateReadExpireRevoke(t *testing.T) {
 		t.Fatalf("seed expired link: %v", err)
 	}
 	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/share-links/public/expired-code", nil))
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/share-links/public/expired-code/issue", nil))
 	if rec.Code != http.StatusGone {
-		t.Fatalf("expired public read = %d, want 410", rec.Code)
+		t.Fatalf("expired issue = %d, want 410", rec.Code)
 	}
 }
 
@@ -107,24 +134,18 @@ func TestShareLinks_RefuseBadRequests(t *testing.T) {
 	repo := setupTestRepoForCaps(t)
 	router := setupTestRouter(repo)
 
-	tests := []struct {
-		name string
-		body string
-	}{
-		{"unknown key", `{"keyId":"nope"}`},
-		{"not json", `{`},
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/share-links", strings.NewReader(`{`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad JSON = %d, want 400", rec.Code)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/share-links", strings.NewReader(tt.body)))
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
-			}
-		})
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/share-links", strings.NewReader(`{"rpm":-1}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("negative limit = %d, want 400", rec.Code)
 	}
 
-	rec := httptest.NewRecorder()
+	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/share-links/public/does-not-exist", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("missing link = %d, want 404", rec.Code)

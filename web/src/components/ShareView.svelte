@@ -2,12 +2,14 @@
   /**
    * Public enrollment page for /share/<code>.
    *
-   * The recipient has no dashboard session: the link is the credential. It shows
-   * the key once, the gateway base URL, the expiry, and a live check against
-   * /v1/models so a broken enrollment fails here instead of in their editor.
+   * The link carries policy, not a secret: the recipient names a key, the
+   * gateway mints it with the link's model allowlist, rate limits and expiry,
+   * and the secret is shown once. That is why this page can be public — nothing
+   * works unless the operator shared the link, and revoking it stops new keys.
    */
   import { onMount } from 'svelte'
   import Icon from '../lib/ui/Icon.svelte'
+  import Button from '../lib/ui/Button.svelte'
   import { api, ApiError } from '../api/client'
 
   interface Props {
@@ -16,22 +18,47 @@
 
   let { code }: Props = $props()
 
+  interface Policy {
+    kind: 'enroll'
+    label: string
+    expiresAt: string
+    baseUrl: string
+    models: string[]
+    rpm: number
+    tpm: number
+    concurrency: number
+    canIssue: boolean
+  }
+
+  interface Issued {
+    key: string
+    name: string
+    baseUrl: string
+    models: string[]
+    rpm: number
+    tpm: number
+    concurrency: number
+    expiresAt: string
+  }
+
   let loading = $state(true)
   let error = $state('')
-  let data = $state<{ label: string; expiresAt: string; keyName: string; key: string; baseUrl: string } | null>(null)
+  let policy = $state<Policy | null>(null)
+  let name = $state('')
+
+  let issuing = $state(false)
+  let issued = $state<Issued | null>(null)
   let revealed = $state(false)
   let copied = $state<'key' | 'curl' | 'base' | ''>('')
   let testing = $state(false)
   let testResult = $state<{ ok: boolean; message: string } | null>(null)
-
-  const maskedKey = $derived(data ? `${data.key.slice(0, 6)}${'•'.repeat(Math.max(0, Math.min(24, data.key.length - 10)))}${data.key.slice(-4)}` : '')
 
   const errorCopy: Record<string, string> = {
     link_not_found: 'This share link does not exist. Ask whoever sent it for a new one.',
     link_expired: 'This share link has expired. Ask the operator for a new one.',
     link_revoked: 'This share link was revoked by the operator.',
     link_disabled: "This link's API key is paused. Ask the operator to re-enable it.",
-    key_unavailable: "The key behind this link no longer exists.",
+    key_unavailable: 'The key behind this link no longer exists.',
   }
 
   function describe(err: unknown): string {
@@ -46,7 +73,7 @@
 
   onMount(async () => {
     try {
-      data = await api.getPublicShareLink(code)
+      policy = await api.getPublicShareLink(code)
     } catch (err) {
       error = describe(err)
     } finally {
@@ -54,34 +81,57 @@
     }
   })
 
+  async function issue() {
+    if (!policy || issuing) return
+    issuing = true
+    error = ''
+    try {
+      issued = await api.issueShareKey(code, name.trim())
+      revealed = true
+    } catch (err) {
+      error = describe(err)
+    } finally {
+      issuing = false
+    }
+  }
+
   async function copy(what: 'key' | 'curl' | 'base', text: string) {
     try {
       await navigator.clipboard.writeText(text)
       copied = what
       setTimeout(() => (copied = ''), 1500)
     } catch {
-      // Clipboard can be denied; the value is still selectable on screen.
+      // Clipboard can be denied; the value stays selectable on screen.
     }
   }
 
+  const maskedKey = $derived(
+    issued ? `${issued.key.slice(0, 6)}${'•'.repeat(Math.max(0, Math.min(24, issued.key.length - 10)))}${issued.key.slice(-4)}` : ''
+  )
+
+  const activeModels = $derived(issued?.models ?? policy?.models ?? [])
+  const activeRpm = $derived(issued?.rpm ?? policy?.rpm ?? 0)
+  const activeTpm = $derived(issued?.tpm ?? policy?.tpm ?? 0)
+  const activeConcurrency = $derived(issued?.concurrency ?? policy?.concurrency ?? 0)
+
   const curlSnippet = $derived(
-    data
-      ? `curl ${data.baseUrl}/v1/chat/completions \\\n  -H "Authorization: Bearer ${data.key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"<model>","messages":[{"role":"user","content":"hello"}]}'`
+    issued
+      ? `curl ${issued.baseUrl}/v1/chat/completions \\\n  -H "Authorization: Bearer ${issued.key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${activeModels[0] ?? '<model>'}","messages":[{"role":"user","content":"hello"}]}'`
       : ''
   )
 
   async function testConnection() {
-    if (!data || testing) return
+    if (!issued || testing) return
     testing = true
     testResult = null
     try {
-      const res = await fetch(`${data.baseUrl}/v1/models`, {
-        headers: { Authorization: `Bearer ${data.key}` },
+      const res = await fetch(`${issued.baseUrl}/v1/models`, {
+        headers: { Authorization: `Bearer ${issued.key}` },
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const body = await res.json()
       const count = Array.isArray(body?.data) ? body.data.length : 0
-      testResult = { ok: true, message: `Connected — ${count} model${count === 1 ? '' : 's'} published.` }
+      testResult = { ok: true, message: `Connected — ${count} model${count === 1 ? '' : 's'} granted.` }
     } catch (err) {
       testResult = { ok: false, message: err instanceof Error ? err.message : String(err) }
     } finally {
@@ -99,9 +149,7 @@
       </div>
       <div class="min-w-0">
         <h1 class="text-[14px] font-bold text-text-main">Gateway access</h1>
-        <p class="text-[11px] text-text-subtle">
-          {data?.label ? data.label : 'Shared API key enrollment'}
-        </p>
+        <p class="text-[11px] text-text-subtle">{policy?.label ? policy.label : 'Shared enrollment link'}</p>
       </div>
     </div>
 
@@ -110,34 +158,26 @@
         <Icon name="progress_activity" size={16} class="animate-spin" />
         Checking this link…
       </div>
-    {:else if error}
+    {:else if !policy}
       <div class="mt-4 rounded-[10px] border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger" role="alert">
-        {error}
+        {error || 'This link is not available.'}
       </div>
-    {:else if data}
+    {:else if issued}
       <div class="mt-4 space-y-3 text-[12px]">
+        <p class="rounded-[10px] border border-success/30 bg-success/10 px-3 py-2 text-success">
+          Your key was created. Copy it now — the dashboard can reveal it later, but this page will not.
+        </p>
+
         <div>
-          <p class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">API key</p>
+          <p class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">API key · {issued.name}</p>
           <div class="mt-1 flex items-center gap-2">
             <code class="min-w-0 flex-1 truncate rounded-[8px] border border-border-subtle bg-surface-2 px-2 py-1.5 font-code text-[11px]">
-              {revealed ? data.key : maskedKey}
+              {revealed ? issued.key : maskedKey}
             </code>
-            <button
-              type="button"
-              onclick={() => (revealed = !revealed)}
-              class="topbar-icon-button"
-              aria-label={revealed ? 'Hide key' : 'Reveal key'}
-              title={revealed ? 'Hide key' : 'Reveal key'}
-            >
+            <button type="button" onclick={() => (revealed = !revealed)} class="topbar-icon-button" aria-label={revealed ? 'Hide key' : 'Reveal key'}>
               <Icon name={revealed ? 'visibility_off' : 'visibility'} size={15} />
             </button>
-            <button
-              type="button"
-              onclick={() => copy('key', data?.key ?? '')}
-              class="topbar-icon-button"
-              aria-label="Copy key"
-              title="Copy key"
-            >
+            <button type="button" onclick={() => copy('key', issued?.key ?? '')} class="topbar-icon-button" aria-label="Copy key">
               <Icon name={copied === 'key' ? 'check' : 'content_copy'} size={15} />
             </button>
           </div>
@@ -147,16 +187,16 @@
           <div>
             <p class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Base URL</p>
             <div class="mt-1 flex items-center gap-2">
-              <code class="min-w-0 flex-1 truncate rounded-[8px] border border-border-subtle bg-surface-2 px-2 py-1.5 font-code text-[11px]">{data.baseUrl}</code>
-              <button type="button" onclick={() => copy('base', data?.baseUrl ?? '')} class="topbar-icon-button" aria-label="Copy base URL">
+              <code class="min-w-0 flex-1 truncate rounded-[8px] border border-border-subtle bg-surface-2 px-2 py-1.5 font-code text-[11px]">{issued.baseUrl}</code>
+              <button type="button" onclick={() => copy('base', issued?.baseUrl ?? '')} class="topbar-icon-button" aria-label="Copy base URL">
                 <Icon name={copied === 'base' ? 'check' : 'content_copy'} size={15} />
               </button>
             </div>
           </div>
           <div>
-            <p class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Link expires</p>
+            <p class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Expires</p>
             <p class="mt-1 rounded-[8px] border border-border-subtle bg-surface-2 px-2 py-1.5 font-code text-[11px] text-text-main">
-              {data.expiresAt ? new Date(data.expiresAt).toLocaleString() : 'Never'}
+              {issued.expiresAt ? new Date(issued.expiresAt).toLocaleString() : 'Never'}
             </p>
           </div>
         </div>
@@ -185,6 +225,48 @@
             <span class="text-[11px] {testResult.ok ? 'text-success' : 'text-danger'}">{testResult.message}</span>
           {/if}
         </div>
+      </div>
+    {:else}
+      <div class="mt-4 space-y-3 text-[12px]">
+        <div class="rounded-[10px] border border-border-subtle bg-surface-2 p-3">
+          <p class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">This link grants</p>
+          <ul class="mt-1.5 space-y-1 text-[11px] text-text-muted">
+            <li>
+              <span class="text-text-main">Models:</span>
+              {activeModels.length > 0 ? activeModels.join(', ') : 'every model'}
+            </li>
+            <li>
+              <span class="text-text-main">Limits:</span>
+              {activeRpm > 0 ? `${activeRpm} req/min` : 'unlimited rpm'} ·
+              {activeTpm > 0 ? `${activeTpm} tok/min` : 'unlimited tpm'} ·
+              {activeConcurrency > 0 ? `${activeConcurrency} concurrent` : 'unlimited concurrency'}
+            </li>
+            <li><span class="text-text-main">Expires:</span> {policy.expiresAt ? new Date(policy.expiresAt).toLocaleString() : 'never'}</li>
+          </ul>
+        </div>
+
+        <label class="flex flex-col gap-1">
+          <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Name this key</span>
+          <input
+            type="text"
+            bind:value={name}
+            maxlength="64"
+            placeholder="e.g. Alice's laptop"
+            class="h-9 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2.5 text-[12px] text-text-main placeholder:text-text-subtle/70 focus:border-brand-500/60 focus:outline-none"
+            onkeydown={(e) => { if (e.key === 'Enter') void issue() }}
+          />
+        </label>
+
+        {#if error}
+          <p class="text-[11px] text-danger" role="alert">{error}</p>
+        {/if}
+
+        <Button variant="primary" size="sm" onclick={issue} loading={issuing} disabled={!policy.canIssue}>
+          Create my API key
+        </Button>
+        <p class="text-[10px] text-text-subtle">
+          The key is created on the gateway with the policy above; whoever shared this link can revoke it from their dashboard.
+        </p>
       </div>
     {/if}
   </div>

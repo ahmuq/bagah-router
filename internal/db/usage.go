@@ -595,6 +595,8 @@ type RequestDetailListRow struct {
 	Cost         float64
 	Combo        string
 	Protocol     string
+	ClientIP     string
+	ClientKey    string
 }
 
 // requestDetailListSelect pulls the renderable values straight out of the
@@ -612,10 +614,12 @@ const requestDetailListSelect = `
 	       COALESCE(json_extract(data, '$.cost'), 0.0),
 	       COALESCE(json_extract(data, '$.combo'), ''),
 	       COALESCE(json_extract(data, '$.protocol'), ''),
+	       COALESCE(json_extract(data, '$.clientIp'), ''),
+	       COALESCE(json_extract(data, '$.clientKey'), ''),
 	       json_valid(data)
 	FROM requestDetails
 	%s
-	ORDER BY timestamp DESC
+	ORDER BY %s
 	LIMIT ? OFFSET ?`
 
 // requestDetailCount counts exactly the rows requestDetailListSelect would page.
@@ -633,7 +637,41 @@ const requestDetailCount = `SELECT COUNT(*) FROM requestDetails %s`
 // does carry rows is the same "zero that means broken" class this reader's
 // siblings were fixed for, and it reaches the caller looking like a coherent
 // empty page.
-func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, since, status string) ([]RequestDetailListRow, int, error) {
+// detailSortColumns is the allowlist behind ?sort=. A map rather than string
+// concatenation from the query: an ORDER BY assembled from user input is the
+// one place a SQL injection can hide behind a "read-only" query.
+var detailSortColumns = map[string]string{
+	"timestamp": "timestamp",
+	"provider":  "provider",
+	"model":     "model",
+	"status":    "status",
+	"ttft":      "json_extract(data, '$.latency.ttft')",
+	"duration":  "json_extract(data, '$.latency.total')",
+	"tokens":     "json_extract(data, '$.tokens.total_tokens')",
+	"prompt":     "json_extract(data, '$.tokens.prompt_tokens')",
+	"completion": "json_extract(data, '$.tokens.completion_tokens')",
+	"cached":     "json_extract(data, '$.tokens.cached_tokens')",
+	"tps":        "(CAST(json_extract(data, '$.tokens.completion_tokens') AS REAL) / NULLIF(json_extract(data, '$.latency.total'), 0))",
+	"cost":       "json_extract(data, '$.cost')",
+	"clientIp":  "json_extract(data, '$.clientIp')",
+	"apiKey":    "json_extract(data, '$.clientKey')",
+}
+
+// detailOrder builds the ORDER BY clause from the allowlist. An unknown key
+// falls back to newest-first, which is what the table shows by default.
+func detailOrder(sortKey, direction string) string {
+	column, ok := detailSortColumns[sortKey]
+	if !ok {
+		column = "timestamp"
+	}
+	dir := "DESC"
+	if strings.EqualFold(direction, "asc") {
+		dir = "ASC"
+	}
+	return column + " " + dir
+}
+
+func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, since, status, sortKey, direction string) ([]RequestDetailListRow, int, error) {
 	conditions := make([]string, 0, 2)
 	var args []any
 	if since != "" {
@@ -657,7 +695,7 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 		return nil, 0, fmt.Errorf("count requestDetails: %w", err)
 	}
 
-	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(requestDetailListSelect, where), append(args, limit, offset)...)
+	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(requestDetailListSelect, where, detailOrder(sortKey, direction)), append(args, limit, offset)...)
 	if err != nil {
 		return nil, total, fmt.Errorf("query requestDetails paged: %w", err)
 	}
@@ -670,6 +708,7 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 		if err := rows.Scan(&row.ID, &row.Timestamp, &row.Provider, &row.Model,
 			&row.ConnectionID, &row.Status, &row.LatencyTTFT, &row.LatencyTotal, &row.TokensJSON,
 			&row.Account, &row.Cost, &row.Combo, &row.Protocol,
+			&row.ClientIP, &row.ClientKey,
 			&dataValid); err != nil {
 			return nil, total, fmt.Errorf("scan requestDetails: %w", err)
 		}

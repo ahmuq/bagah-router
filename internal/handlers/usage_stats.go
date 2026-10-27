@@ -609,6 +609,8 @@ type detailListItem struct {
 	Cost         float64          `json:"cost,omitempty"`
 	Combo        string           `json:"combo,omitempty"`
 	Protocol     string           `json:"protocol,omitempty"`
+	ClientIP     string           `json:"clientIp,omitempty"`
+	ClientKey    string           `json:"clientKey,omitempty"`
 }
 
 // HandleRequestDetails returns paged request detail objects for the Details tab.
@@ -635,7 +637,13 @@ func HandleRequestDetails(repo *db.Repo) http.HandlerFunc {
 		if status != "ok" && status != "error" {
 			status = ""
 		}
-		rows, total, err := repo.GetRequestDetailsPaged(r.Context(), limit, offset, detailsSince(r.URL.Query().Get("period"), time.Now()), status)
+		sortKey := r.URL.Query().Get("sort")
+		direction := r.URL.Query().Get("dir")
+		rows, total, err := repo.GetRequestDetailsPaged(
+			r.Context(), limit, offset,
+			detailsSince(r.URL.Query().Get("period"), time.Now()),
+			status, sortKey, direction,
+		)
 		if err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -652,6 +660,8 @@ func HandleRequestDetails(repo *db.Repo) http.HandlerFunc {
 			"limit":   limit,
 			"offset":  offset,
 			"status":  status,
+			"sort":    sortKey,
+			"dir":     direction,
 		})
 	}
 }
@@ -713,6 +723,8 @@ func newDetailListItem(row db.RequestDetailListRow) detailListItem {
 		Cost:         row.Cost,
 		Combo:        row.Combo,
 		Protocol:     protocol,
+		ClientIP:     row.ClientIP,
+		ClientKey:    row.ClientKey,
 	}
 }
 

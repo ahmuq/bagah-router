@@ -86,6 +86,13 @@
   // what the integration snippets above point an operator at.
   let isCreateKeyOpen = $state(false)
   let newKeyName = $state('')
+  // Creation-time policy, matching the reference console: a key can be limited
+  // and scoped before it is ever handed out, instead of being created open and
+  // edited afterwards.
+  let newKeyRpm = $state(0)
+  let newKeyTpm = $state(0)
+  let newKeyConcurrency = $state(0)
+  let newKeyModels = $state('')
   let isSubmittingKey = $state(false)
   let newlyCreatedKey = $state<string | null>(null)
 
@@ -366,9 +373,31 @@
     try {
       const res = await api.createApiKey({ name: newKeyName.trim() })
       if (res.key) {
+        const models = newKeyModels
+          .split(/[\n,]/)
+          .map((m) => m.trim())
+          .filter(Boolean)
+        try {
+          if (newKeyRpm > 0 || newKeyTpm > 0 || newKeyConcurrency > 0) {
+            await api.updateApiKeyPolicy(res.id, {
+              rateLimitRpm: newKeyRpm,
+              rateLimitTpm: newKeyTpm,
+              rateLimitConcurrency: newKeyConcurrency,
+            })
+          }
+          if (models.length > 0) await api.setApiKeyModels(res.id, models)
+        } catch (policyErr) {
+          // The key exists; report the half-applied policy rather than
+          // pretending the create failed and leaving a stray key behind.
+          alert(`Key created, but its limits were not saved: ${policyErr instanceof Error ? policyErr.message : String(policyErr)}`)
+        }
         newlyCreatedKey = res.key
         localStorage.setItem('9router_key', res.key)
         newKeyName = ''
+        newKeyRpm = 0
+        newKeyTpm = 0
+        newKeyConcurrency = 0
+        newKeyModels = ''
         isCreateKeyOpen = false
         await loadStatus()
         onRefresh?.()
@@ -726,7 +755,7 @@
 <!-- MODAL: Create API Key -->
 {#if isCreateKeyOpen}
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-    <div class="w-full max-w-md p-6 rounded-2xl bg-surface border border-border shadow-2xl space-y-4">
+    <div class="w-full max-w-lg p-6 rounded-2xl bg-surface border border-border shadow-2xl space-y-4">
       <div class="flex items-center justify-between pb-3 border-b border-border">
         <h3 class="text-base font-bold text-text-main">Create API Key</h3>
         <button
@@ -753,6 +782,56 @@
             placeholder="Production Key"
             class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
           />
+        </div>
+
+        <div class="grid grid-cols-3 gap-2">
+          <div class="space-y-1">
+            <label for="key-rpm" class="block text-xs font-semibold text-text-muted">RPM</label>
+            <input
+              id="key-rpm"
+              type="number"
+              min="0"
+              bind:value={newKeyRpm}
+              placeholder="0 = unlimited"
+              class="w-full px-2 py-1.5 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
+            />
+          </div>
+          <div class="space-y-1">
+            <label for="key-tpm" class="block text-xs font-semibold text-text-muted">TPM</label>
+            <input
+              id="key-tpm"
+              type="number"
+              min="0"
+              bind:value={newKeyTpm}
+              placeholder="0 = unlimited"
+              class="w-full px-2 py-1.5 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
+            />
+          </div>
+          <div class="space-y-1">
+            <label for="key-concurrency" class="block text-xs font-semibold text-text-muted">Concurrency</label>
+            <input
+              id="key-concurrency"
+              type="number"
+              min="0"
+              bind:value={newKeyConcurrency}
+              placeholder="0 = unlimited"
+              class="w-full px-2 py-1.5 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
+            />
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <label for="key-models" class="block text-xs font-semibold text-text-muted">
+            Allowed models <span class="font-normal text-text-subtle">(optional — one per line, prefixes allowed)</span>
+          </label>
+          <textarea
+            id="key-models"
+            rows="3"
+            bind:value={newKeyModels}
+            placeholder="claude-opus-5-5&#10;deepseek-*"
+            class="w-full px-3 py-2 rounded-lg bg-bg border border-border font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
+          ></textarea>
+          <p class="text-[10px] text-text-subtle">Empty means every model. A pattern ending in * matches a prefix.</p>
         </div>
 
         <div class="flex gap-2 pt-2">

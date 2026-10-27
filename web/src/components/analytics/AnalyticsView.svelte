@@ -8,9 +8,8 @@
     type UsageSection,
   } from '../../lib/router'
   import {
-    fmt,
     periodLabel,
-    timeAgo,
+    type ActiveRequestItem,
     type Period,
     type StatsData,
     type RequestDetailItem,
@@ -83,23 +82,7 @@
   })
 
   let stats = $state<StatsData>({})
-  // Requests card: the status chips filter the rows on screen. The counts come
-  // from the server's window aggregate, not from the twenty rows rendered here,
-  // so a chip says how much traffic it hides.
-  let recentStatus = $state<'all' | 'ok' | 'error'>('all')
-  const recentRows = $derived(
-    (stats.recentRequests ?? []).filter((row) => {
-      if (recentStatus === 'all') return true
-      const ok = row.status === 'ok' || row.status === 'success' || row.status === undefined
-      return recentStatus === 'ok' ? ok : !ok
-    })
-  )
-  const latency = $derived(stats.latency)
-  const statusCounts = $derived(stats.statusCounts ?? {})
-  function fmtMs(ms?: number): string {
-    if (!ms || ms <= 0) return '—'
-    return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`
-  }
+
 
   // A failed stats read leaves the previous period's numbers on screen, and
   // those read as live. Since #148 the server answers 500 instead of a zeroed
@@ -113,10 +96,22 @@
   // Details filter: 'all' | 'ok' | 'error'. The server filters the page (a page
   // of 20 can hide every error in the window), so a change reloads from page 1.
   let detailsStatus = $state<'all' | 'ok' | 'error'>('all')
+  // Server-side sorting: the page, its total and the order all describe the
+  // same query, so a sort cannot reorder only the twenty rows on screen.
+  let detailsSortKey = $state('timestamp')
+  let detailsSortDir = $state<'asc' | 'desc'>('desc')
+  // Live stream: the Requests header shows what is being served right now.
+  let activeRequests = $state<ActiveRequestItem[]>([])
 
   function setDetailsStatus(next: 'all' | 'ok' | 'error') {
     if (detailsStatus === next) return
     detailsStatus = next
+    loadDetails(1, period)
+  }
+
+  function setDetailsSort(key: string, dir: 'asc' | 'desc') {
+    detailsSortKey = key
+    detailsSortDir = dir
     loadDetails(1, period)
   }
 
@@ -169,7 +164,14 @@
     try {
       const limit = 20
       const offset = (page - 1) * limit
-      const res = await api.getRequestDetails(limit, offset, window, detailsStatus === 'all' ? '' : detailsStatus)
+      const res = await api.getRequestDetails(
+        limit,
+        offset,
+        window,
+        detailsStatus === 'all' ? '' : detailsStatus,
+        detailsSortKey,
+        detailsSortDir
+      )
       if (res && Array.isArray(res.details)) {
         details = res.details
         detailsTotal = res.total || 0
@@ -193,10 +195,13 @@
   $effect(() => {
     // The paged request table is one of the panels the arrangement can hide.
     // With it hidden the section draws no rows, so the read would only cost a
-    // request and the page weight of a table nobody sees (issue #506).
-    if (section === 'details' && isPanelVisible('details.requests')) {
-      loadDetails(detailsPage, period)
-    }
+    // request and the page weight of a table nobody sees (issue #506). The
+    // Overview draws the same table under its own panel id, so the read runs
+    // for whichever section is on screen.
+    const wanted =
+      (section === 'details' && isPanelVisible('details.requests')) ||
+      (section === 'overview' && isPanelVisible('overview.recent'))
+    if (wanted) loadDetails(detailsPage, period)
   })
 
   // SSE real-time updates for activeRequests, recentRequests and error notifications
@@ -248,6 +253,9 @@
               const data = JSON.parse(trimmed.slice(6))
               if (Array.isArray(data.recentRequests) && data.recentRequests.length > 0) {
                 stats = { ...stats, recentRequests: mergeRecent(stats.recentRequests, data.recentRequests) }
+              }
+              if (Array.isArray(data.activeRequests)) {
+                activeRequests = data.activeRequests
               }
             } catch (err) {
               console.error('Failed to parse SSE usage stream:', err)
@@ -348,7 +356,7 @@
       {#if block.key === 'overview.kpi'}
         <SummaryKpiCards {stats} {period} busy={isFetching} />
       {:else if block.key === 'overview.recent'}
-        {@render recentRequestsCard()}
+        {@render requestsTable(true)}
       {:else if block.key === 'overview.breakdown+overview.trend'}
         <!-- Breakdown and Traffic answer "who" and "when" for the same window,
              so they share one row the way Cartethyia draws them. -->
@@ -375,20 +383,7 @@
       {/snippet}
     </CompressionAnalyticsView>
   {:else}
-    <RequestDetailsTab
-      {details}
-      {detailsTotal}
-      {detailsPage}
-      {detailsLoading}
-      {detailsError}
-      status={detailsStatus}
-      counts={stats.statusCounts ?? {}}
-      onStatusChange={setDetailsStatus}
-      onPageChange={loadDetails}
-      onRefresh={() => loadDetails(detailsPage)}
-      {providerNodes}
-      {connections}
-    />
+    {@render requestsTable(false)}
   {/if}
 </div>
 {#snippet breakdownCard()}
@@ -439,122 +434,27 @@
   </Card>
 {/snippet}
 
-{#snippet recentRequestsCard()}
-  <Card
-    title="Requests"
-    subtitle={`Most recent first · ${stats.recentRequests?.length ?? 0} entries`}
-    padding="none"
-    class="min-w-0 flex flex-col overflow-hidden"
-  >
-    {#snippet icon()}
-      <Icon name="bolt" size={17} />
-    {/snippet}
-    {#snippet action()}
-      <div class="inline-flex items-center gap-0.5 rounded-[7px] border border-border-subtle bg-surface-2 p-0.5" role="group" aria-label="Filter requests by outcome">
-        {#each [{ id: 'all', label: 'All' }, { id: 'ok', label: 'OK' }, { id: 'error', label: 'Errors' }] as option (option.id)}
-          {@const count = option.id === 'all'
-            ? (statusCounts.ok ?? 0) + (statusCounts.error ?? 0)
-            : (statusCounts[option.id] ?? 0)}
-          <button
-            type="button"
-            onclick={() => (recentStatus = option.id as 'all' | 'ok' | 'error')}
-            class="cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-semibold tabular-nums transition-colors {recentStatus ===
-            option.id
-              ? 'bg-accent text-accent-fg'
-              : 'text-text-muted hover:text-text-main'}"
-          >
-            {option.label}<span class="ml-1 opacity-70">{count}</span>
-          </button>
-        {/each}
-      </div>
-    {/snippet}
-
-    <!-- Routing latency: the window's retained timings, the same four numbers
-         the reference console shows above its request table. A percentile with
-         no samples prints an em dash instead of a zero that reads as instant. -->
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border-subtle px-3 py-2 text-[10px]">
-      <span class="font-code uppercase tracking-[0.08em] text-text-subtle">Latency</span>
-      {#each [
-        { label: 'TTFT', value: latency?.avgTtftMs },
-        { label: 'P50', value: latency?.p50Ms },
-        { label: 'P95', value: latency?.p95Ms },
-        { label: 'P99', value: latency?.p99Ms },
-      ] as tile (tile.label)}
-        <span class="inline-flex items-baseline gap-1 font-code tabular-nums">
-          <span class="uppercase tracking-[0.08em] text-text-subtle">{tile.label}</span>
-          <span class="font-semibold text-text-muted">{fmtMs(tile.value)}</span>
-        </span>
-      {/each}
-      <span class="ml-auto font-code text-text-subtle">{latency?.samples ?? 0} samples</span>
-    </div>
-
-    {#if !stats.recentRequests || stats.recentRequests.length === 0}
-      <div class="flex h-[440px] flex-1 items-center justify-center px-4 text-center text-[12px] text-text-muted">
-        No requests recorded yet.
-      </div>
-    {:else if recentRows.length === 0}
-      <div class="flex h-[404px] flex-1 items-center justify-center px-4 text-center text-[12px] text-text-muted">
-        No {recentStatus === 'ok' ? 'successful' : 'failed'} requests in this window.
-      </div>
-    {:else}
-      <div class="h-[440px] flex-1 overflow-y-auto">
-        <table class="w-full table-fixed min-w-[280px] border-collapse text-xs">
-          <colgroup>
-            <col class="w-[20px]" />
-            <col />
-            <col class="w-[110px]" />
-            <col class="w-[96px]" />
-            <col class="w-[52px]" />
-            <col class="w-[58px]" />
-            <col class="w-[56px]" />
-          </colgroup>
-          <thead class="sticky top-0 z-10 bg-surface-2">
-            <tr class="border-b border-border-subtle">
-              <th class="py-1.5 pl-3 text-left font-semibold text-text-subtle"></th>
-              <th class="py-1.5 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle">Model</th>
-              <th class="py-1.5 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle">Provider</th>
-              <th class="py-1.5 text-right text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle whitespace-nowrap">In / Out</th>
-              <th class="py-1.5 text-right text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle whitespace-nowrap" title="Completion tokens per second">TPS</th>
-              <th class="py-1.5 text-right text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle whitespace-nowrap" title="End-to-end duration">Time</th>
-              <th class="py-1.5 pr-3 text-right text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle whitespace-nowrap">When</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-border/50 font-mono text-[11px]">
-            {#each recentRows as req}
-              <tr class="hover:bg-bg-subtle transition-colors">
-                <td class="py-1.5 pl-3 align-middle">
-                  <span
-                    class="mx-auto block w-1.5 h-1.5 rounded-full {req.status === 'ok' || req.status === 'success'
-                      ? 'bg-success'
-                      : 'bg-red-500'}"
-                  ></span>
-                </td>
-                <td class="py-1.5 pr-2 min-w-0">
-                  <span class="block truncate font-mono text-[11px]" title={req.model}>{req.model}</span>
-                </td>
-                <td class="py-1.5 pr-2 min-w-0">
-                  <span class="block truncate text-[10px] text-text-muted" title={req.provider}>{req.provider || '—'}</span>
-                </td>
-                <td class="py-1.5 pr-3 text-right whitespace-nowrap">
-                  <span class="text-primary">{fmt(req.promptTokens)}↑</span>
-                  <span class="text-success">{fmt(req.completionTokens)}↓</span>
-                </td>
-                <td class="py-1.5 text-right text-text-muted whitespace-nowrap text-[10px] tabular-nums">
-                  {req.latencyMs && req.completionTokens
-                    ? (req.completionTokens / (req.latencyMs / 1000)).toFixed(1)
-                    : '—'}
-                </td>
-                <td class="py-1.5 text-right text-text-muted whitespace-nowrap text-[10px] tabular-nums">
-                  {fmtMs(req.latencyMs)}
-                </td>
-                <td class="py-1.5 pr-3 text-right text-text-muted whitespace-nowrap text-[10px]">
-                  {timeAgo(req.timestamp)}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
-  </Card>
+{#snippet requestsTable(embedded: boolean)}
+  <RequestDetailsTab
+    {embedded}
+    {details}
+    {detailsTotal}
+    {detailsPage}
+    {detailsLoading}
+    {detailsError}
+    status={detailsStatus}
+    counts={stats.statusCounts ?? {}}
+    latency={stats.latency}
+    activeCount={activeRequests.length}
+    activeModels={activeRequests.map((request) => request.model)}
+    sortKey={detailsSortKey}
+    sortDir={detailsSortDir}
+    onSortChange={setDetailsSort}
+    onStatusChange={setDetailsStatus}
+    onPageChange={loadDetails}
+    onRefresh={() => loadDetails(detailsPage)}
+    pageSize={20}
+    {providerNodes}
+    {connections}
+  />
 {/snippet}

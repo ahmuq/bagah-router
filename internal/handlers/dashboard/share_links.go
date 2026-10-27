@@ -12,7 +12,10 @@ import (
 	json "encoding/json/v2"
 
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/keikey"
 	"9router/proxy/internal/models"
+
+	"github.com/google/uuid"
 )
 
 /*
@@ -39,11 +42,17 @@ const (
 
 type shareLink struct {
 	Code      string `json:"code"`
-	KeyID     string `json:"keyId"`
 	Label     string `json:"label"`
 	CreatedAt string `json:"createdAt"`
 	ExpiresAt string `json:"expiresAt"`
 	RevokedAt string `json:"revokedAt,omitempty"`
+	// Policy the recipient's self-issued key receives. An empty Models list
+	// means every model; zeros mean unlimited, exactly like the key policy
+	// modal.
+	Models      []string `json:"models,omitempty"`
+	RPM         int      `json:"rpm,omitempty"`
+	TPM         int      `json:"tpm,omitempty"`
+	Concurrency int      `json:"concurrency,omitempty"`
 }
 
 func shareStatus(link shareLink, now time.Time) string {
@@ -95,26 +104,16 @@ func (h *DashboardHandler) HandleListShareLinks(w http.ResponseWriter, r *http.R
 			continue
 		}
 		entry := map[string]any{
-			"code":      link.Code,
-			"keyId":     link.KeyID,
-			"label":     link.Label,
-			"createdAt": link.CreatedAt,
-			"expiresAt": link.ExpiresAt,
-			"status":    shareStatus(link, now),
-			"url":       "/share/" + link.Code,
-		}
-		if key, ok := h.shareKey(link.KeyID); ok {
-			entry["keyName"] = stringOrEmpty(key.Name)
-			entry["keyDisplay"] = stringOrEmpty(key.KeyDisplay)
-			if key.IsActive == 0 && entry["status"] == shareStatusActive {
-				entry["status"] = shareStatusKeyOff
-			}
-		} else {
-			entry["keyName"] = ""
-			entry["keyDisplay"] = ""
-			if entry["status"] == shareStatusActive {
-				entry["status"] = shareStatusKeyOff
-			}
+			"code":        link.Code,
+			"label":       link.Label,
+			"createdAt":   link.CreatedAt,
+			"expiresAt":   link.ExpiresAt,
+			"status":      shareStatus(link, now),
+			"url":         "/share/" + link.Code,
+			"models":      link.Models,
+			"rpm":         link.RPM,
+			"tpm":         link.TPM,
+			"concurrency": link.Concurrency,
 		}
 		links = append(links, entry)
 	}
@@ -134,22 +133,26 @@ func (h *DashboardHandler) HandleCreateShareLink(w http.ResponseWriter, r *http.
 	defer r.Body.Close()
 
 	var payload struct {
-		KeyID          string `json:"keyId"`
-		Label          string `json:"label"`
-		ExpiresInHours int    `json:"expiresInHours"`
+		Label          string   `json:"label"`
+		ExpiresInHours int      `json:"expiresInHours"`
+		Models         []string `json:"models"`
+		RPM            int      `json:"rpm"`
+		TPM            int      `json:"tpm"`
+		Concurrency    int      `json:"concurrency"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	key, ok := h.shareKey(strings.TrimSpace(payload.KeyID))
-	if !ok {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "unknown key")
+	if payload.RPM < 0 || payload.TPM < 0 || payload.Concurrency < 0 {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "limits must not be negative")
 		return
 	}
-	if key.IsActive == 0 {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "that key is disabled; enable it before sharing")
-		return
+	models := make([]string, 0, len(payload.Models))
+	for _, m := range payload.Models {
+		if trimmed := strings.TrimSpace(m); trimmed != "" {
+			models = append(models, trimmed)
+		}
 	}
 	hours := payload.ExpiresInHours
 	if hours <= 0 {
@@ -165,11 +168,14 @@ func (h *DashboardHandler) HandleCreateShareLink(w http.ResponseWriter, r *http.
 	}
 	now := time.Now().UTC()
 	link := shareLink{
-		Code:      code,
-		KeyID:     key.ID,
-		Label:     strings.TrimSpace(payload.Label),
-		CreatedAt: now.Format(time.RFC3339),
-		ExpiresAt: now.Add(time.Duration(hours) * time.Hour).Format(time.RFC3339),
+		Code:        code,
+		Label:       strings.TrimSpace(payload.Label),
+		CreatedAt:   now.Format(time.RFC3339),
+		ExpiresAt:   now.Add(time.Duration(hours) * time.Hour).Format(time.RFC3339),
+		Models:      models,
+		RPM:         payload.RPM,
+		TPM:         payload.TPM,
+		Concurrency: payload.Concurrency,
 	}
 	stored, err := json.Marshal(link)
 	if err != nil {
@@ -185,7 +191,6 @@ func (h *DashboardHandler) HandleCreateShareLink(w http.ResponseWriter, r *http.
 		"code":      code,
 		"url":       "/share/" + code,
 		"expiresAt": link.ExpiresAt,
-		"keyName":   stringOrEmpty(key.Name),
 	})
 }
 
@@ -255,15 +260,6 @@ func (h *DashboardHandler) HandlePublicShareLink(w http.ResponseWriter, r *http.
 		handlerutil.WriteJSONError(w, http.StatusGone, "link_expired")
 		return
 	}
-	key, ok := h.shareKey(link.KeyID)
-	if !ok {
-		handlerutil.WriteJSONError(w, http.StatusForbidden, "key_unavailable")
-		return
-	}
-	if key.IsActive == 0 {
-		handlerutil.WriteJSONError(w, http.StatusForbidden, "link_disabled")
-		return
-	}
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
@@ -272,11 +268,113 @@ func (h *DashboardHandler) HandlePublicShareLink(w http.ResponseWriter, r *http.
 		scheme = strings.TrimSpace(strings.Split(proto, ",")[0])
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-		"label":     link.Label,
-		"expiresAt": link.ExpiresAt,
-		"keyName":   stringOrEmpty(key.Name),
-		"key":       key.Key,
-		"baseUrl":   scheme + "://" + r.Host,
+		"kind":        "enroll",
+		"label":       link.Label,
+		"expiresAt":   link.ExpiresAt,
+		"baseUrl":     scheme + "://" + r.Host,
+		"models":      link.Models,
+		"rpm":         link.RPM,
+		"tpm":         link.TPM,
+		"concurrency": link.Concurrency,
+		"canIssue":    true,
 	})
 }
 
+
+// HandleIssueShareKey handles POST /api/share-links/public/{code}/issue.
+//
+// The recipient mints its own key here; the link never carries an existing
+// secret. What the key inherits is the link's policy — model allowlist, rate
+// limits and the link's expiry — so revoking the link stops new keys and the
+// keys already issued keep the limits they were born with.
+func (h *DashboardHandler) HandleIssueShareKey(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	rows, err := h.Repo.GetKVScope(shareLinksScope)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "share links unavailable")
+		return
+	}
+	raw, ok := rows[code]
+	if !ok {
+		handlerutil.WriteJSONError(w, http.StatusNotFound, "link_not_found")
+		return
+	}
+	var link shareLink
+	if err := json.Unmarshal([]byte(raw), &link); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "link_unreadable")
+		return
+	}
+	switch shareStatus(link, time.Now()) {
+	case shareStatusRevoked:
+		handlerutil.WriteJSONError(w, http.StatusGone, "link_revoked")
+		return
+	case shareStatusExpired:
+		handlerutil.WriteJSONError(w, http.StatusGone, "link_expired")
+		return
+	}
+
+	body, _ := io.ReadAll(r.Body)
+	defer r.Body.Close()
+	var payload struct {
+		Name string `json:"name"`
+	}
+	if len(body) > 0 {
+		_ = json.Unmarshal(body, &payload)
+	}
+	name := strings.TrimSpace(payload.Name)
+	if name == "" {
+		name = link.Label
+	}
+	if name == "" {
+		name = "Shared key"
+	}
+	if len(name) > 64 {
+		name = name[:64]
+	}
+
+	secret := "sk-" + strings.ReplaceAll(uuid.New().String(), "-", "")
+	keyID := uuid.New().String()
+	if err := h.Repo.CreateApiKey(keyID, secret, name, "share"); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := h.Repo.SetApiKeyDisplay(keyID, keikey.Mask(secret)); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if link.RPM > 0 || link.TPM > 0 || link.Concurrency > 0 {
+		if err := h.Repo.SetApiKeyRateLimit(keyID, link.RPM, link.TPM, link.Concurrency); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if link.ExpiresAt != "" {
+		_ = h.Repo.SetApiKeyExpiry(keyID, link.ExpiresAt)
+	}
+	if len(link.Models) > 0 {
+		if err := h.Repo.SetAllowedModels(keyID, link.Models); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
+		scheme = strings.TrimSpace(strings.Split(proto, ",")[0])
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+		"status":      "ok",
+		"id":          keyID,
+		"name":        name,
+		"key":         secret,
+		"baseUrl":     scheme + "://" + r.Host,
+		"models":      link.Models,
+		"rpm":         link.RPM,
+		"tpm":         link.TPM,
+		"concurrency": link.Concurrency,
+		"expiresAt":   link.ExpiresAt,
+	})
+}

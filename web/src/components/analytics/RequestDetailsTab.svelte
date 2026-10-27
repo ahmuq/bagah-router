@@ -37,6 +37,20 @@
     status?: 'all' | 'ok' | 'error'
     counts?: Record<string, number>
     onStatusChange?: (status: 'all' | 'ok' | 'error') => void
+    /** Rendering inside the Overview: no Details dashboard, shorter title. */
+    embedded?: boolean
+    /** Window latency, shown above the table. */
+    latency?: { avgTtftMs?: number; p50Ms?: number; p95Ms?: number; p99Ms?: number; samples?: number }
+    /** Requests being served right now, from the live stream. */
+    activeCount?: number
+    /** Their models, shown in the pill's title. */
+    activeModels?: string[]
+    /** Server-side sort, owned by the parent so paging and sorting agree. */
+    sortKey?: string
+    sortDir?: 'asc' | 'desc'
+    onSortChange?: (key: string, dir: 'asc' | 'desc') => void
+    /** Rows per page, owned by the loader so the pager cannot skip a page. */
+    pageSize?: number
   }
 
   let {
@@ -52,7 +66,51 @@
     status = 'all',
     counts = {},
     onStatusChange = () => {},
+    embedded = false,
+    latency,
+    activeCount = 0,
+    activeModels = [],
+    sortKey = 'timestamp',
+    sortDir = 'desc',
+    onSortChange = () => {},
+    pageSize = 50,
   }: Props = $props()
+
+  // Privacy switches, local to the table: the key list already masks the key
+  // itself, but a provider name and an address are identifying in a screenshot
+  // of a support thread.
+  let maskProvider = $state(false)
+  let maskIp = $state(false)
+
+  function shownProvider(item: RequestDetailItem): string {
+    if (maskProvider && item.provider) return 'Mysterious'
+    return providerDisplayName(item.provider, providerNodes)
+  }
+
+  /** Masks the host part of an IPv4/IPv6 address, keeping the network visible. */
+  function maskIpAddress(ip: string | undefined): string {
+    if (!ip) return '—'
+    if (!maskIp) return ip
+    const v4 = ip.split('.')
+    if (v4.length === 4) return `${v4[0]}.${v4[1]}.•••.•••`
+    const v6 = ip.split(':')
+    if (v6.length > 2) return `${v6[0]}:${v6[1]}:••••`
+    return '••••'
+  }
+
+  function nextDirection(key: string): 'asc' | 'desc' {
+    return sortKey === key && sortDir === 'desc' ? 'asc' : 'desc'
+  }
+
+  function sortMark(key: string): string {
+    if (sortKey !== key) return '↕'
+    return sortDir === 'asc' ? '↑' : '↓'
+  }
+
+  function fmtLatency(ms?: number): string {
+    if (!ms || ms <= 0) return '—'
+    return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`
+  }
 
   const statusOptions = [
     { id: 'all' as const, label: 'All', count: (counts.ok ?? 0) + (counts.error ?? 0) },
@@ -135,14 +193,18 @@
   })
 </script>
 
-<UsageDashboard />
+{#if !embedded}
+  <UsageDashboard />
+{/if}
 
 {#if isPanelVisible('details.requests')}
 <Card padding="none" class="overflow-hidden border border-border">
   <div class="px-5 py-3 border-b border-border flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-surface-2">
     <div>
-      <h2 class="font-headline text-sm font-bold text-text-main">Recent Request Details</h2>
-      <p class="font-body text-xs text-text-muted">Total recorded: {detailsTotal.toLocaleString()} requests</p>
+      <h2 class="font-headline text-sm font-bold text-text-main">{embedded ? 'Requests' : 'Recent Request Details'}</h2>
+      <p class="font-body text-xs text-text-muted">
+        Most recent first · {detailsTotal.toLocaleString()} entries · open a row to inspect
+      </p>
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
@@ -177,8 +239,53 @@
         <RefreshCw class="w-3.5 h-3.5 mr-1 {detailsLoading ? 'animate-spin' : ''}" />
         Refresh
       </Button>
+
+      <button
+        type="button"
+        onclick={() => (maskProvider = !maskProvider)}
+        class="cursor-pointer rounded-[7px] border border-border-subtle px-2 py-1 text-[10px] font-semibold text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
+        title={maskProvider ? 'Show real provider names' : 'Mask provider names as Mysterious'}
+      >
+        {maskProvider ? 'Provider masked' : 'Mask provider'}
+      </button>
+      <button
+        type="button"
+        onclick={() => (maskIp = !maskIp)}
+        class="cursor-pointer rounded-[7px] border border-border-subtle px-2 py-1 text-[10px] font-semibold text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
+        title={maskIp ? 'Show client addresses' : 'Hide client addresses'}
+      >
+        {maskIp ? 'IP masked' : 'Mask IP'}
+      </button>
+
+      {#if activeCount > 0}
+        <span
+          class="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-[10px] font-semibold text-success"
+          title={activeModels.length > 0 ? activeModels.join(', ') : `${activeCount} requests in flight`}
+        >
+          <span class="size-1.5 animate-pulse rounded-full bg-success"></span>
+          {activeCount} in flight
+        </span>
+      {/if}
     </div>
   </div>
+
+  {#if latency}
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border-subtle px-5 py-2 text-[10px]">
+      <span class="font-code uppercase tracking-[0.08em] text-text-subtle">Latency</span>
+      {#each [
+        { label: 'TTFT', value: latency.avgTtftMs },
+        { label: 'P50', value: latency.p50Ms },
+        { label: 'P95', value: latency.p95Ms },
+        { label: 'P99', value: latency.p99Ms },
+      ] as tile (tile.label)}
+        <span class="inline-flex items-baseline gap-1 font-code tabular-nums">
+          <span class="uppercase tracking-[0.08em] text-text-subtle">{tile.label}</span>
+          <span class="font-semibold text-text-muted">{fmtLatency(tile.value)}</span>
+        </span>
+      {/each}
+      <span class="ml-auto font-code text-text-subtle">{latency.samples ?? 0} samples</span>
+    </div>
+  {/if}
 
   {#if detailsError}
     <div role="alert" class="flex items-start gap-2 border-b border-red-500/30 px-5 py-3 bg-red-500/5">
@@ -197,7 +304,25 @@
     </div>
   {:else if displayDetails.length === 0}
     <div class="p-12 text-center text-text-muted text-sm font-body">
-      {#if detailsError}
+      {#if latency}
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border-subtle px-5 py-2 text-[10px]">
+      <span class="font-code uppercase tracking-[0.08em] text-text-subtle">Latency</span>
+      {#each [
+        { label: 'TTFT', value: latency.avgTtftMs },
+        { label: 'P50', value: latency.p50Ms },
+        { label: 'P95', value: latency.p95Ms },
+        { label: 'P99', value: latency.p99Ms },
+      ] as tile (tile.label)}
+        <span class="inline-flex items-baseline gap-1 font-code tabular-nums">
+          <span class="uppercase tracking-[0.08em] text-text-subtle">{tile.label}</span>
+          <span class="font-semibold text-text-muted">{fmtLatency(tile.value)}</span>
+        </span>
+      {/each}
+      <span class="ml-auto font-code text-text-subtle">{latency.samples ?? 0} samples</span>
+    </div>
+  {/if}
+
+  {#if detailsError}
         Nothing to show: the read failed, so the request history is unknown.
       {:else if searchFilter}
         No requests match filter "{searchFilter}".
@@ -211,16 +336,35 @@
         <thead class="bg-surface-2 border-b border-border text-text-muted uppercase text-[10px] font-semibold tracking-wider">
           <tr>
             <th class="py-3 px-4 w-2"></th>
-            <th class="py-3 px-4">Time</th>
-            <th class="py-3 px-4">Account</th>
-            <th class="py-3 px-4">Provider</th>
-            <th class="py-3 px-4">Model</th>
-            <th class="py-3 px-4 text-right">TTFT</th>
-            <th class="py-3 px-4 text-right">Duration</th>
-            <th class="py-3 px-4 text-right">Prompt</th>
-            <th class="py-3 px-4 text-right">Completion</th>
-            <th class="py-3 px-4 text-right">Cached</th>
-            <th class="py-3 px-4 text-right">Cost</th>
+            {#each [
+              { key: 'timestamp', label: 'Time', align: 'left' },
+              { key: 'status', label: 'Status', align: 'left' },
+              { key: '', label: 'Account', align: 'left' },
+              { key: 'provider', label: 'Provider', align: 'left' },
+              { key: 'model', label: 'Model', align: 'left' },
+              { key: 'apiKey', label: 'Client', align: 'left' },
+              { key: 'ttft', label: 'TTFT', align: 'right' },
+              { key: 'duration', label: 'Duration', align: 'right' },
+              { key: 'tps', label: 'TPS', align: 'right' },
+              { key: 'prompt', label: 'Prompt', align: 'right' },
+              { key: 'completion', label: 'Completion', align: 'right' },
+              { key: 'cached', label: 'Cached', align: 'right' },
+              { key: 'cost', label: 'Cost', align: 'right' },
+            ] as col (col.label)}
+              <th class="py-3 px-4 {col.align === 'right' ? 'text-right' : ''}">
+                {#if col.key}
+                  <button
+                    type="button"
+                    onclick={() => onSortChange(col.key, nextDirection(col.key))}
+                    class="inline-flex cursor-pointer items-center gap-1 uppercase tracking-wider hover:text-text-main {col.align === 'right' ? 'justify-end' : ''}"
+                  >
+                    {col.label}<span class="text-[9px]">{sortMark(col.key)}</span>
+                  </button>
+                {:else}
+                  {col.label}
+                {/if}
+              </th>
+            {/each}
             <th class="py-3 px-4 text-right">Actions</th>
           </tr>
         </thead>
@@ -242,6 +386,13 @@
                 {timeAgo(item.timestamp)}
               </td>
               <td class="py-3 px-4">
+                <span class="font-sans text-[10px] font-semibold {item.status === 'success' || item.status === 'ok'
+                  ? 'text-success'
+                  : 'text-danger'}">
+                  {item.status === 'success' || item.status === 'ok' ? 'OK' : (item.status || 'ERROR').toUpperCase()}
+                </span>
+              </td>
+              <td class="py-3 px-4">
                 <div class="flex items-center gap-1.5 max-w-[130px] truncate" title={acc.email ? `${acc.name} (${acc.email})` : acc.name}>
                   <Icon name="person" size={13} class="text-text-subtle shrink-0" />
                   <span class="truncate font-sans font-medium text-text-main text-[11px]">{acc.name}</span>
@@ -257,18 +408,29 @@
                     />
                   {/if}
                   <span title={item.provider || undefined} class="font-sans">
-                    {providerDisplayName(item.provider, providerNodes)}
+                    {shownProvider(item)}
                   </span>
                 </div>
               </td>
               <td class="py-3 px-4 font-mono text-[11px] text-text-muted">
                 <span class="truncate block max-w-[120px]" title={item.model}>{item.model}</span>
               </td>
+              <td class="py-3 px-4 font-mono text-[11px] text-text-muted">
+                <span class="block truncate max-w-[150px]" title={item.clientKey || 'No key'}>{item.clientKey || 'local-no-key'}</span>
+                <span class="block truncate max-w-[150px] text-[10px] text-text-subtle" title={item.clientIp || 'No address'}>
+                  {maskIpAddress(item.clientIp)}
+                </span>
+              </td>
               <td class="py-3 px-4 text-right">
                 {item.latency?.ttft && item.latency.ttft > 0 ? formatDuration(item.latency.ttft) : '—'}
               </td>
               <td class="py-3 px-4 text-right font-medium text-text-main">
                 {formatDuration(item.latency?.total)}
+              </td>
+              <td class="py-3 px-4 text-right text-text-muted">
+                {item.latency?.total && item.tokens?.completion_tokens
+                  ? (item.tokens.completion_tokens / (item.latency.total / 1000)).toFixed(1)
+                  : '—'}
               </td>
               <td class="py-3 px-4 text-right">
                 <div class="flex flex-col items-end">
@@ -312,7 +474,7 @@
     </div>
 
     <!-- Pagination -->
-    {#if detailsTotal > 50}
+    {#if detailsTotal > pageSize}
       <div class="px-4 py-3 border-t border-border flex items-center justify-between text-xs text-text-muted bg-surface-2 font-body">
         <div>
           Showing {details.length} of {detailsTotal.toLocaleString()} requests (Page {detailsPage})
@@ -329,7 +491,7 @@
           <Button
             variant="secondary"
             size="sm"
-            disabled={detailsPage * 50 >= detailsTotal}
+            disabled={detailsPage * pageSize >= detailsTotal}
             onclick={() => onPageChange(detailsPage + 1)}
           >
             Next
@@ -369,7 +531,7 @@
           ></span>
           <h3 class="font-headline text-base font-bold text-text-main">{selectedDetail.model}</h3>
           <span title={selectedDetail.provider || undefined}>
-            <Badge variant="neutral" size="sm">{providerDisplayName(selectedDetail.provider, providerNodes)}</Badge>
+            <Badge variant="neutral" size="sm">{shownProvider(selectedDetail)}</Badge>
           </span>
           <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface border border-border text-xs font-medium text-text-main" title={acc.email ? `${acc.name} (${acc.email})` : acc.name}>
             <Icon name="person" size={13} class="text-brand-500" />
@@ -529,6 +691,18 @@
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">API Key</div>
             <div class="font-code text-xs text-text-main break-all font-mono" title={selectedDetail.apiKey || 'Default'}>
               {selectedDetail.apiKey || 'Default'}
+            </div>
+          </div>
+          <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
+            <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Client key</div>
+            <div class="font-code text-xs text-text-main break-all font-mono" title={selectedDetail.clientKey || 'local-no-key'}>
+              {selectedDetail.clientKey || 'local-no-key'}
+            </div>
+          </div>
+          <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
+            <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Client IP</div>
+            <div class="font-code text-xs text-text-main font-mono" title={selectedDetail.clientIp || 'No address'}>
+              {maskIpAddress(selectedDetail.clientIp)}
             </div>
           </div>
           <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
