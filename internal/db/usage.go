@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -447,6 +448,7 @@ type UsageChartRow struct {
 	Model            string
 	PromptTokens     int
 	CompletionTokens int
+	CachedTokens     int
 	Cost             float64
 }
 
@@ -455,7 +457,9 @@ type UsageChartRow struct {
 // scanned through idx_uh_ts, and sorting every row of it afterwards would
 // cost a sort of the whole window for nothing.
 const usageChartSinceQuery = `SELECT timestamp, COALESCE(model, ''),
-	       COALESCE(promptTokens, 0), COALESCE(completionTokens, 0), COALESCE(cost, 0.0)
+	       COALESCE(promptTokens, 0), COALESCE(completionTokens, 0),
+	       CASE WHEN json_valid(tokens) THEN COALESCE(CAST(json_extract(tokens, '$.cached_tokens') AS INTEGER), 0) ELSE 0 END,
+	       COALESCE(cost, 0.0)
 	FROM usageHistory
 	WHERE timestamp >= ?`
 
@@ -471,7 +475,7 @@ func (r *Repo) GetUsageHistoryChartSince(cutoff string) ([]UsageChartRow, error)
 	for rows.Next() {
 		var row UsageChartRow
 		if err := rows.Scan(&row.Timestamp, &row.Model, &row.PromptTokens,
-			&row.CompletionTokens, &row.Cost); err != nil {
+			&row.CompletionTokens, &row.CachedTokens, &row.Cost); err != nil {
 			return nil, fmt.Errorf("scan usageHistory chart since %s: %w", cutoff, err)
 		}
 		res = append(res, row)
@@ -608,6 +612,10 @@ type RequestDetailListRow struct {
 	// ReportedModel is the model name the upstream answered with, when its
 	// response named one — the "Reported by upstream" line's data.
 	ReportedModel string
+	// PayloadStages is the capture bitmask (1/2/4/8). The list carries it so
+	// the four stage icons describe the frame; without it the table fell back
+	// to the legacy capture bits and painted the wrong stages.
+	PayloadStages int64
 }
 
 // requestDetailListSelect pulls the renderable values straight out of the
@@ -632,6 +640,7 @@ const requestDetailListSelect = `
 	       COALESCE(json_extract(data, '$.capture'), 0),
 	       COALESCE(json_extract(data, '$.reasoningEffort'), ''),
 	       COALESCE(json_extract(data, '$.reportedModel'), ''),
+	       COALESCE(json_extract(data, '$.payload.stages'), 0),
 	       json_valid(data)
 	FROM requestDetails
 	%s
@@ -700,12 +709,27 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 		// status is a row written before the column did, and reads as success.
 		conditions = append(conditions, "COALESCE(status, '') IN ('', 'ok', 'success')")
 	case status == "error":
+		// The chip's "error" bucket is the legacy no-code one: StatusCounts
+		// folds coded failures under their code and only uncoded failures
+		// under "error", so the filter must agree or the chip's count and the
+		// page it opens describe different sets.
 		conditions = append(conditions, "COALESCE(status, '') NOT IN ('', 'ok', 'success')")
+		conditions = append(conditions, "COALESCE(CAST(json_extract(data, '$.httpStatus') AS INTEGER), 0) = 0")
 	case status != "":
-		// A numeric status filters by the code the client received.
+		// A numeric status filters by the code the client received. The 200
+		// chip also owns the rows written before codes were recorded — they
+		// count as 200 in StatusCounts, so they must appear when 200 is
+		// selected.
 		if code, err := strconv.Atoi(status); err == nil {
-			conditions = append(conditions, "CAST(json_extract(data, '$.httpStatus') AS INTEGER) = ?")
-			args = append(args, code)
+			if code == http.StatusOK {
+				conditions = append(conditions, `(CAST(json_extract(data, '$.httpStatus') AS INTEGER) = ?
+					OR (COALESCE(CAST(json_extract(data, '$.httpStatus') AS INTEGER), 0) = 0
+					    AND COALESCE(status, '') IN ('', 'ok', 'success')))`)
+				args = append(args, code)
+			} else {
+				conditions = append(conditions, "CAST(json_extract(data, '$.httpStatus') AS INTEGER) = ?")
+				args = append(args, code)
+			}
 		}
 	}
 	where := ""
@@ -731,7 +755,7 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 			&row.ConnectionID, &row.Status, &row.LatencyTTFT, &row.LatencyTotal, &row.TokensJSON,
 			&row.Account, &row.Cost, &row.Combo, &row.Protocol,
 			&row.ClientIP, &row.ClientKey, &row.HTTPStatus, &row.Stream, &row.Capture,
-			&row.ReasoningEffort, &row.ReportedModel, &dataValid); err != nil {
+			&row.ReasoningEffort, &row.ReportedModel, &row.PayloadStages, &dataValid); err != nil {
 			return nil, total, fmt.Errorf("scan requestDetails: %w", err)
 		}
 		// A stored `data` that is NULL or not JSON is a broken read, not an
@@ -780,6 +804,9 @@ type LatencySummary struct {
 	// and fall out of the average without pulling it down.
 	AvgResolveMs   int64 `json:"avgResolveMs"`
 	ResolveSamples int64 `json:"resolveSamples"`
+	// AvgDurationMs is the mean total completion time — the usage card's
+	// headline quotes it as "avg <dur>" next to the call and token totals.
+	AvgDurationMs int64 `json:"avgDurationMs"`
 }
 
 // LatencySummarySince folds the latency fields out of the stored detail rows
@@ -833,6 +860,13 @@ func (r *Repo) LatencySummarySince(ctx context.Context, since string) (LatencySu
 	}
 
 	summary := LatencySummary{Samples: int64(len(totals)), TTFTSamples: ttftCount}
+	if len(totals) > 0 {
+		var totalSum int64
+		for _, v := range totals {
+			totalSum += v
+		}
+		summary.AvgDurationMs = totalSum / int64(len(totals))
+	}
 	if ttftCount > 0 {
 		summary.AvgTTFTMs = ttftSum / ttftCount
 	}

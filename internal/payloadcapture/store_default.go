@@ -32,15 +32,15 @@ var (
 	defaultStore *Store
 )
 
-// SetDefault installs the process store. Called once at boot (tests install
-// their own temp-dir store the same way); a second call is ignored so a
-// restart race cannot rebind the writer mid-request.
+// SetDefault installs the process store. Boot calls it once; tests install
+// their own temp-dir store the same way. The assignment always replaces: a
+// second boot in one process is not a supported state, and tests need a fresh
+// store per fixture — a once-only setter silently kept the first test's
+// directory and wrote frames under a deleted temp dir.
 func SetDefault(s *Store) {
 	defaultMu.Lock()
 	defer defaultMu.Unlock()
-	if defaultStore == nil {
-		defaultStore = s
-	}
+	defaultStore = s
 }
 
 // Get returns the process store, or nil when boot never installed one —

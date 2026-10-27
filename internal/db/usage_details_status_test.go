@@ -84,3 +84,62 @@ func TestGetRequestDetailsPagedFiltersByStatus(t *testing.T) {
 		})
 	}
 }
+
+// TestGetRequestDetailsPagedFiltersByHTTPCode pins the requests table's code
+// chips: "403" must match the JSON httpStatus, not the status vocabulary — the
+// chip used to be normalised away and listed the unfiltered page.
+func TestGetRequestDetailsPagedFiltersByHTTPCode(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+	if _, err := database.Exec(`CREATE TABLE requestDetails (
+		id TEXT PRIMARY KEY,
+		timestamp TEXT NOT NULL,
+		provider TEXT,
+		model TEXT,
+		connectionId TEXT,
+		status TEXT,
+		data TEXT
+	);`); err != nil {
+		t.Fatalf("create requestDetails: %v", err)
+	}
+	if _, err := database.Exec(`INSERT INTO requestDetails (id, timestamp, provider, model, status, data) VALUES
+		('r-200',    '2026-03-06T00:00:00Z', 'openai', 'm', 'success', '{"httpStatus":200}'),
+		('r-legacy', '2026-03-06T01:00:00Z', 'openai', 'm', 'success', '{}'),
+		('r-403',    '2026-03-07T00:00:00Z', 'openai', 'm', 'error',   '{"httpStatus":403}'),
+		('r-502',    '2026-03-08T00:00:00Z', 'openai', 'm', 'error',   '{"httpStatus":502}'),
+		('r-noerr',  '2026-03-09T00:00:00Z', 'openai', 'm', 'error',   '{}');`); err != nil {
+		t.Fatalf("seed requestDetails: %v", err)
+	}
+
+	t.Run("code chips match exactly their code", func(t *testing.T) {
+		for _, tt := range []struct {
+			code string
+			want int
+		}{
+			{"403", 1},
+			{"502", 1},
+			// 200 owns the coded success and the pre-code row, because
+			// StatusCounts counts both under 200.
+			{"200", 2},
+		} {
+			rows, total, err := repo.GetRequestDetailsPaged(context.Background(), 10, 0, "", tt.code, "", "")
+			if err != nil {
+				t.Fatalf("code %s: %v", tt.code, err)
+			}
+			if total != tt.want || len(rows) != tt.want {
+				t.Fatalf("code %s: total=%d rows=%d, want %d", tt.code, total, len(rows), tt.want)
+			}
+		}
+	})
+
+	t.Run("error chip is the legacy no-code bucket only", func(t *testing.T) {
+		rows, total, err := repo.GetRequestDetailsPaged(context.Background(), 10, 0, "", "error", "", "")
+		if err != nil {
+			t.Fatalf("error filter: %v", err)
+		}
+		if total != 1 || len(rows) != 1 || rows[0].ID != "r-noerr" {
+			t.Fatalf("error rows = %v (total %d), want only r-noerr", rows, total)
+		}
+	})
+}

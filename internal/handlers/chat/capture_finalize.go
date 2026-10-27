@@ -67,7 +67,10 @@ func (h *ChatHandler) finalizeCapture(
 ) (map[string]any, string) {
 	holder := payloadcapture.FromContext(ctx)
 	if holder == nil {
-		return map[string]any{"state": string(payloadcapture.StateSkippedModeNone)}, string(payloadcapture.StateSkippedModeNone)
+		return map[string]any{
+			"state":  string(payloadcapture.StateSkippedModeNone),
+			"stages": 0,
+		}, string(payloadcapture.StateSkippedModeNone)
 	}
 	expiresAt := time.Now().UTC().Add(holder.Cfg.Retention)
 

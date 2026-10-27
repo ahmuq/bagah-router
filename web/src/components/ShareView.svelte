@@ -51,6 +51,9 @@
   let error = $state('')
   let policy = $state<SharePolicy | null>(null)
   let stats = $state<ShareStats | null>(null)
+  // A failed stats read must not render as "0 used": the page then shows the
+  // quota as untouched when it simply could not look.
+  let statsError = $state(false)
   let statsOpen = $state(false)
   let modelView = $state<'raw' | 'grouped'>('raw')
 
@@ -121,7 +124,17 @@
       policy = await api.getPublicShareLink(code)
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
-      localStorage.removeItem(storageKey())
+      // Only a definitive refusal may destroy the recipient's only copy of a
+      // key the gateway will never reveal twice. A 500/offline keeps it.
+      const msg = error.toLowerCase()
+      const definitive = msg.includes('link_not_found') || msg.includes('link_revoked') || msg.includes('link_expired')
+      if (definitive) {
+        try {
+          localStorage.removeItem(storageKey())
+        } catch {
+          // storage unavailable: nothing to clean up
+        }
+      }
       loading = false
       return
     }
@@ -139,12 +152,20 @@
   async function refreshStats() {
     try {
       stats = await api.getShareStats(code)
+      statsError = false
     } catch {
-      // The section keeps the last numbers; the next tick retries.
+      statsError = true
     }
   }
 
-  setInterval(refreshStats, 10_000)
+  // Pause while the tab is hidden: a background page polling a full-family
+  // scan every 10s on a 1 vCPU box is a cost nobody asked for. The interval is
+  // cleared when the component goes away.
+  const statsTimer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return
+    void refreshStats()
+  }, 10_000)
+  $effect(() => () => clearInterval(statsTimer))
 
   async function issue() {
     if (!policy || issuing) return
@@ -178,7 +199,9 @@
     )
   }
 
-  const activeModels = $derived(policy?.models ?? [])
+  // A link may list the same model twice (the create form accepted free-text
+  // lines); a keyed each throws on duplicate keys and took the page down.
+  const activeModels = $derived([...new Set(policy?.models ?? [])])
   const activeKey = $derived(policy?.kind === 'handoff' ? handoffKey : (secret?.key ?? ''))
   const rpm = $derived(policy?.requestsPerMinute ?? policy?.rpm ?? 0)
   const tpm = $derived(policy?.tpm ?? 0)
@@ -427,7 +450,11 @@
                 {/if}
               </div>
               <span class="w-44 shrink-0 text-right font-code text-[10px] tabular-nums {limited && ratio >= 1 ? 'text-danger' : 'text-text-muted'}">
-                {fmtTok(row.used)}{limited ? ` / ${fmtTok(row.limit)} tokens` : ' tokens · unlimited'}
+                {#if statsError && !stats}
+                  usage unavailable
+                {:else}
+                  {fmtTok(row.used)}{limited ? ` / ${fmtTok(row.limit)} tokens` : ' tokens · unlimited'}
+                {/if}
               </span>
             </div>
           {/each}
@@ -610,14 +637,16 @@
               <table class="mt-2 w-full border-collapse text-[11px]">
                 <thead>
                   <tr class="border-b border-border-subtle font-code text-[9px] uppercase tracking-[0.08em] text-text-subtle">
+                    <th class="w-6 px-2 py-1.5 text-left font-bold">#</th>
                     <th class="px-2 py-1.5 text-left font-bold">Model</th>
                     <th class="px-2 py-1.5 text-right font-bold">Requests</th>
                     <th class="px-2 py-1.5 text-right font-bold">Tokens</th>
                   </tr>
                 </thead>
                 <tbody class="font-code text-text-muted">
-                  {#each topModels as row (row.modelId)}
+                  {#each topModels as row, index (row.modelId)}
                     <tr class="border-b border-border-subtle/50">
+                      <td class="px-2 py-1.5 text-[10px] text-text-subtle">{index + 1}</td>
                       <td class="max-w-[260px] truncate px-2 py-1.5 font-mono text-text-main" title={row.modelId}>{row.modelId}</td>
                       <td class="px-2 py-1.5 text-right tabular-nums">{fmtCount(row.requests)}</td>
                       <td class="px-2 py-1.5 text-right tabular-nums">{fmtTok(row.tokens)}</td>
@@ -633,6 +662,7 @@
                 <thead>
                   <tr class="border-b border-border-subtle font-code text-[9px] uppercase tracking-[0.08em] text-text-subtle">
                     <th class="px-2 py-1.5 text-left font-bold">Address</th>
+                    <th class="px-2 py-1.5 text-left font-bold">Client</th>
                     <th class="px-2 py-1.5 text-right font-bold">Requests</th>
                     <th class="px-2 py-1.5 text-right font-bold">Tokens</th>
                     <th class="px-2 py-1.5 text-right font-bold">Last seen</th>
@@ -642,6 +672,15 @@
                   {#each topIps as row (row.ip)}
                     <tr class="border-b border-border-subtle/50">
                       <td class="px-2 py-1.5 font-mono text-text-main">{row.ip}</td>
+                      <td class="px-2 py-1.5">
+                        <span
+                          class="inline-block max-w-full truncate rounded-full border border-border-subtle bg-surface-2 px-2 py-px font-code text-[9px] {row.clientType
+                            ? 'text-text-muted'
+                            : 'italic text-text-subtle'}"
+                        >
+                          {row.clientType || 'unknown'}
+                        </span>
+                      </td>
                       <td class="px-2 py-1.5 text-right tabular-nums">{fmtCount(row.requests)}</td>
                       <td class="px-2 py-1.5 text-right tabular-nums">{fmtTok(row.tokens)}</td>
                       <td class="px-2 py-1.5 text-right text-[10px]">{row.lastSeenAt ? timeAgoShort(row.lastSeenAt) : '—'}</td>

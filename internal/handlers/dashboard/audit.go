@@ -10,6 +10,7 @@ import (
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/middleware"
 )
 
 // Audit policy: every privileged mutation the dashboard accepts writes one
@@ -30,6 +31,15 @@ import (
 func auditActor(r *http.Request) string {
 	if auth.ValidCLIToken(r.Header.Get(cliTokenHeader)) {
 		return "cli"
+	}
+	// The dashboard group admits active API keys; without this branch their
+	// mutations were recorded as "local (login disabled)", the opposite of
+	// what happened.
+	if key := middleware.GetAuthenticatedApiKey(r); key != nil {
+		if key.Name != nil && *key.Name != "" {
+			return "api_key:" + *key.Name
+		}
+		return "api_key:" + key.ID
 	}
 	if claims := auth.SessionClaimSet(r); claims != nil {
 		if claims.Oidc {

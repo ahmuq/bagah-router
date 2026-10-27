@@ -635,6 +635,8 @@ type detailListItem struct {
 	// ReportedModel is the model name the upstream answered with, when its
 	// response named one; shown as "Reported by upstream" when it differs.
 	ReportedModel string `json:"reportedModel,omitempty"`
+	// PayloadStages is the capture bitmask the four stage icons render.
+	PayloadStages int64 `json:"payloadStages,omitempty"`
 }
 
 // HandleRequestDetails returns paged request detail objects for the Details tab.
@@ -658,8 +660,13 @@ func HandleRequestDetails(repo *db.Repo) http.HandlerFunc {
 		}
 
 		status := r.URL.Query().Get("status")
+		// ok/error are vocabulary buckets; a numeric value is an HTTP code
+		// filter (the requests table's status chips). Dropping the number here
+		// made every code chip silently list the unfiltered page.
 		if status != "ok" && status != "error" {
-			status = ""
+			if code, err := strconv.Atoi(status); err != nil || code <= 0 {
+				status = ""
+			}
 		}
 		sortKey := r.URL.Query().Get("sort")
 		direction := r.URL.Query().Get("dir")
@@ -754,6 +761,7 @@ func newDetailListItem(row db.RequestDetailListRow) detailListItem {
 		Capture:         row.Capture,
 		ReasoningEffort: row.ReasoningEffort,
 		ReportedModel:   row.ReportedModel,
+		PayloadStages:   row.PayloadStages,
 	}
 }
 

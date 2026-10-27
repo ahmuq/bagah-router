@@ -552,6 +552,14 @@
                     {active ? 'Active' : 'Paused'}
                   </span>
                 </div>
+                {#if k.shareLinkCode}
+                  <p
+                    class="mt-0.5 truncate font-code text-[9px] text-text-subtle"
+                    title={`Issued by share link ${k.shareLinkCode} from ${k.issuedClientIp || 'an unknown address'}`}
+                  >
+                    shared · {k.shareLinkCode.slice(0, 10)}…{k.issuedClientIp ? ` · from ${k.issuedClientIp}` : ''}
+                  </p>
+                {/if}
               </td>
 
               <td class="py-3 px-3">

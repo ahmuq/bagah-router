@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"net"
 	"strings"
 	"time"
 )
@@ -91,18 +92,28 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 	}
 
 	placeholders := make([]string, len(masks))
-	args := make([]any, 0, len(masks)+1)
+	args := make([]any, 0, len(masks))
 	for i, m := range masks {
 		placeholders[i] = "?"
 		args = append(args, m)
 	}
-	args = append(args, now.Add(-30*24*time.Hour).UTC().Format(time.RFC3339))
 
+	// Windows are UTC, the clock the limiter acts on — computing the day floor
+	// from a local date and stamping it UTC shifted "today" by the host offset,
+	// so the bar and the enforced window disagreed by up to a timezone.
+	//
+	// No floor on the read: Totals.TotalTokens feeds the Lifetime row against
+	// the key's tokenQuota, which is enforced over the whole ledger. A 30-day
+	// floor made the bar drop headroom that the gate would not grant.
+	// The client address comes from meta: usageHistory has no clientIp column
+	// (reading one failed the prepared statement and 500'd the endpoint).
 	rows, err := r.db.Query(
-		`SELECT timestamp, status, COALESCE(model, ''), COALESCE(clientIp, ''),
+		`SELECT timestamp, status, COALESCE(model, ''),
+		        CASE WHEN json_valid(meta) THEN COALESCE(json_extract(meta, '$.clientIp'), '') ELSE '' END,
+		        CASE WHEN json_valid(meta) THEN COALESCE(json_extract(meta, '$.userAgent'), '') ELSE '' END,
 		        promptTokens, completionTokens
 		 FROM usageHistory
-		 WHERE clientKey IN (`+strings.Join(placeholders, ",")+`) AND timestamp >= ?
+		 WHERE clientKey IN (`+strings.Join(placeholders, ",")+`)
 		 ORDER BY timestamp ASC`,
 		args...,
 	)
@@ -111,6 +122,7 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 	}
 	defer rows.Close()
 
+	now = now.UTC()
 	lastHourFloor := now.Add(-time.Hour)
 	todayFloor := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	monthFloor := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -119,12 +131,13 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 	hourBuckets := map[string]*ShareFamilyHourPoint{}
 	modelRows := map[string]*ShareFamilyModelRow{}
 	ipRows := map[string]*ShareFamilyClientIpRow{}
+	ipAgents := map[string]map[string]int{}
 	activeIPs := map[string]bool{}
 
 	for rows.Next() {
-		var ts, status, model, ip string
+		var ts, status, model, ip, userAgent string
 		var prompt, completion int64
-		if err := rows.Scan(&ts, &status, &model, &ip, &prompt, &completion); err != nil {
+		if err := rows.Scan(&ts, &status, &model, &ip, &userAgent, &prompt, &completion); err != nil {
 			return nil, fmt.Errorf("share family stats: scan: %w", err)
 		}
 		rowTime, err := time.Parse(time.RFC3339, ts)
@@ -171,6 +184,7 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 		mr.Requests++
 		mr.Tokens += tokens
 
+		ip = maskShareClientIP(ip)
 		if ip != "" {
 			ir, ok := ipRows[ip]
 			if !ok {
@@ -186,7 +200,16 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 			if rowTime.After(dayAgoFloor) {
 				activeIPs[ip] = true
 			}
+			if label := shareClientType(userAgent); label != "" {
+				if ipAgents[ip] == nil {
+					ipAgents[ip] = map[string]int{}
+				}
+				ipAgents[ip][label]++
+			}
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("share family stats: %w", err)
 	}
 	stats.Recipients.Active = len(activeIPs)
 
@@ -194,7 +217,18 @@ func (r *Repo) ShareFamilyStats(masks []string, now time.Time) (*ShareFamilyStat
 	for _, mr := range modelRows {
 		stats.Models = append(stats.Models, *mr)
 	}
-	for _, ir := range ipRows {
+	for ip, ir := range ipRows {
+		// The agent badge: the most frequent label seen from that address,
+		// "unknown" when the lane recorded no User-Agent. Mirrors the
+		// reference's Client column.
+		best, bestCount := "unknown", 0
+		for label, count := range ipAgents[ip] {
+			if count > bestCount {
+				best, bestCount = label, count
+			}
+		}
+		label := best
+		ir.ClientType = &label
 		stats.ClientIps = append(stats.ClientIps, *ir)
 	}
 	return stats, nil
@@ -215,4 +249,62 @@ func normalizeHourStrip(buckets map[string]*ShareFamilyHourPoint, now time.Time)
 		}
 	}
 	return out
+}
+
+// maskShareClientIP truncates an address exactly like the reference's
+// maskClientIp: IPv4 keeps the first three octets ("203.0.113.xxx"), IPv6 the
+// first four hextets, and an IPv4-mapped address keeps its prefix with the
+// embedded tail masked. The public share page is outside the tenant — a full
+// recipient address there is someone else's PII.
+func maskShareClientIP(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	// IPv4-mapped IPv6 keeps the visible prefix, masking only the tail.
+	if i := strings.LastIndex(trimmed, ":"); i >= 0 {
+		tail := trimmed[i+1:]
+		if octets := strings.Split(tail, "."); len(octets) == 4 {
+			return trimmed[:i+1] + strings.Join(octets[:3], ".") + ".xxx"
+		}
+	}
+	if ip := net.ParseIP(trimmed); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			return fmt.Sprintf("%d.%d.%d.xxx", v4[0], v4[1], v4[2])
+		}
+		parts := strings.Split(ip.String(), ":")
+		if len(parts) >= 4 {
+			return strings.Join(parts[:4], ":") + ":xxxx"
+		}
+		return "xxxx"
+	}
+	return "***"
+}
+
+// shareClientType folds a User-Agent into the short agent badge the reference
+// renders next to an address: the product token when it is one this gateway
+// knows, otherwise the leading word, capped so a long UA cannot stretch the
+// column.
+func shareClientType(ua string) string {
+	if ua == "" {
+		return ""
+	}
+	lower := strings.ToLower(ua)
+	for _, known := range []string{"codex", "claude", "opencode", "kilo", "cursor", "droid", "gemini", "goose", "cline", "windsurf", "roo"} {
+		if strings.Contains(lower, known) {
+			return known
+		}
+	}
+	first := ua
+	if i := strings.IndexAny(first, "/ "); i > 0 {
+		first = first[:i]
+	}
+	first = strings.TrimSpace(first)
+	if first == "" {
+		return "unknown"
+	}
+	if len(first) > 24 {
+		first = first[:24]
+	}
+	return first
 }

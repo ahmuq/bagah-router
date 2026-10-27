@@ -1,7 +1,7 @@
 import { PROVIDER_CATALOG } from '../../lib/providers'
 
 export type MainTab = 'overview' | 'details'
-export type PeriodPreset = 'today' | '24h' | '7d' | '30d' | '60d' | 'all'
+export type PeriodPreset = '1h' | '6h' | '12h' | 'today' | '24h' | '7d' | '30d' | '60d' | 'all'
 // A custom entry is "<n>d" or "<n>h"; the server parses both, so the selector is
 // not limited to the presets below.
 export type Period = PeriodPreset | (string & {})
@@ -92,6 +92,9 @@ export interface RequestDetailItem {
   payloadState?: string
   /** The model name the upstream's own response claimed, when present. */
   reportedModel?: string
+  /** Capture bitmask carried by the list (1 request, 2 provider request,
+   * 4 provider response, 8 client response) — the stage icons' source. */
+  payloadStages?: number
   /** Payload capture summary: state, kept stage bitmask, expiry and signals. */
   payload?: {
     state?: string
@@ -104,6 +107,8 @@ export interface RequestDetailItem {
   latency?: {
     total?: number
     ttft?: number
+    /** Gateway-side time before the first upstream dispatch. */
+    resolve?: number
   }
   tokens?: {
     prompt_tokens?: number
@@ -157,12 +162,17 @@ export interface StatsData {
      * the rows that recorded it. */
     avgResolveMs?: number
     resolveSamples?: number
+    /** Mean total completion time; the Usage card headline quotes it. */
+    avgDurationMs?: number
   }
   /** ok/error counts for the window, from the stored status vocabulary. */
   statusCounts?: Record<string, number>
 }
 
 export const PERIODS: { value: PeriodPreset; label: string }[] = [
+  { value: '1h', label: 'Last hour' },
+  { value: '6h', label: 'Last 6 hours' },
+  { value: '12h', label: 'Last 12 hours' },
   { value: 'today', label: 'Today' },
   { value: '24h', label: 'Last 24 hours' },
   { value: '7d', label: 'Last 7 days' },

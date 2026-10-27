@@ -41,9 +41,9 @@ func TestApiKeyWindowQuotas(t *testing.T) {
 		}
 	}
 	mask := handlerutil.MaskAPIKey(row.Key)
-	ledger(now.Format(time.RFC3339), "", mask, 100, 20)      // today, matched form
-	ledger(now.Format(time.RFC3339), row.Key, "", 30, 0)     // today, legacy full-key spelling
-	ledger("2026-01-01T00:00:00Z", "", mask, 5000, 0)        // before any window
+	ledger(now.Format(time.RFC3339), "", mask, 100, 20)  // today, matched form
+	ledger(now.Format(time.RFC3339), row.Key, "", 30, 0) // today, legacy full-key spelling
+	ledger("2026-01-01T00:00:00Z", "", mask, 5000, 0)    // before any window
 
 	t.Run("windows count only their span", func(t *testing.T) {
 		for _, tt := range []struct {

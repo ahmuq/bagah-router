@@ -184,7 +184,6 @@ func (h *DashboardHandler) HandleUpdateProxyPool(w http.ResponseWriter, r *http.
 	}
 
 	if err := h.Repo.UpdateProxyPool(id, updates); err != nil {
-		h.recordAudit(r, "network_pool.updated", id, nil)
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -211,7 +210,6 @@ func (h *DashboardHandler) HandleDeleteProxyPool(w http.ResponseWriter, r *http.
 	}
 
 	if err := h.Repo.DeleteProxyPool(id); err != nil {
-		h.recordAudit(r, "network_pool.deleted", id, nil)
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

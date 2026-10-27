@@ -79,6 +79,36 @@ func TestAdminAuditCursorPagination(t *testing.T) {
 		}
 	})
 
+	t.Run("action filter is a prefix match", func(t *testing.T) {
+		// The audit page's placeholder suggests "api_key."; an exact predicate
+		// answered zero rows for it.
+		page, err := repo.ListAdminAuditLogs(t.Context(), 50, "", "api_key.", "")
+		if err != nil {
+			t.Fatalf("prefix list: %v", err)
+		}
+		if len(page.Entries) == 0 {
+			t.Fatalf("prefix filter returned none, want the api_key.* rows")
+		}
+		for _, e := range page.Entries {
+			if len(e.Action) < len("api_key.") || e.Action[:len("api_key.")] != "api_key." {
+				t.Fatalf("row action %q does not match the prefix", e.Action)
+			}
+		}
+	})
+
+	t.Run("actor filter isolates one actor", func(t *testing.T) {
+		if err := repo.InsertAdminAudit(&AdminAuditLog{Actor: "someone-else", Action: "api_key.created"}); err != nil {
+			t.Fatalf("insert other actor: %v", err)
+		}
+		page, err := repo.ListAdminAuditLogs(t.Context(), 20, "", "", "someone-else")
+		if err != nil {
+			t.Fatalf("list by actor: %v", err)
+		}
+		if len(page.Entries) != 1 || page.Entries[0].Actor != "someone-else" {
+			t.Fatalf("actor page = %+v, want exactly the other-actor row", page.Entries)
+		}
+	})
+
 	t.Run("empty action is rejectable", func(t *testing.T) {
 		if err := repo.InsertAdminAudit(&AdminAuditLog{Actor: "tester"}); err == nil {
 			t.Fatalf("insert with empty action must fail")

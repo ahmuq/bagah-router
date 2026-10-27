@@ -189,9 +189,9 @@ func (h *ChatHandler) LogFailure(
 	// chips and its request total described a gateway that never failed.
 	tokensJSON, _ := json.Marshal(tokens)
 	failureMeta := fmt.Sprintf(
-		`{"provider":%q,"model":%q,"connectionId":%q,"clientIp":%q,"httpStatus":%d,"stream":%t,"capture":%d}`,
+		`{"provider":%q,"model":%q,"connectionId":%q,"clientIp":%q,"userAgent":%q,"httpStatus":%d,"stream":%t,"capture":%d}`,
 		info.Provider, info.Model, info.ConnectionID, middleware.ClientIPFromContext(ctx),
-		statusCode, failureStream, failureCapture,
+		handlerutil.ClientUserAgentFromContext(ctx), statusCode, failureStream, failureCapture,
 	)
 	if err := h.Repo.InsertUsageHistory(
 		info.Provider, info.Model, info.ConnectionID, maskAPIKey(info.APIKey), info.Endpoint,
@@ -332,8 +332,9 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	stream := requestIsStreaming(requestBody)
 	capture := captureStages(extractRequestMessages(requestBody), respContent)
 	metaJSON := fmt.Sprintf(
-		`{"provider":%q,"model":%q,"connectionId":%q,"clientIp":%q,"httpStatus":%d,"stream":%t,"capture":%d}`,
-		info.Provider, info.Model, info.ConnectionID, clientIP, http.StatusOK, stream, capture,
+		`{"provider":%q,"model":%q,"connectionId":%q,"clientIp":%q,"userAgent":%q,"httpStatus":%d,"stream":%t,"capture":%d}`,
+		info.Provider, info.Model, info.ConnectionID, clientIP,
+		handlerutil.ClientUserAgentFromContext(ctx), http.StatusOK, stream, capture,
 	)
 
 	usageKVs := []any{

@@ -232,15 +232,23 @@ func FromContext(ctx context.Context) *Holder {
 // body stages; metadata arms the provider-request stage alone.
 func NewHolder(cfg Config) *Holder {
 	maxBytes := clampCaptureBytes(cfg.Depth.MaxBytes())
+	// The depth contract is a COMBINED per-request budget. Per-stage buffers
+	// each sized at the full budget let one request hold 4× the cap in memory
+	// before Build trims it; stage caps share the budget instead (any unused
+	// share simply goes unused), keeping the promise without a second copy.
+	stageCap := maxBytes / 4
+	if stageCap < 16<<10 {
+		stageCap = 16 << 10
+	}
 	h := &Holder{Cfg: cfg, MaxBytes: maxBytes}
 	switch cfg.Mode {
 	case ModeFull:
-		h.request = newBounded(maxBytes)
-		h.providerRequest = newBounded(maxBytes)
-		h.providerResponse = newBounded(maxBytes)
-		h.clientResponse = newBounded(maxBytes)
+		h.request = newBounded(stageCap)
+		h.providerRequest = newBounded(stageCap)
+		h.providerResponse = newBounded(stageCap)
+		h.clientResponse = newBounded(stageCap)
 	case ModeMetadata:
-		h.providerRequest = newBounded(maxBytes)
+		h.providerRequest = newBounded(stageCap)
 	}
 	return h
 }
@@ -299,13 +307,20 @@ func (h *Holder) ResetStages() {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.providerResponse = nil
-	h.clientResponse = nil
-	// The provider request stage is rewritten per attempt too — a different
-	// account can dispatch a different body (pinned model, per-key
-	// overrides) — so it starts over.
+	stageCap := h.MaxBytes / 4
+	if stageCap < 16<<10 {
+		stageCap = 16 << 10
+	}
+	// Every forwarding stage starts over per attempt — including the
+	// response stages, which used to be set to nil and never re-armed: Add on
+	// a nil buffer is a no-op, so the successful attempt's response (and the
+	// failure rows' upstream body) were silently dropped.
 	if h.Cfg.Mode == ModeFull {
-		h.providerRequest = newBounded(h.MaxBytes)
+		h.providerRequest = newBounded(stageCap)
+		h.providerResponse = newBounded(stageCap)
+		h.clientResponse = newBounded(stageCap)
+	} else if h.Cfg.Mode == ModeMetadata {
+		h.providerRequest = newBounded(stageCap)
 	}
 }
 

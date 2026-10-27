@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -173,5 +174,51 @@ func TestDailyChartBucketsAll(t *testing.T) {
 	buckets := dailyChartBuckets(repo, now, 0)
 	if len(buckets) < 2 {
 		t.Fatalf("all-period must cover both seeded days, got %d buckets", len(buckets))
+	}
+}
+
+// TestHandleUsageChart_RequestsAndCachedMetrics pins the traffic card's new
+// series: every bucket reports its request count and its cached tokens, and
+// cached tokens come from the tokens JSON — usageHistory has no cached column,
+// and reading one the table lacks returned empty buckets for every hourly
+// window while the stats cards kept showing traffic.
+func TestHandleUsageChart_RequestsAndCachedMetrics(t *testing.T) {
+	path := t.TempDir() + "/chart-metrics.sqlite"
+	conn, err := db.OpenDatabase(path)
+	if err != nil {
+		t.Fatalf("OpenDatabase: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if err := db.EnsureCoreSchema(conn); err != nil {
+		t.Fatalf("ensure schema: %v", err)
+	}
+	repo := db.NewRepo(conn)
+	if err := repo.InsertUsageHistory("openai", "gpt-5", "conn-1", "sk-1", "/v1/chat/completions",
+		100, 50, 0.5, "ok", 150, "{}", `{"cached_tokens":42}`); err != nil {
+		t.Fatalf("seed usageHistory: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/usage/chart?period=24h", nil)
+	HandleUsageChart(repo).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("chart status = %d", rec.Code)
+	}
+	var buckets []struct {
+		Tokens   int64 `json:"tokens"`
+		Requests int64 `json:"requests"`
+		Cached   int64 `json:"cached"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &buckets); err != nil {
+		t.Fatalf("decode buckets: %v", err)
+	}
+	var tokens, requests, cached int64
+	for _, b := range buckets {
+		tokens += b.Tokens
+		requests += b.Requests
+		cached += b.Cached
+	}
+	if tokens != 150 || requests != 1 || cached != 42 {
+		t.Fatalf("chart totals = %d tokens / %d requests / %d cached, want 150/1/42", tokens, requests, cached)
 	}
 }

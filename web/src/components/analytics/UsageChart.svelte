@@ -14,7 +14,7 @@
      * Which stack the chart draws. Owned by the parent because the switch that
      * picks it sits in the panel header, and the header label describes it.
      */
-    viewMode?: 'tokens' | 'costs'
+    viewMode?: 'tokens' | 'requests' | 'cached' | 'costs'
     /** Whether the buckets are hourly — the same fact the header label needs. */
     hourly?: boolean
   }
@@ -23,6 +23,9 @@
     label: string
     tokens: number
     cost: number
+    // The same two counts the reference's Requests / Cached pills plot.
+    requests?: number
+    cached?: number
     byModel: Record<string, number>
   }
 
@@ -91,6 +94,30 @@
     }
   })
 
+  // bucketValue reads the active metric's series. The family split only
+  // exists for tokens, so every other mode draws the single total area and the
+  // tooltip skips the per-family rows.
+  function bucketValue(b: ChartBucket): number {
+    switch (viewMode) {
+      case 'requests':
+        return b.requests ?? 0
+      case 'cached':
+        return b.cached ?? 0
+      case 'costs':
+        return b.cost ?? 0
+      default:
+        return b.tokens ?? 0
+    }
+  }
+
+  const metricLabel = $derived(
+    viewMode === 'requests' ? 'requests' : viewMode === 'cached' ? 'cached tokens' : viewMode === 'costs' ? 'est. cost' : 'tokens'
+  )
+
+  function fmtMetric(v: number): string {
+    return viewMode === 'costs' ? `~${costIn(v)}` : fmtTokens(v)
+  }
+
   // Rank families by period total, keep the top six and fold the tail into
   // "other" so the legend stays bounded.
   const families = $derived.by((): Series[] => {
@@ -108,10 +135,16 @@
       total,
     }))
     if (tail.length > 0) {
-      series.push({
-        family: 'other',
-        total: tail.reduce((sum, [, t]) => sum + t, 0),
-      })
+      const tailSum = tail.reduce((sum, [, t]) => sum + t, 0)
+      // The backend already folds its long tail into a family literally named
+      // "other"; pushing a second "other" gave the keyed legend two identical
+      // keys and crashed the tooltip. Merge into the existing series instead.
+      const existing = series.find((entry) => entry.family === 'other')
+      if (existing) {
+        existing.total += tailSum
+      } else {
+        series.push({ family: 'other', total: tailSum })
+      }
     }
     return series
   })
@@ -123,7 +156,8 @@
     buckets.map((b) => {
       const values = families.map((s) =>
         s.family === 'other'
-          ? Object.entries(b.byModel || {})
+          ? (b.byModel?.['other'] || 0) +
+            Object.entries(b.byModel || {})
               .filter(([family]) => !keptFamilies.includes(family))
               .reduce((sum, [, t]) => sum + (t || 0), 0)
           : b.byModel?.[s.family] || 0
@@ -134,7 +168,7 @@
         acc += v
         cumulative.push(acc)
       }
-      return { bucket: b, cumulative, total: acc }
+      return { bucket: b, cumulative, total: bucketValue(b) }
     })
   )
 
@@ -233,7 +267,7 @@
         {#each stack as _point, i}
           <rect
             tabindex={i === focusedPoint ? 0 : -1}
-            aria-label="{stack[i].bucket.label}: {fmtTokens(stack[i].bucket.tokens)} tokens"
+            aria-label="{stack[i].bucket.label}: {fmtMetric(stack[i].total)} {metricLabel}"
             x={xAt(i) - step / 2}
             y="0"
             width={step}
@@ -272,14 +306,16 @@
         >
           <div class="font-semibold text-text-muted">{stack[hovered].bucket.label}</div>
           <div class="mt-1 flex items-center justify-between gap-3">
-            <span>Tokens</span>
-            <span class="font-mono font-bold">{fmtTokens(stack[hovered].bucket.tokens)}</span>
+            <span class="capitalize">{metricLabel}</span>
+            <span class="font-mono font-bold">{fmtMetric(stack[hovered].total)}</span>
           </div>
-          <div class="flex items-center justify-between gap-3 text-warning">
-            <span>Est. cost</span>
-            <span class="font-mono font-bold">~{costIn(stack[hovered].bucket.cost ?? 0)}</span>
-          </div>
-          {#each families as s, band (s.family)}
+          {#if viewMode === 'tokens'}
+            <div class="flex items-center justify-between gap-3 text-warning">
+              <span>Est. cost</span>
+              <span class="font-mono font-bold">~{costIn(stack[hovered].bucket.cost ?? 0)}</span>
+            </div>
+          {/if}
+          {#each viewMode === 'tokens' ? families : [] as s, band (s.family)}
             {@const value = stack[hovered].cumulative[band] - (band > 0 ? stack[hovered].cumulative[band - 1] : 0)}
             {#if value > 0}
               <div class="flex items-center justify-between gap-3">
@@ -293,8 +329,8 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text-muted pt-2 border-t border-border-subtle">
-      <span class="font-mono">Peak {fmtTokens(maxTotal)}</span>
-      <span class="ml-auto font-mono">{fmtTokens(stack.reduce((sum, s) => sum + s.total, 0))} total</span>
+      <span class="font-mono">Peak {fmtMetric(maxTotal)}</span>
+      <span class="ml-auto font-mono">{fmtMetric(stack.reduce((sum, s) => sum + s.total, 0))} total</span>
     </div>
 
     <div class="flex justify-between text-[10px] text-text-subtle">

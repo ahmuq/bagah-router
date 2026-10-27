@@ -52,12 +52,16 @@
   // The trend's metric switch lives in the panel header, and the header label
   // describes the active metric — so both the mode and the hourly fact the
   // label repeats are owned here (UsageChart reports the bucket shape back).
-  let trendMode = $state<'tokens' | 'costs'>('tokens')
+  let trendMode = $state<'tokens' | 'requests' | 'cached' | 'costs'>('tokens')
   let trendHourly = $state(false)
   const trendLabel = $derived(
     trendMode === 'costs'
       ? `Estimated cost per ${trendHourly ? 'hour' : 'day'}`
-      : `Tokens per ${trendHourly ? 'hour' : 'day'}`
+      : trendMode === 'requests'
+        ? `Requests per ${trendHourly ? 'hour' : 'day'}`
+        : trendMode === 'cached'
+          ? `Cached tokens per ${trendHourly ? 'hour' : 'day'}`
+          : `Tokens per ${trendHourly ? 'hour' : 'day'}`
   )
   // The card headline names the window and then the buckets, so a reader never
   // has to remember which period the chart was fetched for.
@@ -242,7 +246,15 @@
         let buffer = ''
         while (!isCancelled) {
           const { done, value } = await reader.read()
-          if (done) break
+          if (done) {
+            // A clean end of stream is still a disconnect: leaving the pill
+            // green would keep announcing live numbers that stopped updating.
+            usageStreamLive = false
+            if (!isCancelled) {
+              reconnectTimeout = setTimeout(connectStream, 3000)
+            }
+            break
+          }
 
           buffer += decoder.decode(value, { stream: true })
           const lines = buffer.split('\n')
@@ -368,7 +380,7 @@
     <!-- The panels of this section, in the arrangement Settings holds. -->
     {#each usageBlocks('overview') as block (block.key)}
       {#if block.key === 'overview.kpi'}
-        <SummaryKpiCards {stats} {period} busy={isFetching} />
+        <SummaryKpiCards {stats} {period} busy={isFetching} inFlight={inFlight ?? undefined} />
       {:else if block.key === 'overview.recent'}
         {@render requestsTable(true)}
       {:else if block.key === 'overview.breakdown+overview.trend'}
@@ -416,26 +428,24 @@
           role="group"
           aria-label="Chart metric"
         >
-          <button
-            type="button"
-            onclick={() => (trendMode = 'tokens')}
-            class="cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-semibold transition-colors {trendMode ===
-            'tokens'
-              ? 'bg-accent text-accent-fg'
-              : 'text-text-muted hover:text-text-main'}"
-          >
-            Tokens
-          </button>
-          <button
-            type="button"
-            onclick={() => (trendMode = 'costs')}
-            class="cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-semibold transition-colors {trendMode ===
-            'costs'
-              ? 'bg-accent text-accent-fg'
-              : 'text-text-muted hover:text-text-main'}"
-          >
-            Costs
-          </button>
+          {#each [
+            { value: 'requests', label: 'Requests' },
+            { value: 'tokens', label: 'Tokens' },
+            { value: 'cached', label: 'Cached' },
+            { value: 'costs', label: 'Costs' },
+          ] as metric (metric.value)}
+            <button
+              type="button"
+              onclick={() => (trendMode = metric.value as typeof trendMode)}
+              aria-pressed={trendMode === metric.value}
+              class="cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-semibold transition-colors {trendMode ===
+              metric.value
+                ? 'bg-accent text-accent-fg'
+                : 'text-text-muted hover:text-text-main'}"
+            >
+              {metric.label}
+            </button>
+          {/each}
         </div>
         {@render panelToggle(usageTrendOpen, 'Traffic', () => (usageTrendOpen = !usageTrendOpen))}
       </div>

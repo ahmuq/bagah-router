@@ -10,7 +10,15 @@
     stats = {},
     period = '7d',
     busy = false,
-  }: { stats?: StatsData; period?: Period; busy?: boolean } = $props()
+    inFlight,
+  }: {
+    stats?: StatsData
+    period?: Period
+    busy?: boolean
+    /** Live in-flight totals, so the Requests tile says what is happening now
+     * instead of only what this window recorded. */
+    inFlight?: { count?: number; ips?: string[] }
+  } = $props()
 
   const requests = $derived(stats.totalRequests ?? 0)
   const promptTokens = $derived(stats.totalPromptTokens ?? 0)
@@ -25,11 +33,32 @@
   // The card's headline repeats what the window and the totals mean together,
   // so the numbers below never need a reader to remember which period they were
   // fetched for.
+  function fmtDuration(ms: number): string {
+    if (!Number.isFinite(ms) || ms <= 0) return '—'
+    return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
+  }
+
+  // The headline repeats what the window and the totals mean together — window,
+  // calls, tokens, average completion time — so the tiles below never need a
+  // reader to remember which period they were fetched for.
   const headline = $derived(
-    [periodLabel(period), `${fmtTokens(requests)} requests`, busy ? 'updating…' : '']
+    [
+      periodLabel(period),
+      `${fmtTokens(requests)} calls`,
+      `${fmtTokens((stats.totalPromptTokens ?? 0) + (stats.totalCompletionTokens ?? 0))} tokens`,
+      stats.latency?.avgDurationMs ? `avg ${fmtDuration(stats.latency.avgDurationMs)}` : '',
+      busy ? 'updating…' : '',
+    ]
       .filter(Boolean)
       .join(' · ')
   )
+
+  const requestsDetail = $derived.by(() => {
+    const count = inFlight?.count ?? 0
+    const ips = inFlight?.ips?.length ?? 0
+    if (count <= 0) return 'Gateway calls in this window'
+    return `${fmtTokens(count)} in flight from ${ips} IP${ips === 1 ? '' : 's'}`
+  })
 </script>
 
 <Card title="Usage" subtitle={headline} padding="md" class="min-w-0">
@@ -41,7 +70,7 @@
     <StatCard
       label="Requests"
       value={fmtTokens(requests)}
-      detail="Gateway calls in this window"
+      detail={requestsDetail}
       title={String(requests)}
     />
     <StatCard

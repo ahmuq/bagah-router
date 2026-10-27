@@ -29,6 +29,8 @@
   import QuotaTrackerView from './components/QuotaTrackerView.svelte'
   import SkillsView from './components/SkillsView.svelte'
   import SettingsView from './components/SettingsView.svelte'
+  import AppearanceView from './components/AppearanceView.svelte'
+  import ShareLinksView from './components/ShareLinksView.svelte'
   import SecurityPanel from './components/security/SecurityPanel.svelte'
   import PlansView from './components/plans/PlansView.svelte'
   import Sidebar from './components/Sidebar.svelte'
@@ -618,6 +620,10 @@
               <TerminalView />
             {:else if activeTab === 'settings'}
               <ProfileSettingsView {settings} onRefresh={loadData} />
+            {:else if activeTab === 'appearance'}
+              <AppearanceView />
+            {:else if activeTab === 'share-links'}
+              <ShareLinksView />
             {:else if activeTab === 'security'}
               <SecurityPanel />
             {:else if activeTab === 'plans'}

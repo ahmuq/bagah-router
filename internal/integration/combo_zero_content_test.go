@@ -60,16 +60,38 @@ func TestComboFallsBackOnZeroContentResponse(t *testing.T) {
 		t.Error("conn-zero should not have modelLock set")
 	}
 
-	// Verify usage accounting (FR6/T4): discarded zero-content attempt must not produce a success usage row.
+	// Verify usage accounting (FR6/T4): the discarded zero-content attempt is
+	// visible in the window but carries no spend, and exactly the served turn
+	// is the one billed. Counting rows alone would miss a mis-billed failure;
+	// summing tokens is what billing and the quota engine actually read.
 	rows, err := env.Repo.GetRecentUsageHistory(10)
 	if err != nil {
 		t.Fatalf("read usage history: %v", err)
 	}
-	if len(rows) != 1 {
-		t.Fatalf("usageHistory rows = %d, want exactly 1 for the served turn", len(rows))
+	if len(rows) != 2 {
+		t.Fatalf("usageHistory rows = %d, want 2 (one failed attempt, one served turn)", len(rows))
 	}
-	if rows[0].Provider != "groq" || rows[0].ConnectionID != "conn-working" {
-		t.Errorf("usageHistory row billed provider %q / conn %q, want groq / conn-working", rows[0].Provider, rows[0].ConnectionID)
+	var successRows, errorRows, successTokens int
+	for _, row := range rows {
+		switch row.Status {
+		case "success", "ok", "":
+			successRows++
+			successTokens += int(row.PromptTokens + row.CompletionTokens)
+			if row.Provider != "groq" || row.ConnectionID != "conn-working" {
+				t.Errorf("served turn billed provider %q / conn %q, want groq / conn-working", row.Provider, row.ConnectionID)
+			}
+		default:
+			errorRows++
+			if row.PromptTokens != 0 || row.CompletionTokens != 0 {
+				t.Errorf("failed attempt billed %d/%d tokens, want 0/0", row.PromptTokens, row.CompletionTokens)
+			}
+		}
+	}
+	if successRows != 1 || errorRows != 1 {
+		t.Fatalf("usageHistory split = %d success / %d error, want exactly 1/1", successRows, errorRows)
+	}
+	if successTokens == 0 {
+		t.Errorf("served turn recorded no tokens")
 	}
 }
 

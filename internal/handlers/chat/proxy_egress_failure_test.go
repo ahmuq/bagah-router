@@ -105,18 +105,35 @@ func TestProxyFailClosed_RecordsDiagnosticWithoutUsage(t *testing.T) {
 				t.Errorf("message %q does not mention %q", wire.Error.Message, tt.wantMsg)
 			}
 
-			var usageRows, detailRows int
-			if err := database.QueryRow(`SELECT COUNT(*) FROM usageHistory`).Scan(&usageRows); err != nil {
-				t.Fatalf("count usageHistory: %v", err)
-			}
+			var detailRows int
 			if err := database.QueryRow(`SELECT COUNT(*) FROM requestDetails WHERE status = 'error'`).Scan(&detailRows); err != nil {
 				t.Fatalf("count requestDetails: %v", err)
 			}
 			if detailRows != 1 {
 				t.Fatalf("requestDetails error rows = %d, want 1: a refusal the dashboard cannot show is a silent failure", detailRows)
 			}
-			if usageRows != 0 {
-				t.Errorf("usageHistory rows = %d, want 0: a refusal serves no tokens", usageRows)
+			// The ledger keeps the refusal visible to the status chips and the
+			// request total, but a refusal serves no tokens — so the row must
+			// be status "error" with a zero spend. Counting rows alone would
+			// re-litigate a contract this gateway chose deliberately: failed
+			// requests ARE recorded, they are just never billed.
+			var usageRows int
+			if err := database.QueryRow(`SELECT COUNT(*) FROM usageHistory`).Scan(&usageRows); err != nil {
+				t.Fatalf("count usageHistory: %v", err)
+			}
+			if usageRows != 1 {
+				t.Fatalf("usageHistory rows = %d, want 1: the refusal belongs in the window's request count", usageRows)
+			}
+			var billableTokens int64
+			var billableStatus string
+			if err := database.QueryRow(`SELECT COALESCE(promptTokens,0)+COALESCE(completionTokens,0), status FROM usageHistory LIMIT 1`).Scan(&billableTokens, &billableStatus); err != nil {
+				t.Fatalf("read ledger row: %v", err)
+			}
+			if billableStatus != "error" {
+				t.Errorf("ledger status = %q, want error", billableStatus)
+			}
+			if billableTokens != 0 {
+				t.Errorf("ledger tokens = %d, want 0: a refusal is not billed", billableTokens)
 			}
 
 			var raw string

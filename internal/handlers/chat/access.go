@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 )
 
@@ -427,6 +428,71 @@ func (h *ChatHandler) filterModelsByAccess(key *models.APIKey, data []ModelInfoO
 		}
 	}
 	return out, nil
+}
+
+// aliasModelEntries adds the public alias names a restricted key may call to
+// its /v1/models listing. Share links rename models ("bansos/…") to keep the
+// provider path private, and a client that lists models on startup — every
+// SDK and CLI does — must see the names it is allowed to request; a listing
+// without them sends the client hunting for models that do not exist.
+//
+// The allowlist decides, patterns included: a key allowed "bansos/*" is
+// allowed to call every alias in that namespace, so its listing shows them —
+// a listing that hides a callable name sends clients hunting for models the
+// gateway would accept. Aliases outside the permitted set are never shown.
+func (h *ChatHandler) aliasModelEntries(key *models.APIKey, existing []ModelInfoObject) []ModelInfoObject {
+	if h.Repo == nil || key == nil {
+		return nil
+	}
+	patterns, err := h.effectiveAllowedModels(key)
+	if err != nil || len(patterns) == 0 {
+		return nil
+	}
+	aliases, err := h.Repo.GetModelAliases()
+	if err != nil || len(aliases) == 0 {
+		return nil
+	}
+	present := make(map[string]bool, len(existing))
+	for _, m := range existing {
+		present[m.ID] = true
+	}
+	var names []string
+	for alias := range aliases {
+		if present[alias] || !modelAllowed(patterns, alias) {
+			continue
+		}
+		names = append(names, alias)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	out := make([]ModelInfoObject, 0, len(names))
+	for _, alias := range names {
+		target := aliases[alias]
+		provider := ""
+		if i := strings.Index(target, "/"); i > 0 {
+			provider = target[:i]
+		}
+		caps := providers.GetCapabilitiesDetailForModel(provider, target)
+		ctxLen, maxOut := h.declaredTokenLimitsFor(provider, target)
+		if ctxLen == 0 {
+			ctxLen = caps.ContextWindow
+		}
+		if maxOut == 0 {
+			maxOut = caps.MaxOutput
+		}
+		ctxLen, maxOut = fillTokenLimitGaps(ctxLen, maxOut, target)
+		out = append(out, ModelInfoObject{
+			ID:                  alias,
+			Object:              "model",
+			OwnedBy:             provider,
+			Capabilities:        caps,
+			ContextLength:       &ctxLen,
+			MaxCompletionTokens: &maxOut,
+		})
+	}
+	return out
 }
 
 // modelEntryCandidates returns the id spellings a listing entry can be

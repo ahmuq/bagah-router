@@ -248,6 +248,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	// rewrites body: the Request panel shows what the client actually sent.
 	ctx := h.beginCapture(r.Context(), body)
 	ctx = withDispatchClock(ctx)
+	ctx = handlerutil.WithClientUserAgent(ctx, r.UserAgent())
 
 	var reqBody struct {
 		Model  string `json:"model"`
@@ -318,6 +319,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	workingBody["stream"] = reqBody.Stream
 	ctx = handlerutil.WithSessionID(ctx, handlerutil.ExtractSessionID(r))
+	ctx = handlerutil.WithClientUserAgent(ctx, r.UserAgent())
 	ctx = withProviderLimitState(ctx)
 	ctx = translator.WithRequestedModel(ctx, stripModelContextMarker(reqBody.Model))
 	// Record the dispatching key so the outbound guardrail tap can resolve the
@@ -578,11 +580,15 @@ func queryFlagEnabled(v string) bool {
 func (h *ChatHandler) HandleModels(w http.ResponseWriter, r *http.Request) {
 	mode := modelsListModeFromQuery(r)
 	result := h.buildModelsListResult(r.Context(), mode)
-	visible, err := h.filterModelsByAccess(requestKey(r), result.Models)
+	key := requestKey(r)
+	visible, err := h.filterModelsByAccess(key, result.Models)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// Public alias names a restricted key may call: the recipient's SDK sees
+	// the same names the share page promised and the gateway accepts.
+	visible = append(visible, h.aliasModelEntries(key, visible)...)
 	modelsJSON, err := json.Marshal(visible)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to encode models")

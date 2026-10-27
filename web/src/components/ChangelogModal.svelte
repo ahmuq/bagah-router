@@ -77,7 +77,7 @@
       <div class="flex items-center justify-between px-6 py-4 border-b border-border-subtle shrink-0">
         <div class="flex items-center gap-2.5">
           <Icon name="history" size={22} class="text-primary" />
-          <h2 class="text-lg font-semibold text-text-main tracking-tight">Change Log</h2>
+          <h2 class="text-lg font-semibold text-text-main tracking-tight">Changelog</h2>
         </div>
         <div class="flex items-center gap-2">
           <a

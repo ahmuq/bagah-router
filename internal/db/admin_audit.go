@@ -105,7 +105,10 @@ func (r *Repo) ListAdminAuditLogs(ctx context.Context, limit int, cursor, action
 	var args []any
 	var conds []string
 	if action != "" {
-		conds = append(conds, `action = ?`)
+		// Prefix match: the filter's placeholder suggests "api_key.", and an
+		// exact-match predicate answered zero rows for it — then the empty
+		// state claimed the trail itself was empty.
+		conds = append(conds, `action LIKE ? || '%'`)
 		args = append(args, action)
 	}
 	if actor != "" {
