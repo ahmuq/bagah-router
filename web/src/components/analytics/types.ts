@@ -43,6 +43,8 @@ export interface RecentRequestItem {
   cachedTokens?: number
   completionTokens?: number
   timestamp?: string
+  /** Optional aggregate the tracker attaches to some rows. */
+  tokens?: number
 }
 export interface ActiveRequestItem {
   model?: string
@@ -117,6 +119,17 @@ export interface StatsData {
   recentRequests?: RecentRequestItem[]
   errorProvider?: string
   pending?: unknown
+  /** Retained per-request timings for the window; the routing bar reads it. */
+  latency?: {
+    avgTtftMs?: number
+    p50Ms?: number
+    p95Ms?: number
+    p99Ms?: number
+    samples?: number
+    ttftSamples?: number
+  }
+  /** ok/error counts for the window, from the stored status vocabulary. */
+  statusCounts?: Record<string, number>
 }
 
 export const PERIODS: { value: PeriodPreset; label: string }[] = [

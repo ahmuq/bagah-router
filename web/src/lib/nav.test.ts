@@ -220,9 +220,11 @@ describe('sidebar arrangement', () => {
   })
 
   it('moves a row one place inside its own container', () => {
-    expect(moveNavEntry([], 'connections', -1).slice(0, 2)).toEqual(['connections', 'endpoint'])
+    // Overview was added ahead of Endpoint & Key, so a move resolves against
+    // that top row rather than against the first entry this test used to know.
+    expect(moveNavEntry([], 'connections', -1).slice(0, 2)).toEqual(['overview', 'connections'])
     // Past an end: unchanged, which is what a disabled arrow relies on.
-    expect(moveNavEntry([], 'endpoint', -1).slice(0, 2)).toEqual(['endpoint', 'connections'])
+    expect(moveNavEntry([], 'endpoint', -1).slice(0, 2)).toEqual(['endpoint', 'overview'])
   })
 
   it('keeps an accordion whole and its children in their own container', () => {

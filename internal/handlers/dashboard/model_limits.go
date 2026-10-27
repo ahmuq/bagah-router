@@ -69,14 +69,20 @@ func (h *DashboardHandler) HandleSetModelLimits(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	key := modelLimitsKey(payload.Provider, payload.Model)
+	// One model can be addressed three ways: the provider prefix a client
+	// routes with ("bd"), the node id the dashboard stores custom rows under,
+	// and the canonical alias. Save under all of them, or a correction made
+	// from one surface is invisible (or unclearable) from another.
+	keys := h.providerLimitKeys(payload.Provider)
 
 	if payload.ContextWindow == 0 && payload.MaxOutput == 0 {
-		if err := h.Repo.DeleteKV(modelLimitsScope, key); err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-			return
+		for _, key := range keys {
+			if err := h.Repo.DeleteKV(modelLimitsScope, modelLimitsKey(key, payload.Model)); err != nil {
+				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			providers.ClearModelLimitsOverride(key, payload.Model)
 		}
-		providers.ClearModelLimitsOverride(payload.Provider, payload.Model)
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "cleared": true})
 		return
 	}
@@ -86,11 +92,13 @@ func (h *DashboardHandler) HandleSetModelLimits(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to marshal limits")
 		return
 	}
-	if err := h.Repo.SetKV(modelLimitsScope, key, string(stored)); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
+	for _, key := range keys {
+		if err := h.Repo.SetKV(modelLimitsScope, modelLimitsKey(key, payload.Model), string(stored)); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		providers.SetModelLimitsOverride(key, payload.Model, payload.ContextWindow, payload.MaxOutput)
 	}
-	providers.SetModelLimitsOverride(payload.Provider, payload.Model, payload.ContextWindow, payload.MaxOutput)
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status":        "ok",
@@ -99,6 +107,35 @@ func (h *DashboardHandler) HandleSetModelLimits(w http.ResponseWriter, r *http.R
 		"contextWindow": payload.ContextWindow,
 		"maxOutput":     payload.MaxOutput,
 	})
+}
+
+// providerLimitKeys names one provider under every identity an override has to
+// answer to. The prefix is what a routed model string uses, the node id is what
+// the dashboard stores a compatible node's customs under, and the canonical
+// alias is what a capability lookup resolves to.
+func (h *DashboardHandler) providerLimitKeys(provider string) []string {
+	keys := []string{provider}
+	add := func(id string) {
+		if id == "" {
+			return
+		}
+		for _, existing := range keys {
+			if existing == id {
+				return
+			}
+		}
+		keys = append(keys, id)
+	}
+	if h.Repo != nil {
+		if node, _, err := h.Repo.GetProviderNodeByPrefix(provider); err == nil && node != nil {
+			add(node.ID)
+		}
+		if node, data, err := h.Repo.GetProviderNodeByID(provider); err == nil && node != nil && data != nil {
+			add(data.Prefix)
+		}
+	}
+	add(providers.ResolveAlias(provider))
+	return keys
 }
 
 // LoadModelLimits republishes the stored overrides at boot.

@@ -86,6 +86,16 @@
   }
 
   const routeMetaMap: Record<string, RouteMeta> = {
+    overview: {
+      title: 'Overview',
+      description: 'Gateway health, traffic and stored data',
+      icon: 'space_dashboard',
+    },
+    'model-lab': {
+      title: 'Model Lab',
+      description: 'One prompt through the gateway, against a routed model',
+      icon: 'science',
+    },
     endpoint: {
       title: 'Endpoint',
       description: 'API endpoint configuration',

@@ -31,6 +31,10 @@ export interface ModelRowView {
     free: boolean
     /** Uncensored / unrestricted — accepts prompts a filtered model refuses. */
     jailbreak: boolean
+    /** Declared ceilings, so a compatible-node row can show and edit them. */
+    contextWindow?: number
+    maxOutput?: number
+    limitsOverridden?: boolean
   }
   /** Non-empty means the model accepts a reasoning level. */
   thinkingLevels: string[]

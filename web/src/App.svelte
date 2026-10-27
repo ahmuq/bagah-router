@@ -16,6 +16,8 @@
   import CombosView from './components/combos/CombosView.svelte'
   import ConnectionsView from './components/connections/ConnectionsView.svelte'
   import OAuthCallbackView from './components/connections/OAuthCallbackView.svelte'
+  import OverviewView from './components/OverviewView.svelte'
+  import ModelLabView from './components/ModelLabView.svelte'
   import EndpointView from './components/EndpointView.svelte'
   import LoginView from './components/LoginView.svelte'
   import MediaKindView from './components/media/MediaKindView.svelte'
@@ -392,7 +394,11 @@
               <span class="font-code text-caption">Connecting to 9router-go Localhost Gateway (:20130)...</span>
             </div>
           {:else}
-            {#if activeTab === 'endpoint'}
+            {#if activeTab === 'overview'}
+              <OverviewView {connections} {providerNodes} {combos} onNavigate={(tab) => navigate(tab, false, null)} />
+            {:else if activeTab === 'model-lab'}
+              <ModelLabView onNavigate={(tab) => navigate(tab, false, null)} />
+            {:else if activeTab === 'endpoint'}
               <EndpointView {apiKeys} {settings} onRefresh={loadData} navigate={(tab) => navigate(tab)} />
             {:else if activeTab === 'connections'}
               <ConnectionsView

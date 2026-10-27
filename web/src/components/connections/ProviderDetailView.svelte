@@ -307,6 +307,9 @@
           search: !!caps?.search,
           free: !!caps?.free,
           jailbreak: !!caps?.jailbreak,
+          contextWindow: caps?.contextWindow ?? 0,
+          maxOutput: caps?.maxOutput ?? 0,
+          limitsOverridden: caps?.limitsOverridden === true,
         },
         thinkingLevels: modelCaps[m.id]?.thinkingLevels ?? [],
         deprecated: deprecationFor(providerId, m.id) !== null,
@@ -332,6 +335,9 @@
           search: !!caps?.search,
           free: !!caps?.free,
           jailbreak: !!caps?.jailbreak,
+          contextWindow: caps?.contextWindow ?? 0,
+          maxOutput: caps?.maxOutput ?? 0,
+          limitsOverridden: caps?.limitsOverridden === true,
         },
         thinkingLevels: caps?.thinkingLevels ?? [],
         deprecated: deprecationFor(providerId, r.id) !== null,
@@ -719,7 +725,10 @@
   } | null>(null)
   let limitsSaving = $state(false)
 
-  function openModelLimits(model: { id: string; name?: string }, caps?: ModelCaps) {
+  function openModelLimits(
+    model: { id: string; name?: string },
+    caps?: { contextWindow?: number; maxOutput?: number; limitsOverridden?: boolean }
+  ) {
     limitsTarget = {
       id: model.id,
       name: model.name || '',
@@ -4356,6 +4365,36 @@
                       </div>
                     </div>
                   {/if}
+                  <!-- Ceilings for an imported model: the same pair the
+                       registry rows show, and the same editor. Without it a
+                       compatible node's context window could only be changed
+                       by deleting and re-adding the row. -->
+                  <span class="shrink-0 whitespace-nowrap font-code text-[10px] tabular-nums text-text-subtle">
+                    {#if row.caps.contextWindow}
+                      <span title="Context window — maximum input tokens the model accepts">{fmtModelTokens(row.caps.contextWindow)} ctx</span>
+                    {:else}
+                      <span class="text-text-subtle/70" title="No context window declared for this model">n/a ctx</span>
+                    {/if}
+                    <span class="px-0.5 text-text-subtle/50">·</span>
+                    {#if row.caps.maxOutput}
+                      <span title="Max output — maximum completion tokens">{fmtModelTokens(row.caps.maxOutput)} out</span>
+                    {:else}
+                      <span class="text-text-subtle/70" title="No output limit declared for this model">n/a out</span>
+                    {/if}
+                  </span>
+                  <button
+                    type="button"
+                    onclick={() => openModelLimits({ id: row.id }, row.caps)}
+                    class="shrink-0 cursor-pointer rounded-[5px] p-0.5 text-text-subtle transition-colors hover:bg-surface-2 hover:text-text-main"
+                    title={row.caps.limitsOverridden
+                      ? 'Edit limits — an operator override is active for this model'
+                      : 'Edit these limits'}
+                    aria-label="Edit context and output limits for {row.id}"
+                  >
+                    <span class="material-symbols-outlined" style="font-size:13px">
+                      {row.caps.limitsOverridden ? 'edit_notifications' : 'edit'}
+                    </span>
+                  </button>
                   <div class="relative group/btn">
                     <button
                       type="button"

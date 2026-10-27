@@ -1,5 +1,7 @@
 export type ActiveTab =
   | 'login'
+  | 'overview'
+  | 'model-lab'
   | 'endpoint'
   | 'connections'
   | 'combos'
@@ -31,6 +33,8 @@ export type ActiveTab =
 
 export const TAB_ROUTES: Record<ActiveTab, string> = {
   login: '/login',
+  overview: '/dashboard/overview',
+  'model-lab': '/dashboard/model-lab',
   endpoint: '/dashboard/endpoint',
   connections: '/dashboard/providers',
   combos: '/dashboard/combos',
@@ -62,6 +66,12 @@ export const TAB_ROUTES: Record<ActiveTab, string> = {
 
 const ROUTE_TO_TAB: Record<string, ActiveTab> = {
   '/login': 'login',
+
+  // overview + model lab
+  '/dashboard/overview': 'overview',
+  '/overview': 'overview',
+  '/dashboard/model-lab': 'model-lab',
+  '/model-lab': 'model-lab',
 
   // endpoint
   '/': 'endpoint',

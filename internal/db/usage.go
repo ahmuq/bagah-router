@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
+	"sort"
 	"time"
 )
 
@@ -680,4 +682,124 @@ func (r *Repo) GetRequestDetailByID(id string) (string, error) {
 		return "", fmt.Errorf("get request detail %s: %w", id, err)
 	}
 	return data, nil
+}
+
+// LatencySummary is the responsiveness of the window's retained requests.
+// Percentiles come from the requestDetails ring, which is retention-bounded;
+// Samples says how many rows answered, so a page can print "—" instead of a
+// percentile computed from three requests.
+type LatencySummary struct {
+	AvgTTFTMs   int64 `json:"avgTtftMs"`
+	P50Ms       int64 `json:"p50Ms"`
+	P95Ms       int64 `json:"p95Ms"`
+	P99Ms       int64 `json:"p99Ms"`
+	Samples     int64 `json:"samples"`
+	TTFTSamples int64 `json:"ttftSamples"`
+}
+
+// LatencySummarySince folds the latency fields out of the stored detail rows
+// at or after since (an empty since reads the whole ring).
+//
+// The fold is in Go, not SQL: SQLite has no percentile aggregate, and sorting a
+// bounded ring (the retention window) is cheaper than adding one. Total
+// durations of zero are skipped — a row with no completion time never measured
+// one, and treating it as instant would pull every percentile down.
+func (r *Repo) LatencySummarySince(ctx context.Context, since string) (LatencySummary, error) {
+	where := ""
+	var args []any
+	if since != "" {
+		where = "WHERE timestamp >= ?"
+		args = append(args, since)
+	}
+	query := `SELECT
+		CASE WHEN json_valid(data) THEN COALESCE(json_extract(data, '$.latency.ttft'), 0) ELSE 0 END,
+		CASE WHEN json_valid(data) THEN COALESCE(json_extract(data, '$.latency.total'), 0) ELSE 0 END
+		FROM requestDetails ` + where
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return LatencySummary{}, fmt.Errorf("query latency summary: %w", err)
+	}
+	defer rows.Close()
+
+	var totals []int64
+	var ttftSum, ttftCount int64
+	for rows.Next() {
+		var ttft, total int64
+		if err := rows.Scan(&ttft, &total); err != nil {
+			return LatencySummary{}, fmt.Errorf("scan latency summary: %w", err)
+		}
+		if total > 0 {
+			totals = append(totals, total)
+		}
+		if ttft > 0 {
+			ttftSum += ttft
+			ttftCount++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return LatencySummary{}, fmt.Errorf("iterate latency summary: %w", err)
+	}
+
+	summary := LatencySummary{Samples: int64(len(totals)), TTFTSamples: ttftCount}
+	if ttftCount > 0 {
+		summary.AvgTTFTMs = ttftSum / ttftCount
+	}
+	if len(totals) > 0 {
+		sort.Slice(totals, func(i, j int) bool { return totals[i] < totals[j] })
+		summary.P50Ms = nearestRank(totals, 0.50)
+		summary.P95Ms = nearestRank(totals, 0.95)
+		summary.P99Ms = nearestRank(totals, 0.99)
+	}
+	return summary, nil
+}
+
+// nearestRank picks the value at the requested percentile with the "nearest
+// rank" method: the smallest value whose rank is at least p × N. It keeps a
+// short window honest — interpolation between two samples would invent a
+// latency no request observed.
+func nearestRank(sorted []int64, p float64) int64 {
+	if len(sorted) == 0 {
+		return 0
+	}
+	rank := int(math.Ceil(p * float64(len(sorted))))
+	if rank < 1 {
+		rank = 1
+	}
+	if rank > len(sorted) {
+		rank = len(sorted)
+	}
+	return sorted[rank-1]
+}
+
+// UsageStatusCountsSince counts the window's rows by stored status, so the
+// request list can show "200 · 41" style chips without paging every row.
+//
+// usageHistory stores the tracker's vocabulary ("success", "ok", "error"), not
+// HTTP codes; the caller folds those into the outcomes it can honestly name.
+func (r *Repo) UsageStatusCountsSince(ctx context.Context, since string) (map[string]int64, error) {
+	where := ""
+	var args []any
+	if since != "" {
+		where = "WHERE timestamp >= ?"
+		args = append(args, since)
+	}
+	rows, err := r.db.QueryContext(ctx,
+		"SELECT COALESCE(status, ''), COUNT(*) FROM usageHistory "+where+" GROUP BY status", args...)
+	if err != nil {
+		return nil, fmt.Errorf("query usage status counts: %w", err)
+	}
+	defer rows.Close()
+	counts := map[string]int64{}
+	for rows.Next() {
+		var status string
+		var count int64
+		if err := rows.Scan(&status, &count); err != nil {
+			return nil, fmt.Errorf("scan usage status count: %w", err)
+		}
+		counts[status] += count
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate usage status counts: %w", err)
+	}
+	return counts, nil
 }

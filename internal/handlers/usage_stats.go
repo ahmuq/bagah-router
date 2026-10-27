@@ -164,6 +164,11 @@ type UsageStatsResponse struct {
 	RecentRequests        []usagetracker.RecentRequest `json:"recentRequests"`
 	ErrorProvider         string                       `json:"errorProvider"`
 	Pending               usagetracker.PendingState    `json:"pending"`
+	// Latency summarises the window's retained per-request timings; the
+	// dashboard's routing bar reads it. StatusCounts folds the stored statuses
+	// into ok/error so the request list can offer chips without paging rows.
+	Latency      db.LatencySummary `json:"latency"`
+	StatusCounts map[string]int64  `json:"statusCounts"`
 }
 
 // HandleUsageStats aggregates usage over the window named by ?period. Besides the
@@ -523,6 +528,26 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 			}
 		}
 		resp.RecentRequests = dedupedRecent
+
+		sinceISO := ""
+		if !window.since.IsZero() {
+			sinceISO = window.since.UTC().Format(time.RFC3339)
+		}
+		if lat, err := repo.LatencySummarySince(r.Context(), sinceISO); err == nil {
+			resp.Latency = lat
+		}
+		if counts, err := repo.UsageStatusCountsSince(r.Context(), sinceISO); err == nil {
+			folded := map[string]int64{"ok": 0, "error": 0}
+			for status, count := range counts {
+				switch status {
+				case "", "ok", "success":
+					folded["ok"] += count
+				default:
+					folded["error"] += count
+				}
+			}
+			resp.StatusCounts = folded
+		}
 
 		handlerutil.WriteJSON(w, http.StatusOK, resp)
 	}
