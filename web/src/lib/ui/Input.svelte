@@ -65,7 +65,7 @@
       {min}
       {max}
       bind:value
-      class="w-full py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-all duration-150 ease-out disabled:opacity-50 disabled:cursor-not-allowed text-[16px] sm:text-sm {icon ? 'pl-10' : ''} {error ? 'ring-1 ring-red-500 focus:ring-2 focus:ring-red-500/40 border-red-500/40' : ''} {inputClass}"
+      class="w-full py-2 px-3 text-[13px] text-text-main bg-surface-2 rounded-[9px] border border-border-subtle placeholder-text-subtle/80 focus:outline-none focus:border-brand-500/60 focus:ring-2 focus:ring-brand-500/15 transition-[border-color,box-shadow] duration-150 ease-[var(--ease-spring)] disabled:opacity-50 disabled:cursor-not-allowed {icon ? 'pl-9' : ''} {error ? 'border-danger/50 focus:border-danger/60 focus:ring-danger/20' : ''} {inputClass}"
     />
   </div>
 

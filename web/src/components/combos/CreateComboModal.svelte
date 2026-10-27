@@ -566,7 +566,7 @@
                     if (e.key === 'Enter') commitEdit(idx)
                     if (e.key === 'Escape') editingIdx = null
                   }}
-                  class="min-w-0 flex-1 rounded border border-brand-500/40 bg-white px-1.5 py-0.5 font-mono text-xs text-text-main outline-none dark:bg-black/20"
+                  class="min-w-0 flex-1 rounded-[7px] border border-brand-500/40 bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-text-main outline-none"
                 />
               {:else}
                 <div

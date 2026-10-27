@@ -144,23 +144,17 @@
     disabled={disabled}
     onclick={() => (open = !open)}
     onkeydown={onKeydown}
-    class="inline-flex items-center gap-2 rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-text-main shadow-sm transition-colors hover:bg-surface-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 disabled:opacity-50 sm:px-3 sm:text-sm {fullWidth
-      ? 'w-full justify-center py-2.5 text-sm'
-      : ''}"
+    class="{fullWidth || !hideLabel
+      ? 'inline-flex w-full items-center justify-center gap-2 rounded-[9px] border border-border-subtle bg-surface-2 px-3 py-2 text-xs font-semibold text-text-main transition-colors hover:bg-surface-3'
+      : 'topbar-icon-button'} focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 disabled:opacity-50"
   >
-    <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">
+    <span class="material-symbols-outlined" style="font-size:{fullWidth ? 18 : 17}px" aria-hidden="true">
       {triggerIcon}
     </span>
     {#if !hideLabel}
-      <!-- Below `sm` a table row has no room for the label, so it collapses to
-           the glyph. A full-width trigger is a card's whole row: the space is
-           there, and an unlabelled glyph there would be a bare tap target. -->
-      <span class={fullWidth ? '' : 'hidden sm:inline'}>Menu</span>
-      {#if !fullWidth}
-        <span class="material-symbols-outlined text-[16px] text-text-muted" aria-hidden="true">
-          expand_more
-        </span>
-      {/if}
+      <!-- A dense row passes `hideLabel` and gets the bare glyph; a card or a
+           header keeps the word, because several verbs hide behind it. -->
+      <span>Menu</span>
     {/if}
   </button>
 
@@ -184,7 +178,7 @@
         // plain buttons that do not need to know about the menu above them.
         if ((e.target as HTMLElement).closest('button')) close()
       }}
-      class="fixed z-50 w-max max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-elev)]"
+      class="fixed z-50 w-max max-w-[calc(100vw-1rem)] rounded-[10px] border border-border-subtle bg-popover p-1.5 shadow-[var(--shadow-popout)]"
     >
       {@render children?.()}
     </div>

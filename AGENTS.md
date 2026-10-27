@@ -372,12 +372,13 @@ Always write modern Svelte 5 code using Runes. **Never use legacy Svelte 3/4 syn
 
 Always use the established design tokens defined in `web/src/index.css` for consistent appearance across light and dark themes:
 
-- **Brand (Terracotta)**: `bg-brand-500`, `text-brand-500`, `bg-primary`, `text-primary`, `hover:bg-primary-hover` (`#e56a4a`).
-- **Surfaces**: `bg-surface`, `bg-surface-2`, `bg-surface-3`, `bg-sidebar`.
-- **Borders**: `border-border`, `border-border-subtle`.
+- **Accent (monochrome, Cartethyia)**: `bg-accent`, `text-accent-fg`, `hover:bg-accent-hover`, `bg-accent-soft`. The legacy `brand-*` scale is an alias of the same ramp (`bg-brand-500` ≡ `bg-accent`), because ~3.5k call sites already read it; it is **not** terracotta any more. A surface painted `bg-brand-500`/`bg-primary` gets its text colour from the polarity rule in `index.css`, so never pair it with a hard-coded `text-white` — that was white-on-white in dark mode.
+- **Surfaces**: `bg-bg` (page), `bg-surface` (card), `bg-surface-2` (input/chip), `bg-surface-3` (hover/active pill), `bg-popover` (menu/dialog), `bg-sidebar` (rail glass).
+- **Borders**: `border-border` (strong), `border-border-subtle` (card/inner).
 - **Text**: `text-text-main`, `text-text-muted`, `text-text-subtle`.
-- **Radii**: `rounded-[10px]`, `rounded-[14px]`, `rounded-2xl`.
-- **Shadows**: `shadow-[var(--shadow-warm)]`, `shadow-[var(--shadow-elev)]`.
+- **Radii**: `rounded-[12px]` (card), `rounded-[9px]` (control), `rounded-[6px]` (badge/chip). `rounded-full` is for dots and avatars only.
+- **Shadows**: `shadow-[var(--shadow-card)]` (panel), `shadow-[var(--shadow-popout)]` (menu/dialog lifted).
+- **Shell classes** (do not hand-roll these): `.app-shell-root`, `.app-sidebar`, `.app-topbar`, `.app-content`, `.app-bg`, `.nav-link-item`, `.brand-header`, `.topbar-icon-button`, `.rail-toggle` (drawer trigger, hidden ≥861px).
 - **Icons**:
   - Google Material Symbols: `<span class="material-symbols-outlined text-[18px]">icon_name</span>`
   - Lucide Svelte: `import { IconName } from 'lucide-svelte'; <IconName size={18} />`

@@ -65,30 +65,15 @@
     ></div>
 
     <div
-      class="relative w-full bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] fade-in {sizes[size]} {klass}"
+      class="relative w-full bg-popover border border-border-subtle rounded-[12px] shadow-[var(--shadow-popout)] fade-in {sizes[size]} {klass}"
     >
       {#if title || showTrafficLights}
-        <div class="flex items-center justify-between p-2 border-b border-border-subtle">
-          <div class="flex items-center">
-            {#if showTrafficLights}
-              <div class="hidden md:flex items-center gap-2 mr-4 ml-2">
-                <button
-                  type="button"
-                  onclick={() => onClose?.()}
-                  aria-label="Close"
-                  title="Close"
-                  class="w-4 h-4 rounded-full bg-[#FF5F56] hover:brightness-90 transition-all cursor-pointer flex items-center justify-center"
-                >
-                  <span class="text-[9px] font-bold text-white leading-none">✕</span>
-                </button>
-                <div class="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed"></div>
-                <div class="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed"></div>
-              </div>
-            {/if}
+        <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-border-subtle">
+          <div class="flex items-center min-w-0">
             {#if title}
-              <h2 class="flex items-center gap-2 text-lg font-semibold text-text-main">
+              <h2 class="flex items-center gap-2 text-[13px] font-semibold text-text-main truncate">
                 {#if icon}
-                  <span class="material-symbols-outlined text-[20px] text-brand-500">{icon}</span>
+                  <span class="material-symbols-outlined text-[17px] text-text-muted">{icon}</span>
                 {/if}
                 {title}
               </h2>
@@ -98,19 +83,19 @@
             type="button"
             onclick={() => onClose?.()}
             aria-label="Close"
-            class="md:hidden p-1.5 rounded-[10px] text-text-muted hover:bg-surface-2 hover:text-text-main transition-colors"
+            class="topbar-icon-button"
           >
-            <span class="material-symbols-outlined text-[20px]">close</span>
+            <span class="material-symbols-outlined" style="font-size:17px">close</span>
           </button>
         </div>
       {/if}
 
-      <div class="p-6 max-h-[calc(85vh-100px)] overflow-y-auto custom-scrollbar">
+      <div class="p-4 max-h-[calc(85vh-100px)] overflow-y-auto custom-scrollbar">
         {@render children?.()}
       </div>
 
       {#if footer}
-        <div class="flex items-center justify-end gap-3 p-6 border-t border-border-subtle">
+        <div class="flex items-center justify-end gap-2 px-4 py-3 border-t border-border-subtle">
           {@render footer()}
         </div>
       {/if}

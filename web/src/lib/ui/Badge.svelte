@@ -23,15 +23,15 @@
   const activeTone = $derived(tone || variant || 'default')
 
   const tones: Record<string, string> = {
-    default: 'bg-surface-2 text-text-muted border border-border',
-    neutral: 'bg-surface-2 text-text-muted border border-border',
+    default: 'bg-surface-2 text-text-muted',
+    neutral: 'bg-surface-2 text-text-muted',
     outline: 'bg-transparent text-text-muted border border-border',
-    primary: 'bg-brand-500/10 text-brand-600 dark:text-brand-400 border border-brand-500/25',
-    success: 'bg-success/10 text-success border border-success/25',
-    warning: 'bg-warning/10 text-warning border border-warning/25',
-    danger: 'bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/25',
-    error: 'bg-red-500/10 text-red-500 border border-red-500/25',
-    info: 'bg-info/10 text-info border border-info/25',
+    primary: 'bg-accent-soft text-text-main',
+    success: 'bg-success/15 text-success',
+    warning: 'bg-warning/15 text-warning',
+    danger: 'bg-danger/15 text-danger',
+    error: 'bg-danger/15 text-danger',
+    info: 'bg-info/15 text-info',
   }
 
   const dotColors: Record<string, string> = {
@@ -47,14 +47,14 @@
   }
 
   const sizeClasses: Record<string, string> = {
-    sm: 'text-[11px] px-1.5 py-0.5',
-    md: 'text-xs px-2 py-0.5',
-    lg: 'text-sm px-2.5 py-1',
+    sm: 'text-[10px] px-1.5 py-[1px]',
+    md: 'text-[11px] px-2 py-0.5',
+    lg: 'text-xs px-2.5 py-1',
   }
 </script>
 
 <span
-  class="inline-flex items-center gap-1.5 rounded-full font-medium {sizeClasses[size] || sizeClasses.md} {tones[activeTone] || tones.default} {klass}"
+  class="inline-flex items-center gap-1.5 rounded-[6px] font-semibold whitespace-nowrap {sizeClasses[size] || sizeClasses.md} {tones[activeTone] || tones.default} {klass}"
 >
   {#if dot}
     <span class="w-1.5 h-1.5 rounded-full shrink-0 {dotColors[activeTone] || 'bg-current'}"></span>

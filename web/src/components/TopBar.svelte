@@ -217,71 +217,71 @@
   )
 </script>
 
-<header
-  class="h-16 bg-vibrancy backdrop-blur-xl border-b border-border-subtle px-4 lg:px-8 flex items-center justify-between gap-4 flex-shrink-0 z-20 transition-colors"
->
-  <!-- Left: Mobile menu toggle + Dynamic Title & Description -->
-  <div class="flex items-center gap-3 min-w-0 flex-1">
+<header class="app-topbar">
+  <!-- Left: mobile drawer trigger, then the page identity: its icon, the title,
+       and the one-line subtitle that says what this page is for. -->
+  <div class="flex items-center gap-2.5 min-w-0 flex-1">
     {#if onMenuClick}
       <button
         type="button"
         onclick={onMenuClick}
-        class="lg:hidden p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors cursor-pointer"
+        class="topbar-icon-button rail-toggle"
         aria-label="Toggle menu"
       >
-        <span class="material-symbols-outlined text-[22px]">menu</span>
+        <span class="material-symbols-outlined" style="font-size:18px">menu</span>
       </button>
     {/if}
 
     {#if activeTab === 'connections' && selectedProvider}
       <div class="flex items-center gap-2 min-w-0">
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            onclick={onBackToProviders}
-            class="text-text-muted hover:text-primary transition-colors cursor-pointer text-sm font-normal"
-          >
-            Providers
-          </button>
-        </div>
+        <button
+          type="button"
+          onclick={onBackToProviders}
+          class="text-text-subtle hover:text-text-main transition-colors cursor-pointer text-caption"
+        >
+          Providers
+        </button>
+        <span class="material-symbols-outlined text-text-subtle" style="font-size:14px">chevron_right</span>
         <div class="flex items-center gap-2 min-w-0">
-          <span class="material-symbols-outlined text-text-muted text-base">chevron_right</span>
-          <div class="flex items-center gap-2 min-w-0">
-            <ProviderIcon id={selectedProvider.id} size="sm" />
-            <h1 class="text-base lg:text-2xl font-semibold text-text-main tracking-tight truncate">
-              {selectedProvider.name}
-            </h1>
-          </div>
+          <ProviderIcon id={selectedProvider.id} size="sm" />
+          <h1 class="topbar-title">
+            <span class="truncate">{selectedProvider.name}</span>
+          </h1>
         </div>
       </div>
     {:else}
-      <div class="flex items-center gap-2.5 min-w-0">
-        <span class="material-symbols-outlined text-primary text-xl lg:text-2xl flex-shrink-0">
-          {currentMeta.icon}
-        </span>
-        <div class="min-w-0">
-          <h1 class="text-base lg:text-lg font-semibold text-text-main truncate leading-tight tracking-tight">
-            {displayTitle}
-          </h1>
-          {#if displayDescription}
-            <p class="hidden sm:block text-xs text-text-muted truncate leading-tight mt-0.5">
-              {displayDescription}
-            </p>
-          {/if}
-        </div>
+      <div class="topbar-meta">
+        <h1 class="topbar-title">
+          <span class="material-symbols-outlined topbar-title-icon">{currentMeta.icon}</span>
+          <span class="truncate">{displayTitle}</span>
+        </h1>
+        {#if displayDescription}
+          <p class="topbar-subtitle">{displayDescription}</p>
+        {/if}
       </div>
     {/if}
   </div>
 
-  <!-- Right: one menu. Donate, install, theme, changelog and logout were five
-       controls competing for the same strip, and on a phone they wrapped into
-       two rows (issue #224). They now live behind a single trigger, which is
-       why the separate language dropdown and app-drawer dropdown this file
-       used to own are gone. The Language item is gone too: the dashboard ships
-       English only, and the item's handler was an empty function, so clicking
-       it did nothing (issue #240). -->
-  <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-    <Menu label="Account and display options" triggerIcon="account_circle" minWidth="15rem">
+  <!-- Right: theme toggle beside the one account menu. Donate, install, theme,
+       changelog and logout were five controls competing for the same strip, and
+       on a phone they wrapped into two rows (issue #224). They now live behind a
+       single trigger, which is why the separate language dropdown and app-drawer
+       dropdown this file used to own are gone. The Language item is gone too:
+       the dashboard ships English only, and the item's handler was an empty
+       function, so clicking it did nothing (issue #240). -->
+  <div class="flex items-center gap-1.5 shrink-0">
+    <button
+      type="button"
+      onclick={toggleTheme}
+      class="topbar-icon-button"
+      aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+      title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+    >
+      <span class="material-symbols-outlined" style="font-size:17px">
+        {isDark ? 'light_mode' : 'dark_mode'}
+      </span>
+    </button>
+    <Menu label="Account and display options" triggerIcon="account_circle" minWidth="15rem" hideLabel>
       <MenuItem label="Donate" icon="volunteer_activism" onSelect={() => (isDonateOpen = true)} />
 
       {#if canInstall}

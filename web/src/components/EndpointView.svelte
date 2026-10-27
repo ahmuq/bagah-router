@@ -609,7 +609,7 @@
           <button
             type="button"
             onclick={handleTailscaleClick}
-            class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 text-white font-semibold text-xs transition cursor-pointer shadow-sm"
+            class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-accent hover:bg-accent-hover text-accent-fg font-semibold text-xs transition cursor-pointer shadow-sm"
           >
             <Shield class="w-3.5 h-3.5" />
             <span>Enable</span>
@@ -627,7 +627,7 @@
                 handleTailscaleClick()
               }
             }}
-            class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 text-white font-semibold text-xs transition cursor-pointer shadow-sm"
+            class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-accent hover:bg-accent-hover text-accent-fg font-semibold text-xs transition cursor-pointer shadow-sm"
           >
             <Shield class="w-3.5 h-3.5" />
             <span>Enable</span>

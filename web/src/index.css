@@ -3,26 +3,43 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * 9Router design tokens
- * Ported from decolua/9router `src/app/globals.css`:
- * warm paper light theme + charcoal dark theme, terracotta brand (#E56A4A),
- * frosted sidebar, 10/14px brand radii, soft/warm/elevated shadows.
+ * Cartethyia design system, ported from risunCodex/Cartethyia
+ * (`dashboard/src/styles/tokens.css`) onto this dashboard's existing token
+ * names.
+ *
+ * The names are kept because ~3.5k call sites already read `bg-surface`,
+ * `text-text-muted` and `border-border-subtle`; renaming them would touch every
+ * view to say the same thing. What changed is the value each name resolves to:
+ * a warm-paper light theme (#f7f3ed page, #fffdf8 cards) and the "deep obsidian"
+ * dark theme (#08080b page, #1c1c20 cards) with a monochrome accent — the
+ * terracotta accent is gone, so a primary button is ink-on-paper in light mode
+ * and paper-on-ink in dark, exactly as upstream does it.
+ *
+ * Every colour resolves through a custom property rather than a literal, so
+ * `.dark` swaps 30 properties and every utility follows with no `dark:` variant
+ * written anywhere. A hex frozen in a component would look right in one theme
+ * and stay wrong in the other, and no typecheck would notice.
  */
 
 @theme inline {
-  /* Brand scale (terracotta) */
-  --color-brand-50: #fdf1ed;
-  --color-brand-100: #fadccf;
-  --color-brand-200: #f4b59c;
-  --color-brand-300: #ee8d6a;
-  --color-brand-400: #ea7855;
-  --color-brand-500: #e56a4a;
-  --color-brand-600: #cc5236;
-  --color-brand-700: #a64027;
-  --color-brand-800: #7a2f1d;
-  --color-brand-900: #4d1e12;
-  --color-primary: #e56a4a;
-  --color-primary-hover: #cc5236;
+  /*
+   * Accent scale. Cartethyia's accent is monochrome, so the scale is a neutral
+   * ink ramp; `brand-500` is the accent itself, not a hue. Call sites that put
+   * white text on `bg-brand-500` are handled by the polarity rule below, which
+   * paints those surfaces with `--app-accent-fg` instead.
+   */
+  --color-brand-50: var(--app-accent-soft);
+  --color-brand-100: var(--app-accent-soft);
+  --color-brand-200: var(--app-surface-active);
+  --color-brand-300: var(--app-text-subtle);
+  --color-brand-400: var(--app-text-muted);
+  --color-brand-500: var(--app-accent);
+  --color-brand-600: var(--app-accent-hover);
+  --color-brand-700: var(--app-accent-hover);
+  --color-brand-800: var(--app-text-main);
+  --color-brand-900: var(--app-text-main);
+  --color-primary: var(--app-accent);
+  --color-primary-hover: var(--app-accent-hover);
   --color-vibrancy: var(--app-sidebar);
 
   /* Semantic surfaces */
@@ -36,28 +53,46 @@
   /* Borders */
   --color-border: var(--app-border);
   --color-border-subtle: var(--app-border-subtle);
+  --color-inner-border: var(--app-border-subtle);
 
   /* Text */
   --color-text-main: var(--app-text-main);
   --color-text-muted: var(--app-text-muted);
   --color-text-subtle: var(--app-text-subtle);
 
+  /* Accent, glass and popover chrome — the names Cartethyia's markup uses. */
+  --color-accent: var(--app-accent);
+  --color-accent-fg: var(--app-accent-fg);
+  --color-accent-hover: var(--app-accent-hover);
+  --color-accent-soft: var(--app-accent-soft);
+  --color-glass: var(--app-glass);
+  --color-hover: var(--app-surface-2);
+  --color-active-pill: var(--app-surface-3);
+  --color-popover: var(--app-popover);
+  --color-code-surface: var(--app-code-surface);
+  --color-track: var(--app-track);
+
   /* Status */
-  --color-danger: #cf222e;
-  --color-success: #10b981;
-  --color-warning: #f59e0b;
-  --color-info: #3b82f6;
+  --color-danger: var(--app-danger);
+  --color-success: var(--app-success);
+  --color-warning: var(--app-warning);
+  --color-info: var(--app-info);
 
   /* Radii */
   --radius-brand: 10px;
   --radius-brand-lg: 14px;
+  --radius-card: 12px;
+  --radius-control: 9px;
+  --radius-chip: 6px;
 
   /* Shadows */
-  --shadow-soft: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
-  --shadow-warm: 0 2px 12px -2px rgba(229, 106, 74, 0.18);
-  --shadow-elevated: 0 12px 28px -4px rgba(60, 50, 45, 0.06);
+  --shadow-soft: var(--shadow-card);
+  --shadow-warm: var(--shadow-card);
+  --shadow-elevated: var(--shadow-popout);
 
-  /* Fonts */
+  /* Fonts. Inter and JetBrains Mono are the vendored faces; Cartethyia's
+     Geist Mono is visually close and adding a third family is weight the
+     first paint would pay for (§6.G). */
   --font-headline: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display",
     system-ui, sans-serif;
   --font-body: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
@@ -65,36 +100,147 @@
   --font-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-/* Light theme (default) */
-:root {
-  color-scheme: light;
-  --app-bg: #fdfaf6;
-  --app-bg-alt: #f7f3ee;
-  --app-surface: #ffffff;
-  --app-surface-2: #f4f4f5;
-  --app-surface-3: #e7e7e9;
-  --app-sidebar: rgba(244, 241, 236, 0.85);
-  --app-border: #e5e7eb;
-  --app-border-subtle: #f1f1f3;
-  --app-text-main: #0a0a0a;
-  --app-text-muted: #6b7280;
-  --app-text-subtle: #9ca3af;
+/*
+ * The type scale. Cartethyia collapses fifteen hand-picked sizes onto nine
+ * steps (10/11/12/13/14/16/18/21/28); the standard Tailwind names are mapped
+ * onto that ladder so existing `text-xs`/`text-sm` call sites inherit the
+ * density instead of each view being edited. Line heights are pinned with each
+ * step: overriding the size alone keeps Tailwind's bundled ratio for the old
+ * size and silently changes leading.
+ */
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 18px;
+  --text-base: 14px;
+  --text-base--line-height: 20px;
+  --text-lg: 16px;
+  --text-lg--line-height: 22px;
+  --text-xl: 18px;
+  --text-xl--line-height: 24px;
+  --text-2xl: 21px;
+  --text-2xl--line-height: 28px;
+  --text-3xl: 28px;
+  --text-3xl--line-height: 34px;
+
+  /* Role-named steps from the upstream scale, for new markup that wants the
+     role instead of a number. */
+  --text-micro: 10px;
+  --text-micro--line-height: 13px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-badge: 11px;
+  --text-badge--line-height: 15px;
+  --text-lead: 16px;
+  --text-lead--line-height: 22px;
+  --text-title: 18px;
+  --text-title--line-height: 24px;
+  --text-display: 21px;
+  --text-display--line-height: 28px;
+  --text-hero: 28px;
+  --text-hero--line-height: 34px;
+
+  --tracking-label: 0.08em;
+  --tracking-code: 0.18em;
 }
 
-/* Dark theme */
+/* Light theme (default) — Cartethyia's warm paper. */
+:root {
+  color-scheme: light;
+  --app-bg: #f7f3ed;
+  --app-bg-alt: #f3eee8;
+  --app-surface: #fffdf8;
+  --app-surface-2: #f3eee8;
+  --app-surface-3: #ece6de;
+
+  --app-sidebar: rgba(255, 253, 248, 0.88);
+  --app-glass: rgba(255, 253, 248, 0.88);
+  --app-glass-strong: rgba(255, 254, 252, 0.94);
+
+  --app-border: #d8c7b8;
+  --app-border-subtle: #e4d7cb;
+  --app-popover: #fffefb;
+  --app-code-surface: #f9f5ee;
+  --app-track: #e5d8c9;
+
+  --app-text-main: #2d2926;
+  --app-text-muted: #5c544e;
+  --app-text-subtle: #8a8078;
+
+  --app-accent: #2e2e32;
+  --app-accent-hover: #1c1c1f;
+  --app-accent-fg: #ffffff;
+  --app-accent-soft: #eeebe7;
+
+  --app-success: #4c9368;
+  --app-danger: #c95145;
+  --app-warning: #d97706;
+  --app-info: #3b82f6;
+
+  --shadow-card: 0 1px 2px rgba(83, 56, 36, 0.04), 0 10px 28px -4px rgba(83, 56, 36, 0.08);
+  --shadow-popout: 0 20px 50px -10px rgba(83, 56, 36, 0.18), 0 0 0 1px var(--app-border-subtle);
+  --shadow-focus: 0 0 0 2px color-mix(in srgb, var(--app-accent) 15%, transparent);
+
+  --dur-micro: 150ms;
+  --dur-macro: 250ms;
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --app-glow: rgba(214, 158, 106, 0.22);
+}
+
+/* Dark theme — Cartethyia's deep obsidian. */
 .dark {
   color-scheme: dark;
-  --app-bg: #1a1a1a;
-  --app-bg-alt: #1f1f1e;
-  --app-surface: #262626;
-  --app-surface-2: #303030;
-  --app-surface-3: #3a3a3a;
-  --app-sidebar: rgba(30, 30, 30, 0.85);
-  --app-border: #333333;
-  --app-border-subtle: #2a2a2a;
-  --app-text-main: #ededed;
-  --app-text-muted: #9ca3af;
-  --app-text-subtle: #6b7280;
+  --app-bg: #08080b;
+  --app-bg-alt: #101014;
+  --app-surface: #1c1c20;
+  --app-surface-2: #222228;
+  --app-surface-3: #2a2a30;
+
+  --app-sidebar: rgba(28, 28, 32, 0.75);
+  --app-glass: rgba(28, 28, 32, 0.75);
+  --app-glass-strong: rgba(34, 34, 40, 0.88);
+
+  --app-border: #3a3a42;
+  --app-border-subtle: #2f2f36;
+  --app-popover: #1c1c20;
+  --app-code-surface: #202026;
+  --app-track: #2d2d34;
+
+  --app-text-main: #f5f5f7;
+  --app-text-muted: #c4c4c8;
+  --app-text-subtle: #8d8d93;
+
+  --app-accent: #f5f5f7;
+  --app-accent-hover: #ffffff;
+  --app-accent-fg: #0b0b0f;
+  --app-accent-soft: #2a2a2f;
+
+  --app-success: #34d399;
+  --app-danger: #f87171;
+  --app-warning: #fbbf24;
+  --app-info: #60a5fa;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 16px 40px rgba(0, 0, 0, 0.45);
+  --shadow-popout: 0 24px 60px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--app-border-subtle);
+  --shadow-focus: 0 0 0 2px color-mix(in srgb, var(--app-accent) 22%, transparent);
+
+  --app-glow: rgba(96, 165, 250, 0.14);
+}
+
+/*
+ * Accent surfaces own their foreground. A primary button is ink-on-paper in
+ * light mode and paper-on-ink in dark; the 89 call sites that hard-code
+ * `text-white` next to `bg-brand-500` would be invisible in dark mode, and
+ * rewriting each of them is a change that would drift again on the next view.
+ * This rule is unlayered on purpose: unlayered declarations outrank every
+ * `@layer` Tailwind emits, so it wins over `text-white` without `!important`.
+ */
+.bg-brand-500,
+.bg-brand-600,
+.bg-primary {
+  color: var(--app-accent-fg);
 }
 
 body {
@@ -120,6 +266,425 @@ body {
 }
 .dark .landing-grid {
   opacity: 0.04;
+}
+
+/* ==========================================================================
+   App shell — Cartethyia's floating glass frame
+   ==========================================================================
+   The dashboard is not a flush sidebar + header: it is a padded frame holding
+   two glass panels (rail and main column) over a tinted backdrop. The rail and
+   the topbar are separate rounded surfaces with a gap between them, which is
+   what makes the layout read as a desktop window rather than a website.
+
+   Glass needs something behind it to be glass; `.app-bg` is that layer, built
+   from two radial washes over the page colour, so no image asset is shipped or
+   decoded on first paint (§6.F/§6.G).
+   ========================================================================== */
+.app-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 90% at 6% -12%, var(--app-glow), transparent 58%),
+    radial-gradient(90% 70% at 102% -4%, color-mix(in srgb, var(--app-glow) 55%, transparent), transparent 54%),
+    var(--app-bg);
+}
+
+.app-shell-root {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  /* The rail scales with the frame and collapses at the container's own width,
+     not the viewport's: a docked panel is narrow while the window is wide. */
+  grid-template-columns: minmax(240px, min(268px, 17%)) minmax(0, 1fr);
+  gap: 12px;
+  height: 100dvh;
+  padding: 12px;
+  box-sizing: border-box;
+}
+
+.app-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--app-glass);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: var(--shadow-card);
+}
+
+.app-main-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.app-topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  flex-shrink: 0;
+  padding: 0 14px;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--app-glass);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: var(--shadow-card);
+}
+
+.app-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 2px 20px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--app-border) transparent;
+}
+
+.app-content-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+/* Rail: brand header, grouped nav, footer card. */
+.brand-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 12px 11px;
+  border-bottom: 1px solid var(--app-border-subtle);
+  flex-shrink: 0;
+}
+
+.brand-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--app-border-subtle);
+  background: var(--app-surface-2);
+}
+
+.brand-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.brand-name {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  color: var(--app-text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.brand-version-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.brand-version-link {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--app-text-subtle);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.brand-version-link:hover {
+  color: var(--app-text-muted);
+}
+
+.brand-update-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--app-border-subtle);
+  background: var(--app-surface-3);
+  color: var(--app-text-main);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-micro) var(--ease-spring);
+}
+
+.brand-update-badge:hover {
+  background: var(--app-accent);
+  color: var(--app-accent-fg);
+}
+
+.nav-group-section {
+  margin-top: 10px;
+  padding: 0 6px;
+}
+
+.nav-group-section:first-child {
+  margin-top: 2px;
+}
+
+.nav-group-title {
+  padding: 4px 8px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-label);
+  color: var(--app-text-subtle);
+}
+
+.nav-link-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--app-text-muted);
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color var(--dur-micro) var(--ease-spring),
+    background var(--dur-micro) var(--ease-spring);
+}
+
+.nav-link-item:hover {
+  color: var(--app-text-main);
+  background: var(--app-surface-2);
+}
+
+.nav-link-item.active {
+  color: var(--app-text-main);
+  font-weight: 600;
+  background: var(--app-surface-3);
+  border-color: var(--app-border-subtle);
+}
+
+.nav-link-item:active {
+  transform: scale(0.99);
+}
+
+.nav-link-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  flex-shrink: 0;
+  color: inherit;
+}
+
+.nav-link-icon .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.nav-link-badge {
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--app-surface-3);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--app-text-muted);
+}
+
+.nav-link-item.active .nav-link-badge {
+  background: var(--app-accent);
+  color: var(--app-accent-fg);
+}
+
+.sidebar-user-card {
+  flex-shrink: 0;
+  padding: 8px;
+  border-top: 1px solid var(--app-border-subtle);
+}
+
+.user-card-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--app-surface-2);
+}
+
+.user-avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--app-accent);
+  color: var(--app-accent-fg);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.user-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.user-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--app-text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-role {
+  font-size: 10px;
+  color: var(--app-text-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Topbar typography: page title with its icon, subtitle underneath. */
+.topbar-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  color: var(--app-text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-title-icon {
+  font-size: 17px;
+  color: var(--app-text-muted);
+}
+
+.topbar-subtitle {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--app-text-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--app-surface-2);
+  color: var(--app-text-muted);
+  cursor: pointer;
+  transition:
+    color var(--dur-micro) var(--ease-spring),
+    background var(--dur-micro) var(--ease-spring);
+}
+
+.topbar-icon-button:hover {
+  color: var(--app-text-main);
+  background: var(--app-surface-3);
+}
+
+/*
+ * Drawer-only controls. `md:hidden` cannot hide them: `.topbar-icon-button` is
+ * unlayered, so it outranks every utility Tailwind puts in `@layer utilities`,
+ * and `display: inline-grid` won the cascade over `display: none`. These two
+ * classes carry the whole rule instead of fighting the layer order.
+ */
+.rail-toggle {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .rail-toggle {
+    display: inline-grid;
+  }
+}
+
+.rail-close {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .rail-close {
+    display: inline-grid;
+  }
+}
+
+@media (max-width: 860px) {
+  .app-shell-root {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .app-sidebar {
+    position: fixed;
+    top: 8px;
+    bottom: 8px;
+    left: 8px;
+    z-index: 60;
+    width: min(272px, calc(100vw - 32px));
+    transform: translateX(calc(-100% - 16px));
+    transition: transform var(--dur-macro) var(--ease-spring);
+  }
+
+  .app-sidebar.is-open {
+    transform: none;
+  }
+
+  .app-topbar {
+    height: 52px;
+    padding: 0 10px;
+  }
+
+  .app-content {
+    padding: 0 0 16px;
+  }
 }
 
 /*

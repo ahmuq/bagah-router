@@ -326,12 +326,14 @@
     }}
   />
 {:else}
-  <div class="flex h-screen w-full overflow-hidden bg-bg text-text-main font-body transition-colors duration-300">
+  <div class="app-bg" aria-hidden="true"></div>
+
+  <div class="app-shell-root" data-drawer={isMobileMenuOpen ? 'open' : undefined}>
     <Toasts />
     <!-- Mobile sidebar drawer backdrop -->
     {#if isMobileMenuOpen}
       <div
-        class="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden"
+        class="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm md:hidden"
         onclick={() => (isMobileMenuOpen = false)}
         onkeydown={(e) => e.key === 'Escape' && (isMobileMenuOpen = false)}
         role="button"
@@ -340,42 +342,33 @@
       ></div>
     {/if}
 
-    <!-- Left Sidebar -->
-    <div
-      class="fixed inset-y-0 left-0 z-50 lg:static transition-transform duration-300 transform lg:transform-none {isMobileMenuOpen
-        ? 'translate-x-0'
-        : '-translate-x-full lg:translate-x-0 pointer-events-none lg:pointer-events-auto'}"
-    >
-      <Sidebar
-        bind:activeTab
-        navigate={(tab, replace) => {
-          navigate(tab, replace, null)
-        }}
-        activeConnections={activeConnectionsCount}
-        totalConnections={connections.length}
-        onClose={() => (isMobileMenuOpen = false)}
-        bind:showUpdateModal={isUpdateModalOpen}
-        bind:updateInfo={systemUpdateInfo}
-        bind:version={systemVersion}
-        hiddenNav={hiddenNav}
-        navOrder={navOrder}
-        brandName={settings.appName || ''}
-        brandLogo={settings.appLogoUrl || ''}
-      />
-    </div>
+    <Sidebar
+      bind:activeTab
+      navigate={(tab, replace) => {
+        navigate(tab, replace, null)
+      }}
+      activeConnections={activeConnectionsCount}
+      totalConnections={connections.length}
+      isOpen={isMobileMenuOpen}
+      onClose={() => (isMobileMenuOpen = false)}
+      bind:showUpdateModal={isUpdateModalOpen}
+      bind:updateInfo={systemUpdateInfo}
+      bind:version={systemVersion}
+      hiddenNav={hiddenNav}
+      navOrder={navOrder}
+      brandName={settings.appName || ''}
+      brandLogo={settings.appLogoUrl || ''}
+    />
 
-    <!-- Global Update Modal & Disconnected Overlay outside of transform containers -->
+    <!-- Global Update Modal & Disconnected Overlay, outside the glass panels -->
     <UpdateModal
       bind:isOpen={isUpdateModalOpen}
       updateInfo={systemUpdateInfo}
       currentVersion={systemVersion}
     />
 
-    <!-- Main Viewport (TopBar + Scrollable Canvas) -->
-    <div class="flex-1 flex flex-col min-w-0 h-full relative isolate">
-      <!-- Faint grid background (upstream landing-grid) -->
-      <div class="landing-grid absolute inset-0 pointer-events-none -z-10" aria-hidden="true"></div>
-
+    <!-- Main Column: glass topbar over the scrollable content canvas -->
+    <div class="app-main-column">
       <TopBar
         {activeTab}
         pageTitle={pageMeta[activeTab]?.title}
@@ -389,12 +382,12 @@
         }}
       />
 
-      <main class="flex-1 overflow-y-auto custom-scrollbar p-6 lg:p-10">
-        <div class="max-w-7xl mx-auto">
+      <main class="app-content custom-scrollbar">
+        <div class="app-content-inner">
           {#if isLoading}
             <div class="flex flex-col items-center justify-center h-[70vh] gap-3 text-text-muted">
-              <Loader2 class="w-7 h-7 animate-spin text-brand-500" />
-              <span class="font-code text-xs">Connecting to 9router-go Localhost Gateway (:20130)...</span>
+              <Loader2 class="w-6 h-6 animate-spin text-text-main" />
+              <span class="font-code text-caption">Connecting to 9router-go Localhost Gateway (:20130)...</span>
             </div>
           {:else}
             {#if activeTab === 'endpoint'}

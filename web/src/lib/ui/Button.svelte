@@ -33,21 +33,24 @@
     children?: Snippet
   } = $props()
   const variants: Record<Variant, string> = {
+    // `bg-accent` is ink-on-paper in light mode and paper-on-ink in dark, with
+    // `text-accent-fg` as the matching foreground. A hard-coded `text-white`
+    // would disappear the moment the theme flips.
     primary:
-      'bg-brand-500 hover:bg-brand-600 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted',
+      'bg-accent hover:bg-accent-hover text-accent-fg shadow-sm disabled:bg-surface-3 disabled:text-text-muted',
     secondary:
-      'bg-surface-2 hover:bg-surface-3 text-text-main border border-border disabled:opacity-50',
+      'bg-surface-2 hover:bg-surface-3 text-text-main border border-border-subtle hover:border-border disabled:opacity-50',
     outline:
       'border border-border text-text-main hover:bg-surface-2 hover:border-brand-500/40',
     ghost: 'text-text-muted hover:bg-surface-2 hover:text-text-main',
-    danger: 'bg-danger hover:bg-danger/80 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted',
-    success: 'bg-success hover:bg-success/80 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted',
+    danger: 'bg-danger hover:bg-danger/85 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted',
+    success: 'bg-success hover:bg-success/85 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted',
   }
 
   const sizes: Record<Size, string> = {
-    sm: 'h-7 px-3 text-xs rounded-[8px]',
-    md: 'h-9 px-4 text-sm rounded-[10px]',
-    lg: 'h-11 px-6 text-sm rounded-[10px]',
+    sm: 'h-7 px-2.5 text-[11px] rounded-[7px]',
+    md: 'h-8 px-3 text-xs rounded-[9px]',
+    lg: 'h-9 px-4 text-[13px] rounded-[9px]',
   }
 </script>
 

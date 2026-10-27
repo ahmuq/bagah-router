@@ -795,7 +795,7 @@
 
           {#if showRelayMenu}
             <div
-              class="absolute left-0 top-full z-50 mt-1 w-48 rounded-xl border border-black/10 bg-white p-1 shadow-xl dark:border-white/10 dark:bg-zinc-900 sm:left-auto sm:right-0"
+              class="absolute left-0 top-full z-50 mt-1 w-48 rounded-[10px] border border-border-subtle bg-popover p-1 shadow-[var(--shadow-popout)] sm:left-auto sm:right-0"
             >
               <button
                 type="button"
