@@ -18,6 +18,9 @@ export interface ViewOption {
 
 export interface UsageItem {
   requests?: number
+  /** Rows that did not answer ok. Absent = unknown (daily rollups written
+   * before the split existed), so "% ok" hides instead of reading as 100%. */
+  failedRequests?: number
   promptTokens?: number
   completionTokens?: number
   cachedTokens?: number

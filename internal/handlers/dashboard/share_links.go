@@ -59,6 +59,23 @@ type shareLink struct {
 	RPM         int      `json:"rpm,omitempty"`
 	TPM         int      `json:"tpm,omitempty"`
 	Concurrency int      `json:"concurrency,omitempty"`
+	// Token windows the recipient can budget against, mirroring the share
+	// contract's lifetime/daily/monthly rows. Daily and monthly are displayed
+	// against the ledger's real window sums; only the lifetime budget is
+	// enforced by the key engine today (it maps to the key's tokenQuota).
+	DailyLimit   int `json:"dailyLimit,omitempty"`
+	MonthlyLimit int `json:"monthlyLimit,omitempty"`
+	OneTimeLimit int `json:"oneTimeLimit,omitempty"`
+	// Notes is the operator's message to recipients, rendered verbatim.
+	Notes shareNotes `json:"notes,omitempty"`
+}
+
+// shareNotes is the optional text block the share page renders under the
+// policy. All three fields are optional and skipped when empty.
+type shareNotes struct {
+	Title    string `json:"title,omitempty"`
+	Subtitle string `json:"subtitle,omitempty"`
+	Body     string `json:"body,omitempty"`
 }
 
 func shareStatus(link shareLink, now time.Time) string {
@@ -140,14 +157,18 @@ func (h *DashboardHandler) HandleCreateShareLink(w http.ResponseWriter, r *http.
 	defer r.Body.Close()
 
 	var payload struct {
-		Kind           string   `json:"kind"`
-		KeyID          string   `json:"keyId"`
-		Label          string   `json:"label"`
-		ExpiresInHours int      `json:"expiresInHours"`
-		Models         []string `json:"models"`
-		RPM            int      `json:"rpm"`
-		TPM            int      `json:"tpm"`
-		Concurrency    int      `json:"concurrency"`
+		Kind           string     `json:"kind"`
+		KeyID          string     `json:"keyId"`
+		Label          string     `json:"label"`
+		ExpiresInHours int        `json:"expiresInHours"`
+		Models         []string   `json:"models"`
+		RPM            int        `json:"rpm"`
+		TPM            int        `json:"tpm"`
+		Concurrency    int        `json:"concurrency"`
+		DailyLimit     int        `json:"dailyLimit"`
+		MonthlyLimit   int        `json:"monthlyLimit"`
+		OneTimeLimit   int        `json:"oneTimeLimit"`
+		Notes          shareNotes `json:"notes"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON")
@@ -301,16 +322,34 @@ func (h *DashboardHandler) HandlePublicShareLink(w http.ResponseWriter, r *http.
 	}
 	kind := linkKind(link)
 	payload := map[string]any{
-		"kind":        kind,
-		"label":       link.Label,
-		"expiresAt":   link.ExpiresAt,
-		"baseUrl":     scheme + "://" + r.Host,
-		"models":      link.Models,
-		"modelInfo":   shareModelInfo(link.Models),
-		"rpm":         link.RPM,
-		"tpm":         link.TPM,
-		"concurrency": link.Concurrency,
-		"canIssue":    kind == "enroll",
+		// Cartethyia's public share contract: the shape the reference
+		// dashboard reads. The fork's own keys (label/rpm/tpm/concurrency/
+		// baseUrl) ride along for any older template still mounted.
+		"kind":                  kind,
+		"name":                  link.Label,
+		"keyPrefix":             shareKeyPrefix(h, link),
+		"dailyLimit":            link.DailyLimit,
+		"monthlyLimit":          link.MonthlyLimit,
+		"oneTimeLimit":          link.OneTimeLimit,
+		"requestsPerMinute":     link.RPM,
+		"rpm":                   link.RPM,
+		"tpm":                   link.TPM,
+		"maxConcurrentRequests": link.Concurrency,
+		"concurrency":           link.Concurrency,
+		"models":                link.Models,
+		"modelInfo":             shareModelInfo(link.Models),
+		"modelPrefix":           nil,
+		"notes": map[string]any{
+			"title":    link.Notes.Title,
+			"subtitle": link.Notes.Subtitle,
+			"body":     link.Notes.Body,
+		},
+		// The support-QRIS popup is not part of this gateway yet; the section
+		// is absent rather than a disabled shell.
+		"sharePopup": map[string]any{"enabled": false, "hasImage": false, "title": nil, "body": nil},
+		"expiresAt":  link.ExpiresAt,
+		"baseUrl":    scheme + "://" + r.Host,
+		"canIssue":   kind == "enroll",
 	}
 	if kind == "handoff" {
 		if key, ok := h.shareKey(link.KeyID); ok && key.IsActive != 0 {
@@ -401,6 +440,16 @@ func (h *DashboardHandler) HandleIssueShareKey(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
+	// The link's lifetime token budget rides the key's own quota mechanism, so
+	// the spend ceiling an operator set on the link is enforced by the same
+	// quota engine every other key answers to. Daily and monthly windows are
+	// displayed against the ledger; windowed cut-off is not wired yet.
+	if link.OneTimeLimit > 0 {
+		if err := h.Repo.SetApiKeyBudget(keyID, link.OneTimeLimit, 0); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 
 	link.IssuedKeys = append(link.IssuedKeys, keyID)
 	if stored, err := json.Marshal(link); err == nil {
@@ -415,10 +464,15 @@ func (h *DashboardHandler) HandleIssueShareKey(w http.ResponseWriter, r *http.Re
 		scheme = strings.TrimSpace(strings.Split(proto, ",")[0])
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-		"status":      "ok",
-		"id":          keyID,
-		"name":        name,
+		"status": "ok",
+		"id":     keyID,
+		// The reference issue contract: {key, keyId, keyPrefix, createdAt},
+		// so the page can persist the key under the link and restore it.
 		"key":         secret,
+		"keyId":       keyID,
+		"keyPrefix":   shareKeyPrefix(h, link),
+		"createdAt":   time.Now().UTC().Format(time.RFC3339),
+		"name":        name,
 		"baseUrl":     scheme + "://" + r.Host,
 		"models":      link.Models,
 		"rpm":         link.RPM,
@@ -438,16 +492,53 @@ func linkKind(link shareLink) string {
 // shareModelInfo gives the recipient the two numbers they budget against,
 // resolved from the same capability chain the catalog uses. An empty provider
 // asks for the model-only resolution: the link is not provider-scoped.
-func shareModelInfo(models []string) map[string]map[string]int64 {
-	out := make(map[string]map[string]int64, len(models))
+// shareModelInfo is the catalog slice the model-access cards read: the two
+// numbers a client budgets against, plus the capability flags the cards show
+// as icons (reasoning / vision / tool call / web search).
+func shareModelInfo(models []string) map[string]map[string]any {
+	out := make(map[string]map[string]any, len(models))
 	for _, model := range models {
 		detail := providers.GetCapabilitiesDetailForModel("", model)
-		out[model] = map[string]int64{
-			"contextWindow": int64(detail.ContextWindow),
-			"maxOutput":     int64(detail.MaxOutput),
+		capsInput := make([]string, 0, 2)
+		if detail.Vision {
+			capsInput = append(capsInput, "image")
+		}
+		if detail.PDF {
+			capsInput = append(capsInput, "document")
+		}
+		out[model] = map[string]any{
+			"contextLength":   int64(detail.ContextWindow),
+			"maxOutputTokens": int64(detail.MaxOutput),
+			"reasoning":       detail.Reasoning,
+			"toolCall":        detail.Tools,
+			"webSearch":       detail.Search,
+			"capabilities": map[string]any{
+				"input":  capsInput,
+				"output": []string{},
+			},
 		}
 	}
 	return out
+}
+
+// shareKeyPrefix is the readable prefix the page shows beside a key — the
+// same mask the dashboard lists, so a recipient can match their issued key
+// against the link before pasting the full secret.
+func shareKeyPrefix(h *DashboardHandler, link shareLink) string {
+	ids := link.IssuedKeys
+	if linkKind(link) == "handoff" && link.KeyID != "" {
+		ids = []string{link.KeyID}
+	}
+	for _, keyID := range ids {
+		if key, ok := h.shareKey(keyID); ok && key.Key != "" {
+			mask := keikey.Mask(key.Key)
+			if len(mask) > 10 {
+				return mask[:10]
+			}
+			return mask
+		}
+	}
+	return ""
 }
 
 // HandleShareStats reports what an enrollment link's issued keys spent.
@@ -490,6 +581,15 @@ func (h *DashboardHandler) HandleShareStats(w http.ResponseWriter, r *http.Reque
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// The family contract the share page renders: windowed totals, the
+	// 24-hour strip, the top models and the (already masked on write) client
+	// addresses. `keys`/requests/… ride along for older templates.
+	family, err := h.Repo.ShareFamilyStats(masks, time.Now())
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	family.Recipients.Total = len(link.IssuedKeys)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"keys":             len(link.IssuedKeys),
 		"requests":         requests,
@@ -497,5 +597,10 @@ func (h *DashboardHandler) HandleShareStats(w http.ResponseWriter, r *http.Reque
 		"completionTokens": completion,
 		"cost":             cost,
 		"lastUsedAt":       last,
+		"totals":           family.Totals,
+		"recipients":       family.Recipients,
+		"hourly":           family.Hourly,
+		"models":           family.Models,
+		"clientIps":        family.ClientIps,
 	})
 }

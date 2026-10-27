@@ -20,6 +20,7 @@
     type RequestDetailItem,
   } from './types'
   import { costIn } from '../../lib/currency.svelte'
+  import { httpStatusMeta, httpStatusLabel, httpStatusChipClass, surfaceFamily } from './httpStatus'
 
   interface Props {
     details?: RequestDetailItem[]
@@ -118,40 +119,61 @@
     return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`
   }
 
-  // Codes, exactly as the reference chips: 200 pinned first, the rest of the
-  // window's codes after it. `error` is the bucket for rows written before the
-  // code was recorded, so those failures are still reachable.
-  const statusOptions = $derived.by(() => {
-    const codes = Object.keys(counts).filter((code) => /^\d+$/.test(code))
-    codes.sort((a, b) => (a === '200' ? -1 : b === '200' ? 1 : Number(b) - Number(a)))
-    const options = [
-      { id: 'all', label: 'All', count: Object.values(counts).reduce((sum, n) => sum + n, 0) },
-      ...codes.slice(0, 4).map((code) => ({ id: code, label: code, count: counts[code] ?? 0 })),
-    ]
-    const more = codes.slice(4)
-    if (more.length > 0) {
-      options.push({ id: '__more', label: 'More', count: more.reduce((sum, code) => sum + (counts[code] ?? 0), 0) })
-    }
-    if ((counts.error ?? 0) > 0) options.push({ id: 'error', label: 'ERR', count: counts.error ?? 0 })
-    return options
-  })
-  const moreCodes = $derived(Object.keys(counts).filter((code) => /^\d+$/.test(code)).slice(4))
+  // Status chips, exactly as the reference: the full label
+  // ("429 Too Many Requests · 3"), 200 pinned first, everything beyond the
+  // first few codes under a "More · N" popover, each chip tone-colored by the
+  // outcome family. `error` is the bucket for rows written before the code
+  // was recorded, so those failures stay reachable.
+  const numericCodes = $derived(Object.keys(counts).filter((code) => /^\d+$/.test(code)))
+  const pinnedCode = $derived(numericCodes.includes('200') ? '200' : numericCodes[0])
+  const primaryCodes = $derived(numericCodes.filter((code) => code !== pinnedCode).slice(0, 3))
+  const moreCodes = $derived(numericCodes.filter((code) => code !== pinnedCode).slice(3))
+  const moreTotal = $derived(moreCodes.reduce((sum, code) => sum + (counts[code] ?? 0), 0))
+  let moreOpen = $state(false)
 
   function pickStatus(id: string) {
-    if (id === '__more') return
+    moreOpen = false
     onStatusChange(id)
   }
 
-  function statusLabel(item: RequestDetailItem): string {
-    if (item.httpStatus && item.httpStatus > 0) return String(item.httpStatus)
-    return item.status === 'success' || item.status === 'ok' ? '200' : 'ERR'
+  /** The status cell's chip: short reason word next to the code, tone by
+   * family, full phrase + explainer in the title. */
+  function statusChip(item: RequestDetailItem): { label: string; cls: string; title: string } {
+    const meta = httpStatusMeta(item.httpStatus, item.status)
+    const code = item.httpStatus && item.httpStatus > 0 ? item.httpStatus : undefined
+    const cls =
+      meta.tone === 'ok'
+        ? 'text-emerald-600 dark:text-emerald-400'
+        : meta.tone === 'warn'
+          ? 'text-amber-600 dark:text-amber-400'
+          : meta.tone === 'bad'
+            ? 'text-red-600 dark:text-red-400'
+            : 'text-text-muted'
+    const codePart = code ? `${code} ` : ''
+    return {
+      label: `${codePart}${meta.short}`,
+      cls: `font-mono font-semibold ${cls}`,
+      title: `${codePart}${meta.label} — ${meta.explain}`,
+    }
   }
 
-  function statusTone(item: RequestDetailItem): string {
-    const code = item.httpStatus ?? (item.status === 'success' || item.status === 'ok' ? 200 : 500)
-    if (code === 499) return 'text-warning'
-    if (code >= 400) return 'text-danger'
-    return 'text-success'
+  /** The drawer and the status cell share this vocabulary; `auto` reads as
+   * "the client deferred the choice to the provider". */
+  const EFFORT_LABELS: Record<string, string> = {
+    minimal: 'Minimal',
+    low: 'Low',
+    medium: 'Medium',
+    high: 'High',
+    xhigh: 'X-High',
+    max: 'Max',
+    auto: 'Auto',
+  }
+
+  function clockTime(ts: string | undefined): string {
+    if (!ts) return ''
+    const d = new Date(ts)
+    if (Number.isNaN(d.getTime())) return ts
+    return d.toLocaleTimeString(undefined, { hour12: false })
   }
 
   let selectedDetail = $state<RequestDetailItem | null>(null)
@@ -267,6 +289,29 @@
       return acc.includes(q) || prov.includes(q) || mdl.includes(q) || id.includes(q)
     })
   })
+
+  // New-row highlight: a row that appeared in the last page refresh flashes
+  // the accent tint for 3s, so a live-refetched table shows what moved without
+  // an operator diffing timestamps. The seed load never flashes — a first
+  // page where every row lit up would read as an alarm, not as context.
+  let flashIds = $state<Set<string>>(new Set())
+  let knownIds = new Set<string>()
+  $effect(() => {
+    const ids = new Set(displayDetails.map((d) => d.id ?? ''))
+    const fresh = new Set<string>()
+    for (const id of ids) if (!knownIds.has(id) && id) fresh.add(id)
+    const seeded = knownIds.size === 0
+    knownIds = ids
+    if (fresh.size > 0 && !seeded) {
+      flashIds = new Set([...flashIds, ...fresh])
+      const arrived = fresh
+      setTimeout(() => {
+        const next = new Set(flashIds)
+        for (const id of arrived) next.delete(id)
+        flashIds = next
+      }, 3000)
+    }
+  })
 </script>
 
 {#if !embedded}
@@ -287,30 +332,91 @@
       <!-- Outcome chips: the filter runs on the server, so a page of twenty
            cannot hide every error in the window. -->
       <div class="inline-flex items-center gap-0.5 rounded-[7px] border border-border-subtle bg-surface p-0.5" role="group" aria-label="Filter requests by outcome">
-        {#each statusOptions as option (option.id)}
+        <button
+          type="button"
+          onclick={() => pickStatus('all')}
+          aria-pressed={status === 'all'}
+          class="cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-semibold tabular-nums transition-colors {status ===
+          'all'
+            ? 'bg-accent text-accent-fg'
+            : 'text-text-muted hover:text-text-main'}"
+        >
+          All<span class="ml-1 opacity-70">{Object.values(counts).reduce((sum, n) => sum + n, 0)}</span>
+        </button>
+        {#if pinnedCode}
           <button
             type="button"
-            onclick={() => pickStatus(option.id)}
-            class="cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-semibold tabular-nums transition-colors {status ===
-            option.id
-              ? 'bg-accent text-accent-fg'
-              : 'text-text-muted hover:text-text-main'}"
+            onclick={() => pickStatus(pinnedCode)}
+            aria-pressed={status === pinnedCode}
+            class="cursor-pointer rounded-[5px] border px-2 py-0.5 text-[11px] font-semibold tabular-nums transition-colors {status ===
+            pinnedCode
+              ? 'bg-accent text-accent-fg border-accent'
+              : httpStatusChipClass(Number(pinnedCode)) + ' hover:brightness-110'}"
           >
-            {option.label}<span class="ml-1 opacity-70">{option.count}</span>
+            {httpStatusLabel(Number(pinnedCode))}<span class="ml-1 opacity-70">{counts[pinnedCode] ?? 0}</span>
+          </button>
+        {/if}
+        {#each primaryCodes as code (code)}
+          <button
+            type="button"
+            onclick={() => pickStatus(code)}
+            aria-pressed={status === code}
+            title={httpStatusLabel(Number(code))}
+            class="cursor-pointer rounded-[5px] border px-2 py-0.5 text-[11px] font-semibold tabular-nums transition-colors {status ===
+            code
+              ? 'bg-accent text-accent-fg border-accent'
+              : httpStatusChipClass(Number(code)) + ' hover:brightness-110'}"
+          >
+            {httpStatusLabel(Number(code))}<span class="ml-1 opacity-70">{counts[code] ?? 0}</span>
           </button>
         {/each}
-        {#if moreCodes.length > 0}
-          <select
-            aria-label="More status codes"
-            value={status === 'all' || statusOptions.some((o) => o.id === status) ? '' : status}
-            onchange={(e) => onStatusChange((e.currentTarget as HTMLSelectElement).value)}
-            class="h-6 cursor-pointer rounded-[5px] border border-border-subtle bg-surface px-1 text-[10px] font-semibold text-text-muted"
-          >
-            <option value="">More</option>
-            {#each moreCodes as code (code)}
-              <option value={code}>{code} · {counts[code] ?? 0}</option>
-            {/each}
-          </select>
+        {#if moreCodes.length > 0 || (counts.error ?? 0) > 0}
+          <div class="relative">
+            <button
+              type="button"
+              onclick={() => (moreOpen = !moreOpen)}
+              aria-expanded={moreOpen}
+              title="More status filters"
+              class="h-full cursor-pointer rounded-[5px] border border-border-subtle px-2 py-0.5 text-[11px] font-semibold text-text-muted transition-colors hover:text-text-main"
+            >
+              More · {moreTotal + (counts.error ?? 0)}
+            </button>
+            {#if moreOpen}
+              <div class="absolute right-0 top-full z-20 mt-1 min-w-[190px] rounded-[9px] border border-border bg-popover p-1 shadow-[var(--shadow-popout)]" role="menu">
+                {#if moreCodes.length > 0}
+                  <p class="px-2 py-1 text-[9px] uppercase tracking-wider text-text-subtle">Status codes</p>
+                  {#each moreCodes as code (code)}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onclick={() => pickStatus(code)}
+                      class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[5px] px-2 py-1 text-left text-[11px] font-medium text-text-main transition-colors hover:bg-surface-3 {status ===
+                      code
+                        ? 'text-brand-500'
+                        : ''}"
+                    >
+                      <span>{httpStatusLabel(Number(code))}</span>
+                      <span class="tabular-nums text-text-muted">{counts[code] ?? 0}</span>
+                    </button>
+                  {/each}
+                {/if}
+                {#if (counts.error ?? 0) > 0}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onclick={() => pickStatus('error')}
+                    class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[5px] px-2 py-1 text-left text-[11px] font-medium text-red-600 dark:text-red-400 transition-colors hover:bg-surface-3 {status ===
+                    'error'
+                      ? 'bg-surface-3'
+                      : ''}"
+                  >
+                    <span>Legacy errors (no code)</span>
+                    <span class="tabular-nums">{counts.error ?? 0}</span>
+                  </button>
+                {/if}
+              </div>
+            {/if}
+          </div>
         {/if}
       </div>
       <!-- Search Filter -->
@@ -428,23 +534,17 @@
   {:else}
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse text-xs font-body">
-        <thead class="bg-surface-2 border-b border-border text-text-muted uppercase text-[10px] font-semibold tracking-wider">
+<thead class="bg-surface-2 border-b border-border text-text-muted uppercase text-[10px] font-semibold tracking-wider">
           <tr>
-            <th class="py-3 px-4 w-2"></th>
             {#each [
               { key: 'timestamp', label: 'Time', align: 'left' },
+              { key: 'model', label: 'Provider / model', align: 'left' },
+              { key: 'apiKey', label: 'API Key', align: 'left' },
               { key: 'status', label: 'Status', align: 'left' },
-              { key: '', label: 'Account', align: 'left' },
-              { key: 'provider', label: 'Provider', align: 'left' },
-              { key: 'model', label: 'Model', align: 'left' },
-              { key: 'apiKey', label: 'Client', align: 'left' },
-              { key: 'ttft', label: 'TTFT', align: 'right' },
-              { key: 'duration', label: 'Duration', align: 'right' },
+              { key: 'prompt', label: 'Tokens', align: 'right' },
               { key: 'tps', label: 'TPS', align: 'right' },
-              { key: 'prompt', label: 'Prompt', align: 'right' },
-              { key: 'completion', label: 'Completion', align: 'right' },
-              { key: 'cached', label: 'Cached', align: 'right' },
-              { key: 'cost', label: 'Cost', align: 'right' },
+              { key: 'ttft', label: 'TTFT', align: 'right' },
+              { key: 'duration', label: 'Done', align: 'right' },
             ] as col (col.label)}
               <th class="py-3 px-4 {col.align === 'right' ? 'text-right' : ''}">
                 {#if col.key}
@@ -460,38 +560,63 @@
                 {/if}
               </th>
             {/each}
-            <th class="py-3 px-4 text-right">Actions</th>
+            <th class="py-3 px-4 text-right"> </th>
           </tr>
         </thead>
         <tbody class="divide-y divide-border/60 font-code text-[11px]">
           {#each displayDetails as item}
-            {@const acc = resolveAccount(item)}
             <tr
-              class="hover:bg-surface-2 transition-colors cursor-pointer"
+              class="hover:bg-surface-2 transition-colors cursor-pointer {flashIds.has(item.id ?? '') ? 'animate-[flash-row_3s_ease-out_1]' : ''}"
               onclick={() => openDetail(item)}
             >
-              <td class="py-3 px-4">
-                <span
-                  class="block w-2 h-2 rounded-full {item.status === 'success' || item.status === 'ok'
-                    ? 'bg-success'
-                    : 'bg-danger'}"
-                ></span>
+              <!-- Time: absolute clock with an ago line, as the reference rows read -->
+              <td class="py-2.5 px-4 whitespace-nowrap">
+                <div class="font-mono text-[11px] text-text-main">{clockTime(item.timestamp)}</div>
+                <div class="font-sans text-[9px] text-text-subtle">{timeAgo(item.timestamp)}</div>
               </td>
-              <td class="py-3 px-4 text-text-muted whitespace-nowrap text-[11px]">
-                {timeAgo(item.timestamp)}
+              <!-- Provider / model: masked display name over the model in mono -->
+              <td class="py-2.5 px-4">
+                <div class="flex items-center gap-1.5 max-w-[170px]">
+                  {#if item.provider}
+                    <ProviderArtwork
+                      id={item.provider}
+                      alt={item.provider}
+                      class="w-3.5 h-3.5 object-contain rounded shrink-0"
+                    />
+                  {/if}
+                  <span title={item.provider || undefined} class="truncate font-sans text-[11px] font-medium text-text-main">
+                    {shownProvider(item)}
+                  </span>
+                </div>
+                <div class="truncate max-w-[170px] font-mono text-[10px] text-text-muted" title={item.model}>{item.model}</div>
               </td>
-              <td class="py-3 px-4">
+              <!-- API Key / client / IP: the credential that paid, the client name under it, the address under that -->
+              <td class="py-2.5 px-4">
+                <div class="flex flex-col gap-px max-w-[160px]">
+                  <span class="truncate font-mono text-[10px] text-text-main" title={item.clientKey || 'local-no-key'}>
+                    {item.clientKey || 'local-no-key'}
+                  </span>
+                  <span class="flex items-center gap-1 truncate font-sans text-[9px] text-text-subtle" title={resolveAccount(item).name}>
+                    <Icon name="person" size={9} class="shrink-0" />
+                    {resolveAccount(item).name}
+                  </span>
+                  <span class="truncate font-mono text-[9px] text-text-subtle" title={item.clientIp || ''}>
+                    {maskIpAddress(item.clientIp)}
+                  </span>
+                </div>
+              </td>
+              <!-- Status: delivery mode, the code chip with its explainer, the captured-stage icons, the surface family -->
+              <td class="py-2.5 px-4">
                 <div class="flex flex-col gap-0.5">
-                  <span class="font-mono text-[10px] font-semibold {statusTone(item)}">{statusLabel(item)}</span>
                   <span class="font-sans text-[9px] text-text-subtle">{item.stream ? 'streaming' : 'non-streaming'}</span>
+                  <span class={statusChip(item).cls} title={statusChip(item).title}>{statusChip(item).label}</span>
                   {#if item.reasoningEffort && item.reasoningEffort !== 'none'}
-                    {@const effortLabels: Record<string, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-High', max: 'Max', auto: 'Auto' }}
                     <span
                       class="inline-flex w-fit items-center gap-0.5 rounded-full border border-purple-500/25 bg-purple-500/10 px-1.5 py-px text-[9px] font-semibold text-purple-500"
-                      title={`Requested thinking effort: ${item.reasoningEffort}${item.reasoningEffort === 'auto' ? " (the provider decides)" : ''}`}
+                      title={`Requested thinking effort: ${item.reasoningEffort}${item.reasoningEffort === 'auto' ? ' (the provider decides)' : ''}`}
                     >
                       <Icon name="psychology" size={9} />
-                      {effortLabels[item.reasoningEffort] ?? item.reasoningEffort}
+                      {EFFORT_LABELS[item.reasoningEffort] ?? item.reasoningEffort}
                     </span>
                   {/if}
                   <span class="flex items-center gap-1 text-text-subtle" aria-label="Captured payload stages">
@@ -508,83 +633,55 @@
                       <Icon name="download" size={10} />
                     </span>
                   </span>
-                </div>
-              </td>
-              <td class="py-3 px-4">
-                <div class="flex items-center gap-1.5 max-w-[130px] truncate" title={acc.email ? `${acc.name} (${acc.email})` : acc.name}>
-                  <Icon name="person" size={13} class="text-text-subtle shrink-0" />
-                  <span class="truncate font-sans font-medium text-text-main text-[11px]">{acc.name}</span>
-                </div>
-              </td>
-              <td class="py-3 px-4">
-                <div class="flex items-center gap-1.5">
-                  {#if item.provider}
-                    <ProviderArtwork
-                      id={item.provider}
-                      alt={item.provider}
-                      class="w-3.5 h-3.5 object-contain rounded shrink-0"
-                    />
-                  {/if}
-                  <span title={item.provider || undefined} class="font-sans">
-                    {shownProvider(item)}
+                  <span class="font-sans text-[9px] text-text-subtle" title={`Request protocol: ${item.protocol || 'openai-chat'}`}>
+                    {surfaceFamily(item.protocol)}
                   </span>
                 </div>
               </td>
-              <td class="py-3 px-4 font-mono text-[11px] text-text-muted">
-                <span class="truncate block max-w-[120px]" title={item.model}>{item.model}</span>
-              </td>
-              <td class="py-3 px-4 font-mono text-[11px] text-text-muted">
-                <span class="block truncate max-w-[150px]" title={item.clientKey || 'No key'}>{item.clientKey || 'local-no-key'}</span>
-                <span class="block truncate max-w-[150px] text-[10px] text-text-subtle" title={item.clientIp || 'No address'}>
-                  {maskIpAddress(item.clientIp)}
-                </span>
-              </td>
-              <td class="py-3 px-4 text-right">
-                {item.latency?.ttft && item.latency.ttft > 0 ? formatDuration(item.latency.ttft) : '—'}
-              </td>
-              <td class="py-3 px-4 text-right font-medium text-text-main">
-                {formatDuration(item.latency?.total)}
-              </td>
-              <td class="py-3 px-4 text-right text-text-muted">
-                {item.latency?.total && item.tokens?.completion_tokens
-                  ? (item.tokens.completion_tokens / (item.latency.total / 1000)).toFixed(1)
-                  : '—'}
-              </td>
-              <td class="py-3 px-4 text-right">
-                <div class="flex flex-col items-end">
-                  <span>{fmt(item.tokens?.prompt_tokens)}</span>
-                  {#if item.tokens?.saved_tokens}
-                    <span title={`Saved ${fmt(item.tokens.saved_tokens)} tokens`}>
-                      <Badge variant="success" size="sm" class="text-[10px] px-1.5 py-0 font-semibold">
-                        {item.tokens.saved_percent ? `-${item.tokens.saved_percent}% RTK` : `saved ${fmt(item.tokens.saved_tokens)}`}
-                      </Badge>
-                    </span>
-                  {/if}
+              <!-- Tokens: IN / OUT over cached and cost, RTK savings kept as the fork's extra -->
+              <td class="py-2.5 px-4 text-right">
+                <div class="flex flex-col items-end gap-px">
+                  <span class="tabular-nums text-text-main">
+                    <span class="text-text-subtle">↑</span> {fmt(item.tokens?.prompt_tokens)}
+                    <span class="text-text-subtle">·</span>
+                    <span class="text-success">↓</span> <span class="text-success">{fmt(item.tokens?.completion_tokens)}</span>
+                  </span>
+                  <span class="flex items-center gap-1.5 tabular-nums text-[10px]">
+                    <span class="text-info">C {fmt(cachedTokensFor(item))}</span>
+                    <span class="text-warning">{item.cost ? costIn(item.cost, 2) : '—'}</span>
+                    {#if item.tokens?.saved_tokens}
+                      <span title={`Saved ${fmt(item.tokens.saved_tokens)} tokens (RTK)`} class="rounded bg-success/15 px-1 font-semibold text-success">
+                        -{item.tokens.saved_percent ?? ''}%
+                      </span>
+                    {/if}
+                  </span>
                 </div>
               </td>
-              <td class="py-3 px-4 text-right text-success">
-                {fmt(item.tokens?.completion_tokens)}
+              <td class="py-2.5 px-4 text-right text-text-muted tabular-nums">
+                {item.latency?.total && item.tokens?.completion_tokens
+                  ? `${(item.tokens.completion_tokens / (item.latency.total / 1000)).toFixed(1)}`
+                  : '—'}
               </td>
-              <td class="py-3 px-4 text-right text-info">
-                {fmt(cachedTokensFor(item))}
+              <td class="py-2.5 px-4 text-right text-text-muted">
+                {item.latency?.ttft && item.latency.ttft > 0 ? formatDuration(item.latency.ttft) : '—'}
               </td>
-              <td class="py-3 px-4 text-right font-mono text-emerald-500 text-[11px]">
-                {item.cost ? costIn(item.cost, 4) : '—'}
+              <td class="py-2.5 px-4 text-right font-medium text-text-main">
+                {formatDuration(item.latency?.total)}
               </td>
-              {#if isPanelVisible('details.payload')}
-              <td class="py-3 px-4 text-right">
-                <button
-                  type="button"
-                  onclick={(e) => {
-                    e.stopPropagation()
-                    openDetail(item)
-                  }}
-                  class="text-xs text-brand-500 hover:underline font-semibold cursor-pointer"
-                >
-                  View
-                </button>
+              <td class="py-2.5 px-4 text-right">
+                {#if isPanelVisible('details.payload')}
+                  <button
+                    type="button"
+                    onclick={(e) => {
+                      e.stopPropagation()
+                      openDetail(item)
+                    }}
+                    class="text-xs text-brand-500 hover:underline font-semibold cursor-pointer"
+                  >
+                    View
+                  </button>
+                {/if}
               </td>
-              {/if}
             </tr>
           {/each}
         </tbody>

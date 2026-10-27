@@ -111,10 +111,28 @@ type rawTotals struct {
 	cachedTokens     int64
 	cost             float64
 	lastUsed         string
+	// failed counts the window's rows that did not answer ok — the
+	// breakdown card's "N hit · M ok" line and its "% ok" subtitle read it.
+	failed int
+}
+
+// usageHistoryStatusOK folds the ledger's status vocabulary: empty predates
+// the column and meant success, "ok" and "success" are the spellings the
+// writers have used, everything else is a failure the breakdown should show.
+func usageHistoryStatusOK(status string) bool {
+	switch status {
+	case "", "ok", "success":
+		return true
+	default:
+		return false
+	}
 }
 
 func (t *rawTotals) add(row db.UsageHistoryRow, promptTok, complTok, cachedTok int64) {
 	t.requests++
+	if !usageHistoryStatusOK(row.Status) {
+		t.failed++
+	}
 	t.promptTokens += promptTok
 	t.completionTokens += complTok
 	t.cachedTokens += cachedTok
@@ -360,6 +378,9 @@ func (a *rawAggregate) unfoldRow(row db.UsageHistoryRow) {
 
 func subtractFrom(t *rawTotals, row db.UsageHistoryRow, promptTok, complTok, cachedTok int64) {
 	t.requests--
+	if !usageHistoryStatusOK(row.Status) {
+		t.failed--
+	}
 	t.promptTokens -= promptTok
 	t.completionTokens -= complTok
 	t.cachedTokens -= cachedTok
@@ -634,6 +655,8 @@ func applyRawAggregate(resp *UsageStatsResponse, agg *rawAggregate, nodeNameMap,
 		p.CompletionTokens = t.completionTokens
 		p.CachedTokens = t.cachedTokens
 		p.Cost = t.cost
+		failed_p := t.failed
+		p.FailedRequests = &failed_p
 		p.LastUsed = t.lastUsed
 		resp.ByProvider[key] = p
 	}
@@ -648,6 +671,8 @@ func applyRawAggregate(resp *UsageStatsResponse, agg *rawAggregate, nodeNameMap,
 		m.CompletionTokens = t.completionTokens
 		m.CachedTokens = t.cachedTokens
 		m.Cost = t.cost
+		failed_m := t.failed
+		m.FailedRequests = &failed_m
 		m.LastUsed = t.lastUsed
 		resp.ByModel[key] = m
 	}
@@ -666,6 +691,8 @@ func applyRawAggregate(resp *UsageStatsResponse, agg *rawAggregate, nodeNameMap,
 		a.CompletionTokens = t.completionTokens
 		a.CachedTokens = t.cachedTokens
 		a.Cost = t.cost
+		failed_a := t.failed
+		a.FailedRequests = &failed_a
 		a.LastUsed = t.lastUsed
 		resp.ByAccount[accKey] = a
 	}
@@ -687,6 +714,8 @@ func applyRawAggregate(resp *UsageStatsResponse, agg *rawAggregate, nodeNameMap,
 		k.CompletionTokens = t.completionTokens
 		k.CachedTokens = t.cachedTokens
 		k.Cost = t.cost
+		failed_k := t.failed
+		k.FailedRequests = &failed_k
 		k.LastUsed = t.lastUsed
 		resp.ByApiKey[key] = k
 	}
@@ -702,6 +731,8 @@ func applyRawAggregate(resp *UsageStatsResponse, agg *rawAggregate, nodeNameMap,
 		e.CompletionTokens = t.completionTokens
 		e.CachedTokens = t.cachedTokens
 		e.Cost = t.cost
+		failed_e := t.failed
+		e.FailedRequests = &failed_e
 		e.LastUsed = t.lastUsed
 		resp.ByEndpoint[key] = e
 	}
@@ -714,6 +745,8 @@ func applyRawAggregate(resp *UsageStatsResponse, agg *rawAggregate, nodeNameMap,
 		c.CompletionTokens = t.completionTokens
 		c.CachedTokens = t.cachedTokens
 		c.Cost = t.cost
+		failed_c := t.failed
+		c.FailedRequests = &failed_c
 		c.LastUsed = t.lastUsed
 		resp.ByClient[key] = c
 	}
@@ -726,6 +759,7 @@ func applyRawAggregate(resp *UsageStatsResponse, agg *rawAggregate, nodeNameMap,
 		c.CompletionTokens = t.completionTokens
 		c.CachedTokens = t.cachedTokens
 		c.Cost = t.cost
+		c.FailedRequests = &t.failed
 		c.LastUsed = t.lastUsed
 		resp.ByClientIp[key] = c
 	}

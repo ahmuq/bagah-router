@@ -49,6 +49,21 @@
   let selectedModel = $state('')
   let temperature = $state('0.7')
   let maxTokens = $state('1024')
+  // Thinking effort for the test turn. Empty = not sent — the model answers
+  // with its default; a level maps to the reasoning_effort field the
+  // OpenAI-shaped route expects, and the gateway translates for dialects that
+  // name the knob differently (Anthropic budget_tokens, Gemini thinkingConfig).
+  const EFFORT_LEVELS = ['', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+  const EFFORT_LABELS: Record<string, string> = {
+    '': 'Off (model default)',
+    minimal: 'Minimal',
+    low: 'Low',
+    medium: 'Medium',
+    high: 'High',
+    xhigh: 'X-High',
+    max: 'Max',
+  }
+  let effort = $state('')
   let input = $state('')
 
   let sessions = $state<Session[]>([])
@@ -197,6 +212,7 @@
       if (Number.isFinite(temp) && temp >= 0) body.temperature = temp
       const max = Number(maxTokens)
       if (Number.isFinite(max) && max > 0) body.max_tokens = Math.round(max)
+      if (EFFORT_LEVELS.includes(effort) && effort !== '') body.reasoning_effort = effort
 
       const res = await fetch('/v1/chat/completions', {
         method: 'POST',
@@ -353,6 +369,18 @@
           <label class="flex w-[100px] flex-col gap-1">
             <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Max tokens</span>
             <input type="text" inputmode="numeric" bind:value={maxTokens} class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 font-code text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none" aria-label="Max tokens" />
+          </label>
+          <label class="flex w-[128px] flex-col gap-1">
+            <span class="flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">
+              Thinking
+              <span title="Requests reasoning_effort on the turn. Levels the model does not support are answered by its own default — the lab shows what the provider actually does, not what we hope."
+                class="cursor-help text-text-subtle">ⓘ</span>
+            </span>
+            <select bind:value={effort} class="h-8 w-full cursor-pointer rounded-[9px] border border-border-subtle bg-surface-2 px-2 font-code text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none" aria-label="Thinking effort">
+              {#each EFFORT_LEVELS as level (level)}
+                <option value={level}>{EFFORT_LABELS[level]}</option>
+              {/each}
+            </select>
           </label>
           <Button variant="secondary" size="sm" onclick={loadModels} loading={loadingModels}>Refresh</Button>
         </div>

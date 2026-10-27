@@ -1476,3 +1476,8 @@ body {
   transform: none !important;
   opacity: 1 !important;
 }
+
+@keyframes flash-row {
+  0% { background-color: color-mix(in srgb, var(--app-accent) 14%, transparent); }
+  100% { background-color: transparent; }
+}

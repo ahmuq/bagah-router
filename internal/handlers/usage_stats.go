@@ -93,6 +93,10 @@ type ProviderUsageItem struct {
 	CompletionTokens int64   `json:"completionTokens"`
 	CachedTokens     int64   `json:"cachedTokens"`
 	Cost             float64 `json:"cost"`
+	// FailedRequests counts the bucket's rows that did not answer ok. Nil
+	// means unknown: daily rollups written before this field existed carry
+	// no split, so the breakdown hides "% ok" instead of inventing 100%.
+	FailedRequests *int `json:"failedRequests,omitempty"`
 	// LastUsed is the newest request timestamp in the bucket. A daily window
 	// cannot fill it (a usageDaily row is keyed by date and carries no time),
 	// so the dashboard renders it blank there rather than inventing midnight.
@@ -105,9 +109,13 @@ type ModelUsageItem struct {
 	CompletionTokens int64   `json:"completionTokens"`
 	CachedTokens     int64   `json:"cachedTokens"`
 	Cost             float64 `json:"cost"`
-	RawModel         string  `json:"rawModel"`
-	Provider         string  `json:"provider"`
-	LastUsed         string  `json:"lastUsed"`
+	// FailedRequests counts the bucket's rows that did not answer ok. Nil
+	// means unknown: daily rollups written before this field existed carry
+	// no split, so the breakdown hides "% ok" instead of inventing 100%.
+	FailedRequests *int   `json:"failedRequests,omitempty"`
+	RawModel       string `json:"rawModel"`
+	Provider       string `json:"provider"`
+	LastUsed       string `json:"lastUsed"`
 }
 
 type AccountUsageItem struct {
@@ -116,11 +124,15 @@ type AccountUsageItem struct {
 	CompletionTokens int64   `json:"completionTokens"`
 	CachedTokens     int64   `json:"cachedTokens"`
 	Cost             float64 `json:"cost"`
-	RawModel         string  `json:"rawModel"`
-	Provider         string  `json:"provider"`
-	ConnectionID     string  `json:"connectionId"`
-	AccountName      string  `json:"accountName"`
-	LastUsed         string  `json:"lastUsed"`
+	// FailedRequests counts the bucket's rows that did not answer ok. Nil
+	// means unknown: daily rollups written before this field existed carry
+	// no split, so the breakdown hides "% ok" instead of inventing 100%.
+	FailedRequests *int   `json:"failedRequests,omitempty"`
+	RawModel       string `json:"rawModel"`
+	Provider       string `json:"provider"`
+	ConnectionID   string `json:"connectionId"`
+	AccountName    string `json:"accountName"`
+	LastUsed       string `json:"lastUsed"`
 }
 
 type ApiKeyUsageItem struct {
@@ -129,12 +141,16 @@ type ApiKeyUsageItem struct {
 	CompletionTokens int64   `json:"completionTokens"`
 	CachedTokens     int64   `json:"cachedTokens"`
 	Cost             float64 `json:"cost"`
-	RawModel         string  `json:"rawModel"`
-	Provider         string  `json:"provider"`
-	ApiKeyMasked     string  `json:"apiKeyMasked,omitempty"`
-	KeyName          string  `json:"keyName"`
-	ApiKeyKey        string  `json:"apiKeyKey"`
-	LastUsed         string  `json:"lastUsed"`
+	// FailedRequests counts the bucket's rows that did not answer ok. Nil
+	// means unknown: daily rollups written before this field existed carry
+	// no split, so the breakdown hides "% ok" instead of inventing 100%.
+	FailedRequests *int   `json:"failedRequests,omitempty"`
+	RawModel       string `json:"rawModel"`
+	Provider       string `json:"provider"`
+	ApiKeyMasked   string `json:"apiKeyMasked,omitempty"`
+	KeyName        string `json:"keyName"`
+	ApiKeyKey      string `json:"apiKeyKey"`
+	LastUsed       string `json:"lastUsed"`
 }
 
 type EndpointUsageItem struct {
@@ -143,10 +159,14 @@ type EndpointUsageItem struct {
 	CompletionTokens int64   `json:"completionTokens"`
 	CachedTokens     int64   `json:"cachedTokens"`
 	Cost             float64 `json:"cost"`
-	Endpoint         string  `json:"endpoint"`
-	RawModel         string  `json:"rawModel"`
-	Provider         string  `json:"provider"`
-	LastUsed         string  `json:"lastUsed"`
+	// FailedRequests counts the bucket's rows that did not answer ok. Nil
+	// means unknown: daily rollups written before this field existed carry
+	// no split, so the breakdown hides "% ok" instead of inventing 100%.
+	FailedRequests *int   `json:"failedRequests,omitempty"`
+	Endpoint       string `json:"endpoint"`
+	RawModel       string `json:"rawModel"`
+	Provider       string `json:"provider"`
+	LastUsed       string `json:"lastUsed"`
 }
 
 // ClientUsageItem is one "client" or "client IP" bucket. The label is what the
@@ -157,8 +177,12 @@ type ClientUsageItem struct {
 	CompletionTokens int64   `json:"completionTokens"`
 	CachedTokens     int64   `json:"cachedTokens"`
 	Cost             float64 `json:"cost"`
-	LastUsed         string  `json:"lastUsed,omitempty"`
-	Label            string  `json:"label,omitempty"`
+	// FailedRequests counts the bucket's rows that did not answer ok. Nil
+	// means unknown: daily rollups written before this field existed carry
+	// no split, so the breakdown hides "% ok" instead of inventing 100%.
+	FailedRequests *int   `json:"failedRequests,omitempty"`
+	LastUsed       string `json:"lastUsed,omitempty"`
+	Label          string `json:"label,omitempty"`
 }
 
 type UsageStatsResponse struct {
