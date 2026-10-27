@@ -177,6 +177,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// Models
 		r.Get("/models/custom", h.HandleGetCustomModels)
 		r.Get("/models/caps", h.HandleGetModelCaps)
+		r.Put("/models/limits", h.HandleSetModelLimits)
 		r.Post("/models/custom", h.HandleSaveCustomModel)
 		r.Delete("/models/custom/{key}", h.HandleDeleteCustomModel)
 		r.Delete("/models/custom/*", h.HandleDeleteCustomModel)

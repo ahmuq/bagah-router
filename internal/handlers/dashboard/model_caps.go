@@ -48,6 +48,9 @@ type modelCaps struct {
 	MaxOutput      int      `json:"maxOutput"`
 	ThinkingLevels []string `json:"thinkingLevels"`
 	Free           bool     `json:"free"`
+	// LimitsOverridden says the two numbers above are the operator's, not the
+	// catalog's, so the row can offer a reset that means something.
+	LimitsOverridden bool `json:"limitsOverridden"`
 }
 
 // HandleGetModelCaps handles GET /api/models/caps?provider=<id>.
@@ -78,6 +81,9 @@ func (h *DashboardHandler) HandleGetModelCaps(w http.ResponseWriter, r *http.Req
 			ContextWindow: detail.ContextWindow,
 			MaxOutput:     detail.MaxOutput,
 			Free:          isModelFree(resolved, model),
+		}
+		if _, ok := providers.ModelLimitsOverride(resolved, model); ok {
+			entry.LimitsOverridden = true
 		}
 		if levels := providers.GetThinkingLevels(resolved, model); levels != nil {
 			entry.ThinkingLevels = levels
@@ -158,6 +164,9 @@ func (h *DashboardHandler) customModelCaps(provider, resolved string, staticMode
 			ContextWindow: detail.ContextWindow,
 			MaxOutput:     detail.MaxOutput,
 			Free:          isModelFree(cm.ProviderAlias, cm.ID),
+		}
+		if _, ok := providers.ModelLimitsOverride(cm.ProviderAlias, cm.ID); ok {
+			entry.LimitsOverridden = true
 		}
 		if levels := providers.GetThinkingLevels(cm.ProviderAlias, cm.ID); levels != nil {
 			entry.ThinkingLevels = levels

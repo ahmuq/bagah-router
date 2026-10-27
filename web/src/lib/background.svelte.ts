@@ -1,0 +1,214 @@
+/**
+ * The console's background layer.
+ *
+ * Cosmetic settings live in localStorage so they can be read synchronously at
+ * boot, before the first paint; the image itself is a Blob and lives in
+ * IndexedDB, because a 2 MB data URL in localStorage would blow the quota and
+ * take the rest of the dashboard's preferences with it.
+ *
+ * `apply()` publishes the result as CSS custom properties on `<html>`, so
+ * changing the opacity repaints one composited layer instead of re-rendering
+ * the Svelte tree. The default artwork is `public/app-backdrop.svg` — original,
+ * a few kilobytes, and replaceable by the operator.
+ */
+const STORAGE_KEY = '9router-background'
+const DB_NAME = '9router-appearance'
+const DB_STORE = 'assets'
+const BLOB_KEY = 'background'
+/** A 40 MB wallpaper decodes to ~160 MB in the compositor on a 1 vCPU box. */
+const MAX_UPLOAD_BYTES = 12 * 1024 * 1024
+export const DEFAULT_BACKGROUND_URL = '/app-backdrop.svg'
+
+export interface AppBackground {
+  readonly enabled: boolean
+  /** 0–100: how strongly the artwork shows through the page colour. */
+  readonly opacity: number
+  /** 0–40 px: how hard the artwork itself is blurred. */
+  readonly blur: number
+  /** 100–180 %: cover zoom. */
+  readonly scale: number
+  readonly hasCustom: boolean
+  /** Bumps on every upload so a replacement reloads even while one is set. */
+  readonly revision: number
+}
+
+export const BACKGROUND_DEFAULTS: AppBackground = {
+  enabled: true,
+  // The bundled artwork is a night scene, so a reference-sized 20% would be
+  // indistinguishable from the page colour behind it; 48% is where the horizon
+  // reads through the glass without competing with the panels.
+  opacity: 60,
+  blur: 2,
+  scale: 100,
+  hasCustom: false,
+  revision: 0,
+}
+
+function clamp(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, Math.round(n)))
+}
+
+/** Repairs anything read back from storage; exported for its unit test. */
+export function normalizeBackground(raw: unknown): AppBackground {
+  const source = (raw && typeof raw === 'object' ? raw : {}) as Partial<AppBackground>
+  return {
+    enabled: source.enabled !== false,
+    opacity: clamp(source.opacity, 0, 100, BACKGROUND_DEFAULTS.opacity),
+    blur: clamp(source.blur, 0, 40, BACKGROUND_DEFAULTS.blur),
+    scale: clamp(source.scale, 100, 180, BACKGROUND_DEFAULTS.scale),
+    hasCustom: source.hasCustom === true,
+    revision: clamp(source.revision, 0, Number.MAX_SAFE_INTEGER, 0),
+  }
+}
+
+function read(): AppBackground {
+  if (typeof localStorage === 'undefined') return { ...BACKGROUND_DEFAULTS }
+  try {
+    return normalizeBackground(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'))
+  } catch {
+    return { ...BACKGROUND_DEFAULTS }
+  }
+}
+
+function persist(next: AppBackground): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+  } catch {
+    // Private mode or a full quota: the in-memory copy still drives this
+    // session, which is better than refusing the change outright.
+  }
+}
+
+let state = $state<AppBackground>(read())
+let objectURL: string | null = null
+
+export function backgroundSettings(): AppBackground {
+  return state
+}
+
+/** Publishes the current settings to CSS. Safe to call before/without IndexedDB. */
+export function applyBackground(): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  const url = objectURL ?? DEFAULT_BACKGROUND_URL
+  root.style.setProperty('--app-bg-image', `url("${url}")`)
+  root.style.setProperty('--app-bg-opacity', state.enabled ? (state.opacity / 100).toFixed(2) : '0')
+  root.style.setProperty('--app-bg-blur', `${state.blur}px`)
+  root.style.setProperty('--app-bg-scale', (state.scale / 100).toFixed(2))
+  root.dataset.bgActive = state.enabled ? 'true' : 'false'
+}
+
+/*
+ * IndexedDB reports completion through events, not a promise. The build targets
+ * ES2023 (older Safari on a phone still opens this dashboard), so
+ * `Promise.withResolvers` is not available; one executor helper here keeps the
+ * rest of the module linear.
+ */
+function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+}
+
+function transactionDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+}
+
+function openDB(): Promise<IDBDatabase> {
+  const request = indexedDB.open(DB_NAME, 1)
+  request.onupgradeneeded = () => {
+    const db = request.result
+    if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE)
+  }
+  return requestResult(request)
+}
+
+async function readBlob(): Promise<Blob | null> {
+  const db = await openDB()
+  try {
+    const result = await requestResult(db.transaction(DB_STORE, 'readonly').objectStore(DB_STORE).get(BLOB_KEY))
+    return result instanceof Blob ? result : null
+  } finally {
+    db.close()
+  }
+}
+
+async function writeBlob(blob: Blob): Promise<void> {
+  const db = await openDB()
+  try {
+    const tx = db.transaction(DB_STORE, 'readwrite')
+    tx.objectStore(DB_STORE).put(blob, BLOB_KEY)
+    await transactionDone(tx)
+  } finally {
+    db.close()
+  }
+}
+
+async function deleteBlob(): Promise<void> {
+  const db = await openDB()
+  try {
+    const tx = db.transaction(DB_STORE, 'readwrite')
+    tx.objectStore(DB_STORE).delete(BLOB_KEY)
+    await transactionDone(tx)
+  } finally {
+    db.close()
+  }
+}
+
+function swapObjectURL(blob: Blob | null): void {
+  if (objectURL) URL.revokeObjectURL(objectURL)
+  objectURL = blob ? URL.createObjectURL(blob) : null
+}
+
+/**
+ * Restores a stored image at boot. The default artwork is already drawn by
+ * CSS, so a missing blob (fresh install, private mode) is not an error.
+ */
+export async function initBackground(): Promise<void> {
+  applyBackground()
+  if (typeof indexedDB === 'undefined') return
+  try {
+    const blob = await readBlob()
+    if (!blob) return
+    swapObjectURL(blob)
+    state = { ...state, hasCustom: true }
+    applyBackground()
+  } catch {
+    // No IndexedDB access: keep the default artwork.
+  }
+}
+
+export async function setBackgroundImage(file: File): Promise<void> {
+  if (!file.type.startsWith('image/')) throw new Error('Choose an image file (PNG, JPEG, WebP or AVIF).')
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error(`That image is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is 12 MB.`)
+  }
+  await writeBlob(file)
+  swapObjectURL(file)
+  state = { ...state, hasCustom: true, enabled: true, revision: state.revision + 1 }
+  persist(state)
+  applyBackground()
+}
+
+export async function clearBackgroundImage(): Promise<void> {
+  try {
+    await deleteBlob()
+  } finally {
+    swapObjectURL(null)
+    state = { ...state, hasCustom: false, revision: state.revision + 1 }
+    persist(state)
+    applyBackground()
+  }
+}
+
+export function updateBackground(patch: Partial<AppBackground>): void {
+  state = normalizeBackground({ ...state, ...patch, hasCustom: state.hasCustom })
+  persist(state)
+  applyBackground()
+}

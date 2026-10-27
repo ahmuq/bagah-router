@@ -326,6 +326,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Post("/api/vault/rotate", dashH.HandleRotateVault)
 	r.Get("/api/models/custom", dashH.HandleGetCustomModels)
 	r.Get("/api/models/caps", dashH.HandleGetModelCaps)
+	r.Put("/api/models/limits", dashH.HandleSetModelLimits)
 	r.Post("/api/models/custom", dashH.HandleSaveCustomModel)
 	r.Delete("/api/models/custom/{key}", dashH.HandleDeleteCustomModel)
 	r.Get("/api/models/disabled", dashH.HandleGetDisabledModels)
@@ -521,12 +522,11 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	r.HandleFunc("/assets/*", webH.ServeHTTP)
 	r.HandleFunc("/providers/*", webH.ServeHTTP)
 	r.HandleFunc("/icons/*", webH.ServeHTTP)
-	r.HandleFunc("/favicon.ico", webH.ServeHTTP)
-	r.HandleFunc("/favicon.svg", webH.ServeHTTP)
-	r.HandleFunc("/icons.svg", webH.ServeHTTP)
-	r.HandleFunc("/sw.js", webH.ServeHTTP)
-	r.HandleFunc("/manifest.webmanifest", webH.ServeHTTP)
-	r.HandleFunc("/manifest.json", webH.ServeHTTP)
+	// Every other top-level file in the bundle: favicons, the manifest, the
+	// service worker and any asset a later build adds to web/public.
+	for _, name := range web.StaticPaths() {
+		r.HandleFunc("/"+name, webH.ServeHTTP)
+	}
 	r.HandleFunc("/api/hello", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		if r.Method != http.MethodHead {

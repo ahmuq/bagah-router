@@ -9,6 +9,7 @@ import (
 
 	"9router/proxy/internal/config"
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/handlers/dashboard"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/translator"
 	"9router/proxy/internal/vault"
@@ -24,6 +25,10 @@ var DatabaseModule = fx.Module("database",
 	// startup side effect. As a Provide it would be rejected for returning
 	// only an error.
 	fx.Invoke(MigrateVault),
+	// The operator's per-model limit overrides live in the kv table; publish
+	// them before the first request so a restart keeps the corrections the
+	// dashboard shows.
+	fx.Invoke(func(repo *db.Repo) { dashboard.LoadModelLimits(repo) }),
 )
 
 // ProvideDatabase initializes the global SQLite database and registers an OnStop lifecycle hook to close it cleanly.

@@ -73,6 +73,38 @@ func Handler() http.Handler {
 	})
 }
 
+// StaticPaths lists the top-level files of the embedded bundle that the router
+// must serve as themselves, excluding the SPA entry document.
+//
+// The router used to enumerate them (`/favicon.svg`, `/icons.svg`, `/sw.js`,
+// `/manifest.webmanifest`), so a file added to web/public was embedded, shipped
+// and then 404'd — which is exactly what happened to the console backdrop: the
+// asset was in the binary, the browser asked for it, and every request answered
+// 404 while the page fell back to a flat colour. Listing the bundle instead
+// means one place to add an asset: web/public.
+func StaticPaths() []string {
+	subFS, err := fs.Sub(DistFS, "dist")
+	if err != nil {
+		return nil
+	}
+	entries, err := fs.ReadDir(subFS, ".")
+	if err != nil {
+		return nil
+	}
+	paths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if name == "index.html" || strings.HasPrefix(name, ".") {
+			continue
+		}
+		paths = append(paths, name)
+	}
+	return paths
+}
+
 // isFile reports whether `name` is a regular file in the embedded FS.
 func isFile(subFS fs.FS, name string) bool {
 	f, err := subFS.Open(name)

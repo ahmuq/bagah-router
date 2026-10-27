@@ -43,6 +43,7 @@
   import { setHiddenNavEntries } from './lib/navVisibility.svelte'
   import { setDisplayCurrency } from './lib/currency.svelte'
   import { applyAnimationLevel } from './lib/displayPrefs'
+  import { initBackground } from './lib/background.svelte'
 
   let activeTab = $state<ActiveTab>(
     typeof window !== 'undefined' ? pathToTab(window.location.pathname) : 'endpoint'
@@ -188,6 +189,7 @@
 
   onMount(() => {
     applyAnimationLevel()
+    void initBackground()
     const unsubscribeUnauthorized = onUnauthorized(() => {
       isAuthenticatedState = false
       requireLogin = true

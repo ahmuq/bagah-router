@@ -83,6 +83,7 @@
   import EditConnectionModal, { type ConnectionUpdate } from './EditConnectionModal.svelte'
   import AddConnectionModal from './AddConnectionModal.svelte'
   import AddCustomModelModal from './AddCustomModelModal.svelte'
+  import ModelLimitsModal from './ModelLimitsModal.svelte'
   import { nodeLimitsDraftOf, nodeLimitsSummary, nodeLimitsUsageSummary } from '../../lib/node-limits'
   import type { ProviderNodeLimitsPatch } from '../../api/client'
   import Badge from '../../lib/ui/Badge.svelte'
@@ -707,6 +708,42 @@
   let showAddKeyModal = $state(false)
   let addConnectionError = $state('')
   let showAddCustomModelModal = $state(false)
+  // The model whose limits the dialog is editing, and whether that save is in
+  // flight. One instance serves every row.
+  let limitsTarget = $state<{
+    id: string
+    name: string
+    contextWindow: number
+    maxOutput: number
+    overridden: boolean
+  } | null>(null)
+  let limitsSaving = $state(false)
+
+  function openModelLimits(model: { id: string; name?: string }, caps?: ModelCaps) {
+    limitsTarget = {
+      id: model.id,
+      name: model.name || '',
+      contextWindow: caps?.contextWindow ?? 0,
+      maxOutput: caps?.maxOutput ?? 0,
+      overridden: caps?.limitsOverridden === true,
+    }
+  }
+
+  async function saveModelLimits(contextWindow: number, maxOutput: number) {
+    const target = limitsTarget
+    if (!target) return
+    limitsSaving = true
+    try {
+      await api.setModelLimits({ provider: storageAlias, model: target.id, contextWindow, maxOutput })
+      // Re-read rather than assume: clearing an override must show the catalog's
+      // numbers again, and only the server knows what those are.
+      const fresh = await api.getModelCaps(storageAlias).catch(() => null)
+      if (fresh?.caps) modelCaps = { ...modelCaps, ...fresh.caps }
+      limitsTarget = null
+    } finally {
+      limitsSaving = false
+    }
+  }
   let showEditNodeModal = $state(false)
   let showHeaderOverrides = $state(false)
   // Freebuff specific state & session tracking
@@ -4597,6 +4634,19 @@
                     <span class="text-text-subtle/70" title="No output limit declared for this model">n/a out</span>
                   {/if}
                 </span>
+                <button
+                  type="button"
+                  onclick={() => openModelLimits(model, rowCaps)}
+                  class="shrink-0 cursor-pointer rounded-[5px] p-0.5 text-text-subtle transition-colors hover:bg-surface-2 hover:text-text-main"
+                  title={rowCaps?.limitsOverridden
+                    ? 'Edit limits — an operator override is active for this model'
+                    : 'Edit these limits'}
+                  aria-label="Edit context and output limits for {model.id}"
+                >
+                  <span class="material-symbols-outlined" style="font-size:13px">
+                    {rowCaps?.limitsOverridden ? 'edit_notifications' : 'edit'}
+                  </span>
+                </button>
               </span>
             </div>
               {#if modelTestErrors[model.id]}
@@ -5331,6 +5381,19 @@
   onBulkSaved={handleBulkModelsSaved}
 />
 {/if}
+
+<!-- 5c. Per-model context/output override -->
+<ModelLimitsModal
+  isOpen={limitsTarget !== null}
+  modelId={limitsTarget?.id ?? ''}
+  modelName={limitsTarget?.name ?? ''}
+  contextWindow={limitsTarget?.contextWindow ?? 0}
+  maxOutput={limitsTarget?.maxOutput ?? 0}
+  overridden={limitsTarget?.overridden ?? false}
+  saving={limitsSaving}
+  onClose={() => (limitsTarget = null)}
+  onSave={saveModelLimits}
+/>
 
 <!-- 5a. Per-provider header overrides (upstream CustomConfigCard parity) -->
 <ProviderHeaderOverridesModal

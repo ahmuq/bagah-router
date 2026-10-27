@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Dusk over a mountain lake">
+  <!--
+    The console's default backdrop.
+
+    Original artwork, drawn in gradients rather than shipped as a photograph:
+    the reference dashboard bundles a character illustration, which is not ours
+    to redistribute. This keeps the same job — a lit horizon behind frosted
+    panels, so the glass has something to refract — at a few kilobytes and with
+    no licence attached. An operator can replace it from Settings > Appearance.
+  -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a1026"/>
+      <stop offset="0.38" stop-color="#1b2b57"/>
+      <stop offset="0.66" stop-color="#4a3477"/>
+      <stop offset="0.85" stop-color="#b85560"/>
+      <stop offset="1" stop-color="#241428"/>
+    </linearGradient>
+    <radialGradient id="sunGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#ffe9c9" stop-opacity="0.95"/>
+      <stop offset="0.32" stop-color="#ffab74" stop-opacity="0.6"/>
+      <stop offset="0.7" stop-color="#e0676a" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#d9555f" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3666"/>
+      <stop offset="1" stop-color="#191833"/>
+    </linearGradient>
+    <linearGradient id="mid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#231f42"/>
+      <stop offset="1" stop-color="#0e0d1d"/>
+    </linearGradient>
+    <linearGradient id="near" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#120f21"/>
+      <stop offset="1" stop-color="#050509"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6b4055" stop-opacity="0.55"/>
+      <stop offset="0.45" stop-color="#241b34" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#080810"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="42"/>
+    </filter>
+    <filter id="cloud" x="-20%" y="-60%" width="140%" height="220%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <filter id="mist" x="-20%" y="-40%" width="140%" height="180%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+  </defs>
+
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+
+  <!-- Stars, thinning towards the lit horizon. -->
+  <g fill="#dfe6ff">
+    <circle cx="180" cy="120" r="1.6" opacity="0.7"/>
+    <circle cx="312" cy="210" r="1.1" opacity="0.5"/>
+    <circle cx="455" cy="96" r="1.4" opacity="0.6"/>
+    <circle cx="560" cy="182" r="1" opacity="0.4"/>
+    <circle cx="720" cy="128" r="1.7" opacity="0.65"/>
+    <circle cx="905" cy="72" r="1.2" opacity="0.5"/>
+    <circle cx="1040" cy="150" r="1" opacity="0.45"/>
+    <circle cx="1260" cy="88" r="1.5" opacity="0.55"/>
+    <circle cx="1410" cy="170" r="1.1" opacity="0.4"/>
+    <circle cx="1580" cy="104" r="1.6" opacity="0.6"/>
+    <circle cx="1740" cy="196" r="1" opacity="0.45"/>
+    <circle cx="1180" cy="232" r="0.9" opacity="0.3"/>
+    <circle cx="360" cy="300" r="0.9" opacity="0.3"/>
+  </g>
+
+  <!-- Sun low over the ridge. -->
+  <circle cx="1270" cy="560" r="430" fill="url(#sunGlow)" filter="url(#glow)"/>
+  <circle cx="1270" cy="566" r="74" fill="#ffe9c9" opacity="0.55" filter="url(#glow)"/>
+
+  <!-- Cloud banks catching the last light. -->
+  <g filter="url(#cloud)">
+    <ellipse cx="470" cy="470" rx="360" ry="52" fill="#4a3f79" opacity="0.55"/>
+    <ellipse cx="820" cy="392" rx="300" ry="40" fill="#5a4a86" opacity="0.4"/>
+    <ellipse cx="1500" cy="430" rx="330" ry="46" fill="#7a4a70" opacity="0.42"/>
+    <ellipse cx="1180" cy="330" rx="420" ry="34" fill="#3c3568" opacity="0.35"/>
+    <ellipse cx="1730" cy="520" rx="260" ry="38" fill="#b06a6a" opacity="0.3"/>
+  </g>
+
+  <!-- Far ridge. -->
+  <path d="M0 690 L150 636 L300 672 L470 596 L610 648 L760 588 L900 640 L1050 604 L1210 656 L1380 612 L1540 664 L1700 620 L1830 660 L1920 640 L1920 1080 L0 1080 Z" fill="url(#far)" opacity="0.9"/>
+
+  <!-- Water: the horizon line and the sun's path on it. -->
+  <rect x="0" y="700" width="1920" height="380" fill="url(#water)"/>
+  <g fill="#ffb98a" opacity="0.33" filter="url(#mist)">
+    <ellipse cx="1270" cy="742" rx="300" ry="10"/>
+    <ellipse cx="1262" cy="792" rx="210" ry="7"/>
+    <ellipse cx="1256" cy="846" rx="140" ry="5"/>
+  </g>
+
+  <!-- Near shore, framing the bottom edge. -->
+  <path d="M0 900 L180 846 L330 892 L470 858 L640 912 L820 878 L980 930 L1150 892 L1320 940 L1500 904 L1680 946 L1840 912 L1920 934 L1920 1080 L0 1080 Z" fill="url(#near)"/>
+
+  <!-- A few foreground trees, kept as silhouettes. -->
+  <g fill="#050508" opacity="0.92">
+    <path d="M250 900 L262 760 L268 900 Z"/>
+    <path d="M286 906 L300 782 L310 906 Z"/>
+    <path d="M1620 918 L1634 782 L1644 918 Z"/>
+    <path d="M1662 924 L1672 812 L1684 924 Z"/>
+  </g>
+</svg>

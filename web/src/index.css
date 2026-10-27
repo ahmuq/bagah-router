@@ -150,13 +150,13 @@
   color-scheme: light;
   --app-bg: #f7f3ed;
   --app-bg-alt: #f3eee8;
-  --app-surface: #fffdf8;
+  --app-surface: rgba(255, 253, 248, 0.9);
   --app-surface-2: #f3eee8;
   --app-surface-3: #ece6de;
 
-  --app-sidebar: rgba(255, 253, 248, 0.88);
-  --app-glass: rgba(255, 253, 248, 0.88);
-  --app-glass-strong: rgba(255, 254, 252, 0.94);
+  --app-sidebar: rgba(255, 253, 248, 0.80);
+  --app-glass: rgba(255, 253, 248, 0.80);
+  --app-glass-strong: rgba(255, 254, 252, 0.92);
 
   --app-border: #d8c7b8;
   --app-border-subtle: #e4d7cb;
@@ -194,13 +194,13 @@
   color-scheme: dark;
   --app-bg: #08080b;
   --app-bg-alt: #101014;
-  --app-surface: #1c1c20;
+  --app-surface: rgba(26, 26, 31, 0.84);
   --app-surface-2: #222228;
   --app-surface-3: #2a2a30;
 
-  --app-sidebar: rgba(28, 28, 32, 0.75);
-  --app-glass: rgba(28, 28, 32, 0.75);
-  --app-glass-strong: rgba(34, 34, 40, 0.88);
+  --app-sidebar: rgba(24, 24, 30, 0.64);
+  --app-glass: rgba(24, 24, 30, 0.64);
+  --app-glass-strong: rgba(30, 30, 37, 0.86);
 
   --app-border: #3a3a42;
   --app-border-subtle: #2f2f36;
@@ -276,19 +276,59 @@ body {
    the topbar are separate rounded surfaces with a gap between them, which is
    what makes the layout read as a desktop window rather than a website.
 
-   Glass needs something behind it to be glass; `.app-bg` is that layer, built
-   from two radial washes over the page colour, so no image asset is shipped or
-   decoded on first paint (§6.F/§6.G).
+   Glass needs something behind it to be glass; `.app-bg` is that layer: the
+   operator's artwork (or the bundled default) under a tint wash, both fixed and
+   pointer-transparent. The artwork is one composited element whose opacity,
+   blur and zoom come from custom properties, so changing them repaints instead
+   of re-rendering the tree.
    ========================================================================== */
 .app-bg {
   position: fixed;
   inset: 0;
   z-index: 0;
+  overflow: hidden;
   pointer-events: none;
+  background: var(--app-bg);
+}
+
+.app-bg::before {
+  content: '';
+  position: absolute;
+  inset: -8%;
+  background-image: var(--app-bg-image, url('/app-backdrop.svg'));
+  background-position: center;
+  background-size: cover;
+  opacity: var(--app-bg-opacity, 0.48);
+  filter: blur(var(--app-bg-blur, 2px)) saturate(1.08);
+  transform: scale(var(--app-bg-scale, 1));
+  transition: opacity var(--dur-macro) var(--ease-spring);
+}
+
+/* The bundled art is a night scene: on paper it would only grey the page, so it
+   is dimmed rather than hidden — an uploaded wallpaper follows the same rule. */
+:root:not(.dark) .app-bg::before {
+  opacity: calc(var(--app-bg-opacity, 0.48) * 0.55);
+}
+
+/* The page tint sits over the artwork, not under it: the same two washes the
+   shell used before the backdrop existed, which is what keeps text legible when
+   an operator uploads a bright wallpaper. */
+.app-bg::after {
+  content: '';
+  position: absolute;
+  inset: 0;
   background:
     radial-gradient(120% 90% at 6% -12%, var(--app-glow), transparent 58%),
     radial-gradient(90% 70% at 102% -4%, color-mix(in srgb, var(--app-glow) 55%, transparent), transparent 54%),
-    var(--app-bg);
+    linear-gradient(to bottom, transparent 55%, color-mix(in srgb, var(--app-bg) 28%, transparent) 100%);
+}
+
+/* Panels are glass, not paint: `--app-surface` carries alpha and this blur is
+   what keeps text on them legible over a wallpaper. Scoped to the shell so
+   dialogs and menus keep their opaque popover surface. */
+.app-shell-root .bg-surface {
+  backdrop-filter: blur(18px) saturate(125%);
+  -webkit-backdrop-filter: blur(18px) saturate(125%);
 }
 
 .app-shell-root {

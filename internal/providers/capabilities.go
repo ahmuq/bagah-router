@@ -1120,6 +1120,10 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 		res.Vision = true
 	}
 
+	// 7. The operator's own ceiling, which outranks every source above: the
+	// operator is looking at the provider's console, this table is not.
+	applyLimitsOverride(provider, model, &res)
+
 	capsCacheMu.Lock()
 	capsCache[key] = res
 	capsCacheMu.Unlock()
@@ -1306,6 +1310,13 @@ func GetCapabilitiesDetailForModel(provider, model string) CapabilitiesDetail {
 	// Letting the pattern win published 1M for a 200k endpoint, so clients
 	// budgeted five times the context the gateway would actually accept.
 	var cw, maxOut int
+	// Level 0: an operator override. It outranks the custom row (level 1) on
+	// purpose: the row may be a catalog import the operator is correcting, and
+	// re-saving it must not require rewriting the import.
+	if override, ok := ModelLimitsOverride(provider, model); ok {
+		cw = override.ContextWindow
+		maxOut = override.MaxOutput
+	}
 	fill := func(c, m int) {
 		if cw == 0 && c > 0 {
 			cw = c

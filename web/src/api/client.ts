@@ -96,6 +96,8 @@ export interface ModelCaps {
   /** Selectable thinking levels, or empty for a model without reasoning. */
   thinkingLevels: string[]
   free?: boolean
+  /** True when contextWindow/maxOutput are an operator override, not the catalog. */
+  limitsOverridden?: boolean
 }
 
 /**
@@ -1623,6 +1625,21 @@ export const api = {
       `/api/models/caps?provider=${encodeURIComponent(provider)}`
     ),
   getDisabledModels: () => request<Record<string, unknown>>('/api/models/disabled'),
+  /**
+   * Overrides one model's declared ceilings. Both numbers at 0 clears the
+   * override and restores the catalog. Applies to routing and to every
+   * capability surface, not just this page's labels.
+   */
+  setModelLimits: (payload: {
+    provider: string
+    model: string
+    contextWindow: number
+    maxOutput: number
+  }) =>
+    request<{ status: string; cleared?: boolean }>('/api/models/limits', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
   saveCustomModel: (key: string, value: unknown) =>
     request<{ success: boolean }>('/api/models/custom', {
       method: 'POST',
