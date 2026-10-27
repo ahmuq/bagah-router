@@ -463,6 +463,7 @@
     activeModels={activeRequests.map((request) => request.model).filter((m): m is string => !!m)}
     inFlight={inFlight ?? undefined}
     streamLive={usageStreamLive}
+    periodLabel={periodLabel(period)}
     sortKey={detailsSortKey}
     sortDir={detailsSortDir}
     onSortChange={setDetailsSort}

@@ -360,6 +360,10 @@ var goOnlyColumns = [][3]string{
 	// wait for a concurrency slot before it is refused.
 	{"apiKeys", "tokenQuota", "INTEGER DEFAULT 0"},
 	{"apiKeys", "queueTimeoutMs", "INTEGER DEFAULT 0"},
+	// Windowed share budgets (#721): UTC-day and calendar-month token caps
+	// the share key engine enforces per request, charged from the ledger.
+	{"apiKeys", "dailyQuota", "INTEGER DEFAULT 0"},
+	{"apiKeys", "monthlyQuota", "INTEGER DEFAULT 0"},
 	// F-6 Argon2id key hashing
 	{"apiKeys", "keyHash", "TEXT DEFAULT ''"},
 	{"apiKeys", "lookupHash", "TEXT DEFAULT ''"},

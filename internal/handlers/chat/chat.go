@@ -85,6 +85,8 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// the usage finalizers read it back. Off by default; one settings read
 	// when off, nothing else.
 	ctx = h.beginCapture(ctx, body)
+	// The resolve clock: request arrival (from the logger) to first dispatch.
+	ctx = withDispatchClock(ctx)
 	// Provider-scope limit state travels with the request: what one attempt
 	// learns (this provider is full) must steer the next one, and must not
 	// outlive the request (docs/provider-limits-plan.md D7).
@@ -245,6 +247,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	// Capture pins the raw client bytes before any sanitize/translate pass
 	// rewrites body: the Request panel shows what the client actually sent.
 	ctx := h.beginCapture(r.Context(), body)
+	ctx = withDispatchClock(ctx)
 
 	var reqBody struct {
 		Model  string `json:"model"`

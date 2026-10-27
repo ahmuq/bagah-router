@@ -1938,6 +1938,11 @@ export const api = {
     rpm?: number
     tpm?: number
     concurrency?: number
+    /** Token budgets the recipient's key inherits (0 = unlimited). */
+    dailyLimit?: number
+    monthlyLimit?: number
+    oneTimeLimit?: number
+    notes?: { title?: string; subtitle?: string; body?: string }
   }) =>
     request<{ status: string; code: string; url: string; expiresAt: string }>('/api/share-links', {
       method: 'POST',

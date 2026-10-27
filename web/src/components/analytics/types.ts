@@ -90,6 +90,8 @@ export interface RequestDetailItem {
   reasoningEffort?: string
   /** Terminal capture state for the frame (skipped_mode_none, captured, …). */
   payloadState?: string
+  /** The model name the upstream's own response claimed, when present. */
+  reportedModel?: string
   /** Payload capture summary: state, kept stage bitmask, expiry and signals. */
   payload?: {
     state?: string
@@ -151,6 +153,10 @@ export interface StatsData {
     p99Ms?: number
     samples?: number
     ttftSamples?: number
+    /** Gateway-side time before the first upstream dispatch, averaged over
+     * the rows that recorded it. */
+    avgResolveMs?: number
+    resolveSamples?: number
   }
   /** ok/error counts for the window, from the stored status vocabulary. */
   statusCounts?: Record<string, number>

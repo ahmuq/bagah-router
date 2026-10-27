@@ -632,6 +632,9 @@ type detailListItem struct {
 	// ReasoningEffort is the thinking level the client asked for, empty when
 	// it asked for none — the usage table renders the chip from this field.
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
+	// ReportedModel is the model name the upstream answered with, when its
+	// response named one; shown as "Reported by upstream" when it differs.
+	ReportedModel string `json:"reportedModel,omitempty"`
 }
 
 // HandleRequestDetails returns paged request detail objects for the Details tab.
@@ -750,6 +753,7 @@ func newDetailListItem(row db.RequestDetailListRow) detailListItem {
 		Stream:          row.Stream == 1,
 		Capture:         row.Capture,
 		ReasoningEffort: row.ReasoningEffort,
+		ReportedModel:   row.ReportedModel,
 	}
 }
 

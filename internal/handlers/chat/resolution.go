@@ -55,9 +55,9 @@ func NewChatHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *ChatHandler 
 			Transport: transport,
 			Timeout:   0, // no timeout for streaming support
 		},
-		TokenSaver:  cfg,
+		TokenSaver:    cfg,
 		SemanticCache: sc,
-		stickyState: make(map[string]*comboStickyState),
+		stickyState:   make(map[string]*comboStickyState),
 	}
 }
 
@@ -151,7 +151,6 @@ func (h *ChatHandler) resolveModelEntryGuarded(entry string, visiting map[string
 
 	return &ModelInfo{Provider: provider, Model: model}
 }
-
 
 // flattenComboModels recursively expands combo-name entries into concrete
 // "provider/model" leaves, keeping order and deduping consecutive identical

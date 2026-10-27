@@ -706,6 +706,11 @@ func RequireRateLimit(rl *RateLimiter, defaults Defaults, usage TokenUsageReader
 			if quotaCheck(w, r, apiKey, limits, usage) {
 				return
 			}
+			// Windowed budgets next: the same stop-before-dispatch reasoning
+			// applies, and a spent day must not park a request it cannot serve.
+			if windowQuotaCheck(w, r, apiKey, limits, usage) {
+				return
+			}
 
 			// TPM is charged up front and is not queueable: a token bucket
 			// refills continuously, so a queued request could be admitted and
@@ -972,6 +977,60 @@ func quotaCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, l
 	return true
 }
 
+// windowQuotaCheck refuses a key whose daily or monthly token budget is spent.
+// Windows are UTC-clock — the day resets at midnight, the month on the 1st —
+// because that is the clock the share page's bars read, and a recipient seeing
+// "resets in 3h" must be told the same truth the limiter acts on.
+//
+// Failure policy mirrors quotaCheck: a failed ledger read allows the request,
+// and a reader without window support (a Test double) skips enforcement.
+func windowQuotaCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, limits Limits, usage TokenUsageReader) bool {
+	if usage == nil || apiKey.Key == "" {
+		return false
+	}
+	windowed, ok := usage.(WindowTokenUsageReader)
+	if !ok {
+		return false
+	}
+	now := time.Now().UTC()
+	if limits.DailyQuota > 0 {
+		dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		if used, err := windowed.GetApiKeyWindowTokenUsage(apiKey.Key, dayStart); err != nil {
+			log.Warn("rate limit", "daily quota read failed, allowing", "key", apiKey.ID, "error", err)
+		} else if used >= limits.DailyQuota {
+			log.Warn("rate limit", "daily token quota exhausted", "key", apiKey.ID, "used", used, "quota", limits.DailyQuota)
+			observ.IncRateLimitReject("daily_token_quota", apiKey.ID)
+			rejectWindowQuota(w, "Daily", used, limits.DailyQuota, time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC))
+			return true
+		}
+	}
+	if limits.MonthlyQuota > 0 {
+		monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+		if used, err := windowed.GetApiKeyWindowTokenUsage(apiKey.Key, monthStart); err != nil {
+			log.Warn("rate limit", "monthly quota read failed, allowing", "key", apiKey.ID, "error", err)
+		} else if used >= limits.MonthlyQuota {
+			log.Warn("rate limit", "monthly token quota exhausted", "key", apiKey.ID, "used", used, "quota", limits.MonthlyQuota)
+			observ.IncRateLimitReject("monthly_token_quota", apiKey.ID)
+			rejectWindowQuota(w, "Monthly", used, limits.MonthlyQuota, time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC))
+			return true
+		}
+	}
+	return false
+}
+
+// rejectWindowQuota answers a spent windowed budget with 403 and the reset
+// moment — unlike a lifetime quota, waiting genuinely helps here, so the
+// headers say when.
+func rejectWindowQuota(w http.ResponseWriter, window string, used, quota int, resetAt time.Time) {
+	w.Header().Set("X-Token-Quota-Window", window)
+	w.Header().Set("X-Token-Quota-Limit", strconv.Itoa(quota))
+	w.Header().Set("X-Token-Quota-Used", strconv.Itoa(used))
+	w.Header().Set("X-Token-Quota-Reset", strconv.FormatInt(resetAt.Unix(), 10))
+	handlerutil.WriteJSONError(w, http.StatusForbidden,
+		fmt.Sprintf("%s token quota exhausted for this API key (%d/%d). Resets %s.",
+			window, used, quota, resetAt.UTC().Format(time.RFC3339)))
+}
+
 // queueRetryAfter is the Retry-After for a request that timed out waiting for a
 // concurrency slot. The wait is bounded by the key's own timeout, so that is
 // the honest answer: retrying sooner only means parking again for the same span.
@@ -1065,6 +1124,20 @@ type Limits struct {
 	// QueueTimeout is how long a request may wait for a free concurrency slot
 	// before it is refused instead of served.
 	QueueTimeout time.Duration
+	// DailyQuota and MonthlyQuota are windowed token budgets charged from the
+	// ledger (UTC day / calendar month). Like TokenQuota they never come from
+	// the global fallback or a plan: a default cap would hit every key, and a
+	// window budget belongs to the key the share link minted.
+	DailyQuota   int
+	MonthlyQuota int
+}
+
+// WindowTokenUsageReader reports a key's ledger tokens within one window. It
+// is optional on the quota reader: a reader that predates windowed budgets
+// (only lifetime usage) simply never enforces them, exactly like quotaCheck
+// fails open on a failed read.
+type WindowTokenUsageReader interface {
+	GetApiKeyWindowTokenUsage(rawKey string, windowStart time.Time) (int, error)
 }
 
 // limitsFor resolves the effective limits for a key.
@@ -1104,6 +1177,14 @@ func limitsFor(apiKey *models.APIKey, d Defaults, plans policy.PlanSource) Limit
 	// budget the budget engine enforces — a different guarantee.
 	if pol.TokenQuota > 0 {
 		out.TokenQuota = pol.TokenQuota
+	}
+	// Windowed budgets likewise belong to the key alone — the share engine
+	// writes them at issue time and they travel with the key, never a plan.
+	if keyDaily := derefInt(apiKey.DailyQuota); keyDaily > 0 {
+		out.DailyQuota = keyDaily
+	}
+	if keyMonthly := derefInt(apiKey.MonthlyQuota); keyMonthly > 0 {
+		out.MonthlyQuota = keyMonthly
 	}
 
 	// Queue timeout. The default only applies when the CONCURRENCY cap is the

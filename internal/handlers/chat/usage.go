@@ -124,6 +124,15 @@ func (h *ChatHandler) LogFailure(
 	// drawer can explain an empty panel.
 	failureUpstreamBody, _ := upstreamBodyFromError(err)
 	failurePayload, failurePayloadState := h.finalizeCapture(ctx, reqID, []byte(responseContent), failureUpstreamBody)
+	// Upstream refusals sometimes still name the model they rejected for.
+	if len(failureUpstreamBody) > 0 {
+		var probe struct {
+			Model string `json:"model"`
+		}
+		if json.Unmarshal(failureUpstreamBody, &probe) == nil && probe.Model != "" {
+			info.ReportedModel = probe.Model
+		}
+	}
 	reqData, marshalErr := json.Marshal(map[string]any{
 		"id":              reqID,
 		"provider":        info.Provider,
@@ -150,12 +159,14 @@ func (h *ChatHandler) LogFailure(
 		"startedAt":       startedAt.Format("2006-01-02T15:04:05.000Z"),
 		"endedAt":         now.Format("2006-01-02T15:04:05.000Z"),
 		"latency": map[string]int64{
-			"ttft":  metricsTTFT(metrics),
-			"total": latencyMs,
+			"ttft":    metricsTTFT(metrics),
+			"total":   latencyMs,
+			"resolve": resolveMs(ctx),
 		},
-		"tokens":   tokens,
-		"request":  map[string]any{"messages": extractRequestMessages(requestBody)},
-		"response": map[string]any{"error": message, "status": statusCode, "content": responseContent},
+		"reportedModel": info.ReportedModel,
+		"tokens":        tokens,
+		"request":       map[string]any{"messages": extractRequestMessages(requestBody)},
+		"response":      map[string]any{"error": message, "status": statusCode, "content": responseContent},
 	})
 	if marshalErr != nil {
 		return
@@ -198,6 +209,20 @@ func metricsTTFT(metrics *streamMetrics) int64 {
 		return 0
 	}
 	return metrics.TTFT
+}
+
+// reportedModelFor merges the two sources the row can learn the upstream's
+// model name from: the forward lane's per-response capture wins (it saw the
+// body this turn served), the info field covers lanes that recorded the name
+// without flowing through metrics.
+func reportedModelFor(info *UsageLogInfo, metrics *streamMetrics) string {
+	if metrics != nil && metrics.ReportedModel != "" {
+		return metrics.ReportedModel
+	}
+	if info != nil {
+		return info.ReportedModel
+	}
+	return ""
 }
 
 // upstreamBodyFromError extracts the upstream's own body from an upstreamError
@@ -434,7 +459,8 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		"timestamp":       now.Format("2006-01-02T15:04:05.000Z"),
 		"startedAt":       startedAtUsage.Format("2006-01-02T15:04:05.000Z"),
 		"endedAt":         now.Format("2006-01-02T15:04:05.000Z"),
-		"latency":         map[string]int64{"ttft": ttftMs, "total": latencyMs},
+		"latency":         map[string]int64{"ttft": ttftMs, "total": latencyMs, "resolve": resolveMs(ctx)},
+		"reportedModel":   reportedModelFor(info, metrics),
 		"tokens":          tokensMap,
 		"cost":            cost,
 		"request":         map[string]any{"messages": reqMsgs},

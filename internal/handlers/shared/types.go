@@ -47,19 +47,23 @@ type ConnectionData struct {
 // connections behind one provider, provider+model says nothing about which
 // key or subscription paid for it.
 type UsageLogInfo struct {
-	Provider     string
-	Model        string
-	ConnectionID string
-	ConnName     string
-	ConnEmail    string
-	APIKey       string
-	APIKeyName   string
-	Endpoint     string
-	Protocol     string
+	Provider string
+	Model    string
+	// ReportedModel is the model name the upstream's own response claimed,
+	// when one was present; the usage rows surface it as "Reported by
+	// upstream" whenever it differs from the requested model.
+	ReportedModel  string
+	ConnectionID   string
+	ConnName       string
+	ConnEmail      string
+	APIKey         string
+	APIKeyName     string
+	Endpoint       string
+	Protocol       string
 	RequestedModel string
-	ComboName    string
-	CacheSource  string
-	StartedAt    time.Time
+	ComboName      string
+	CacheSource    string
+	StartedAt      time.Time
 	// Egress is the proxy pool or relay a request left the host through, empty
 	// for a direct one. Without it the log cannot answer "did this turn use the
 	// proxy?", which is the first question asked whenever a provider's rate limit
@@ -67,9 +71,9 @@ type UsageLogInfo struct {
 	Egress string
 
 	// RTK token compression metrics
-	OriginalInputTokens int
-	SavedTokens         int
-	SavedPercent        int
+	OriginalInputTokens   int
+	SavedTokens           int
+	SavedPercent          int
 	CompressionDurationMs int
 }
 
@@ -167,6 +171,11 @@ func (b *ResponseBuf) Reset() {
 type StreamMetrics struct {
 	TTFT        int64       // ms from request start to first chunk
 	ResponseBuf ResponseBuf // accumulated response content (capped)
+	// ReportedModel is the model name the upstream answered with, when its
+	// response names one. The drawer shows it as "Reported by upstream"
+	// whenever it differs from the requested model — a silent model swap is
+	// exactly the kind of thing an operator opens a row to find.
+	ReportedModel string
 }
 
 // UpstreamError is an alias for proxy.UpstreamError — retryable errors from upstream.

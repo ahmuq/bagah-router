@@ -41,7 +41,18 @@
     /** Rendering inside the Overview: no Details dashboard, shorter title. */
     embedded?: boolean
     /** Window latency, shown above the table. */
-    latency?: { avgTtftMs?: number; p50Ms?: number; p95Ms?: number; p99Ms?: number; samples?: number }
+    latency?: {
+      avgTtftMs?: number
+      p50Ms?: number
+      p95Ms?: number
+      p99Ms?: number
+      samples?: number
+      avgResolveMs?: number
+      resolveSamples?: number
+      ttftSamples?: number
+    }
+    /** The window's display name, quoted in the latency tiles' tooltips. */
+    periodLabel?: string
     /** Requests being served right now, from the live stream. */
     activeCount?: number
     /** Their models, shown in the pill's title. */
@@ -73,6 +84,7 @@
     onStatusChange = () => {},
     embedded = false,
     latency,
+    periodLabel = '',
     activeCount = 0,
     activeModels = [],
     inFlight,
@@ -474,12 +486,16 @@
     <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border-subtle px-5 py-2 text-[10px]">
       <span class="font-code uppercase tracking-[0.08em] text-text-subtle">Latency</span>
       {#each [
-        { label: 'TTFT', value: latency.avgTtftMs },
-        { label: 'P50', value: latency.p50Ms },
-        { label: 'P95', value: latency.p95Ms },
-        { label: 'P99', value: latency.p99Ms },
+        { label: 'Resolve', value: latency.avgResolveMs, title: 'Gateway-side time before the upstream dispatch began — routing, allowlists and account picks collectively.', samples: latency.resolveSamples },
+        { label: 'TTFT', value: latency.avgTtftMs, title: 'Request arrival to the first streamed token — resolve plus the provider\'s own time-to-first-byte, averaged over rows that reported it.', samples: latency.ttftSamples },
+        { label: 'P50', value: latency.p50Ms, title: 'Median total completion time across this window\'s retained requests.', samples: latency.samples },
+        { label: 'P95', value: latency.p95Ms, title: '95th percentile total completion time (nearest-rank).', samples: latency.samples },
+        { label: 'P99', value: latency.p99Ms, title: '99th percentile total completion time (nearest-rank).', samples: latency.samples },
       ] as tile (tile.label)}
-        <span class="inline-flex items-baseline gap-1 font-code tabular-nums">
+        <span
+          class="inline-flex items-baseline gap-1 font-code tabular-nums"
+          title={`${tile.title} · window ${periodLabel}, ${tile.samples ?? 0} samples`}
+        >
           <span class="uppercase tracking-[0.08em] text-text-subtle">{tile.label}</span>
           <span class="font-semibold text-text-muted">{fmtLatency(tile.value)}</span>
         </span>
@@ -509,12 +525,16 @@
     <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border-subtle px-5 py-2 text-[10px]">
       <span class="font-code uppercase tracking-[0.08em] text-text-subtle">Latency</span>
       {#each [
-        { label: 'TTFT', value: latency.avgTtftMs },
-        { label: 'P50', value: latency.p50Ms },
-        { label: 'P95', value: latency.p95Ms },
-        { label: 'P99', value: latency.p99Ms },
+        { label: 'Resolve', value: latency.avgResolveMs, title: 'Gateway-side time before the upstream dispatch began — routing, allowlists and account picks collectively.', samples: latency.resolveSamples },
+        { label: 'TTFT', value: latency.avgTtftMs, title: 'Request arrival to the first streamed token — resolve plus the provider\'s own time-to-first-byte, averaged over rows that reported it.', samples: latency.ttftSamples },
+        { label: 'P50', value: latency.p50Ms, title: 'Median total completion time across this window\'s retained requests.', samples: latency.samples },
+        { label: 'P95', value: latency.p95Ms, title: '95th percentile total completion time (nearest-rank).', samples: latency.samples },
+        { label: 'P99', value: latency.p99Ms, title: '99th percentile total completion time (nearest-rank).', samples: latency.samples },
       ] as tile (tile.label)}
-        <span class="inline-flex items-baseline gap-1 font-code tabular-nums">
+        <span
+          class="inline-flex items-baseline gap-1 font-code tabular-nums"
+          title={`${tile.title} · window ${periodLabel}, ${tile.samples ?? 0} samples`}
+        >
           <span class="uppercase tracking-[0.08em] text-text-subtle">{tile.label}</span>
           <span class="font-semibold text-text-muted">{fmtLatency(tile.value)}</span>
         </span>
@@ -589,6 +609,11 @@
                   </span>
                 </div>
                 <div class="truncate max-w-[170px] font-mono text-[10px] text-text-muted" title={item.model}>{item.model}</div>
+                {#if item.reportedModel && item.reportedModel !== item.model}
+                  <div class="truncate max-w-[170px] font-sans text-[9px] text-text-subtle" title={`The upstream answered as "${item.reportedModel}", not "${item.model}"`}>
+                    ⚙ {item.reportedModel}
+                  </div>
+                {/if}
               </td>
               <!-- API Key / client / IP: the credential that paid, the client name under it, the address under that -->
               <td class="py-2.5 px-4">

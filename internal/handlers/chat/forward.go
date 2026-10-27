@@ -13,6 +13,7 @@ import (
 	"9router/proxy/internal/constants"
 	json "9router/proxy/internal/fastjson"
 	"9router/proxy/internal/guardrails"
+	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/payloadcapture"
@@ -99,7 +100,8 @@ func (h *ChatHandler) forwardRequest(
 		// stage so the drawer can show the refusal, not just the gateway's
 		// wrapper around it. The client stage stays empty — what the client
 		// received is the gateway's own error shape, written later.
-		payloadcapture.FromContext(ctx).Add(payloadcapture.StageProviderResponse, respBody)
+		holderAdd := payloadcapture.FromContext(ctx)
+		holderAdd.Add(payloadcapture.StageProviderResponse, respBody)
 		return &upstreamError{StatusCode: resp.StatusCode, Body: respBody, Header: resp.Header}
 	}
 
@@ -120,6 +122,22 @@ func (h *ChatHandler) forwardRequest(
 		return h.handleStreamResponse(ctx, w, stallReader, translateResponse, start, metrics)
 	}
 	return h.handleJSONResponse(ctx, w, resp.Body, translateResponse, metrics)
+}
+
+// noteReportedModel records the first model name an upstream response names,
+// so a row can show "Reported by upstream" when the two disagree. Chunks and
+// error bodies share the same tiny probe: a body that does not parse simply
+// answers empty and the field stays unset.
+func noteReportedModel(metrics *shared.StreamMetrics, body []byte) {
+	if metrics == nil || metrics.ReportedModel != "" || len(body) == 0 {
+		return
+	}
+	var probe struct {
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal(body, &probe); err == nil {
+		metrics.ReportedModel = probe.Model
+	}
 }
 
 // handleStreamResponse pipes SSE chunks from upstream to the client.
@@ -170,6 +188,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 			// Capture is cheaper than the frame framing itself: the payload
 			// is the provider's chunk; the frame is what the client receives.
 			holder.Add(payloadcapture.StageProviderResponse, payload)
+			noteReportedModel(metrics, payload)
 			frame := append([]byte("data: "), payload...)
 			frame = append(frame, '\n', '\n')
 			holder.Add(payloadcapture.StageClientResponse, frame)
@@ -205,6 +224,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 	finished := false
 	err := internalproxy.ScanStream(upstream, func(chunk []byte) {
 		holder.Add(payloadcapture.StageProviderResponse, chunk)
+		noteReportedModel(metrics, chunk)
 		translated, err := translator.TranslateOpenAIToClaudeStreamSession(sessionKey, chunk)
 		if err != nil {
 			log.Error("stream", "translate error", "error", err)
@@ -400,6 +420,7 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 	// The provider stage is the undecorated upstream body — unwrapping and
 	// folding below are gateway transformations the provider never spoke.
 	holder.Add(payloadcapture.StageProviderResponse, body)
+	noteReportedModel(metrics, body)
 
 	body = translator.UnwrapClineEnvelope(body)
 

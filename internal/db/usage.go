@@ -605,6 +605,9 @@ type RequestDetailListRow struct {
 	// "medium", …), empty for a body that asked for none. It rides the list
 	// so the usage table can show the thinking chip without opening the row.
 	ReasoningEffort string
+	// ReportedModel is the model name the upstream answered with, when its
+	// response named one — the "Reported by upstream" line's data.
+	ReportedModel string
 }
 
 // requestDetailListSelect pulls the renderable values straight out of the
@@ -628,6 +631,7 @@ const requestDetailListSelect = `
 	       COALESCE(json_extract(data, '$.stream'), 0),
 	       COALESCE(json_extract(data, '$.capture'), 0),
 	       COALESCE(json_extract(data, '$.reasoningEffort'), ''),
+	       COALESCE(json_extract(data, '$.reportedModel'), ''),
 	       json_valid(data)
 	FROM requestDetails
 	%s
@@ -727,7 +731,7 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 			&row.ConnectionID, &row.Status, &row.LatencyTTFT, &row.LatencyTotal, &row.TokensJSON,
 			&row.Account, &row.Cost, &row.Combo, &row.Protocol,
 			&row.ClientIP, &row.ClientKey, &row.HTTPStatus, &row.Stream, &row.Capture,
-			&row.ReasoningEffort, &dataValid); err != nil {
+			&row.ReasoningEffort, &row.ReportedModel, &dataValid); err != nil {
 			return nil, total, fmt.Errorf("scan requestDetails: %w", err)
 		}
 		// A stored `data` that is NULL or not JSON is a broken read, not an
@@ -771,6 +775,11 @@ type LatencySummary struct {
 	P99Ms       int64 `json:"p99Ms"`
 	Samples     int64 `json:"samples"`
 	TTFTSamples int64 `json:"ttftSamples"`
+	// Resolve is the gateway-side slice: request arrival to first upstream
+	// dispatch. Rows written before the field existed simply carry no resolve
+	// and fall out of the average without pulling it down.
+	AvgResolveMs   int64 `json:"avgResolveMs"`
+	ResolveSamples int64 `json:"resolveSamples"`
 }
 
 // LatencySummarySince folds the latency fields out of the stored detail rows
@@ -789,7 +798,8 @@ func (r *Repo) LatencySummarySince(ctx context.Context, since string) (LatencySu
 	}
 	query := `SELECT
 		CASE WHEN json_valid(data) THEN COALESCE(json_extract(data, '$.latency.ttft'), 0) ELSE 0 END,
-		CASE WHEN json_valid(data) THEN COALESCE(json_extract(data, '$.latency.total'), 0) ELSE 0 END
+		CASE WHEN json_valid(data) THEN COALESCE(json_extract(data, '$.latency.total'), 0) ELSE 0 END,
+		CASE WHEN json_valid(data) THEN COALESCE(json_extract(data, '$.latency.resolve'), 0) ELSE 0 END
 		FROM requestDetails ` + where
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -798,10 +808,12 @@ func (r *Repo) LatencySummarySince(ctx context.Context, since string) (LatencySu
 	defer rows.Close()
 
 	var totals []int64
+	var resolveSum int64
+	var resolveCount int64
 	var ttftSum, ttftCount int64
 	for rows.Next() {
-		var ttft, total int64
-		if err := rows.Scan(&ttft, &total); err != nil {
+		var ttft, total, resolve int64
+		if err := rows.Scan(&ttft, &total, &resolve); err != nil {
 			return LatencySummary{}, fmt.Errorf("scan latency summary: %w", err)
 		}
 		if total > 0 {
@@ -811,6 +823,10 @@ func (r *Repo) LatencySummarySince(ctx context.Context, since string) (LatencySu
 			ttftSum += ttft
 			ttftCount++
 		}
+		if resolve > 0 {
+			resolveSum += resolve
+			resolveCount++
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return LatencySummary{}, fmt.Errorf("iterate latency summary: %w", err)
@@ -819,6 +835,10 @@ func (r *Repo) LatencySummarySince(ctx context.Context, since string) (LatencySu
 	summary := LatencySummary{Samples: int64(len(totals)), TTFTSamples: ttftCount}
 	if ttftCount > 0 {
 		summary.AvgTTFTMs = ttftSum / ttftCount
+	}
+	if resolveCount > 0 {
+		summary.AvgResolveMs = resolveSum / resolveCount
+		summary.ResolveSamples = resolveCount
 	}
 	if len(totals) > 0 {
 		sort.Slice(totals, func(i, j int) bool { return totals[i] < totals[j] })

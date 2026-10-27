@@ -158,6 +158,7 @@ func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string
 	if body != nil {
 		ctx = h.beginCapture(ctx, *body)
 	}
+	ctx = withDispatchClock(ctx)
 	// Provider-scope limit state, installed where the request's context is built
 	// so every candidate this request tries shares one memory of which providers
 	// were full (docs/provider-limits-plan.md D7).

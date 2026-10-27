@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"9router/proxy/internal/constants"
-	"9router/proxy/internal/proxy/executor"
 	"9router/proxy/internal/providers"
+	"9router/proxy/internal/proxy/executor"
 	"9router/proxy/internal/translator"
 )
 

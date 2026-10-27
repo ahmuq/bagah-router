@@ -450,6 +450,14 @@ func (h *DashboardHandler) HandleIssueShareKey(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
+	// Daily/monthly budgets ride the key's windowed columns; the limiter's
+	// windowed check enforces them on every dispatch, charged from the ledger.
+	if link.DailyLimit > 0 || link.MonthlyLimit > 0 {
+		if err := h.Repo.SetApiKeyWindowQuotas(keyID, link.DailyLimit, link.MonthlyLimit); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 
 	link.IssuedKeys = append(link.IssuedKeys, keyID)
 	if stored, err := json.Marshal(link); err == nil {

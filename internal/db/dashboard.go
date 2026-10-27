@@ -1,6 +1,7 @@
 package db
 
 import (
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/models"
 	"context"
 	"database/sql"
@@ -349,6 +350,51 @@ func (r *Repo) GetApiKeyTokenUsage(rawKey string) (int, error) {
 		return 0, err
 	}
 	return r.tokenUsageSince(ctx, rawKey, mark)
+}
+
+// SetApiKeyWindowQuotas writes a key's daily and monthly token caps (0 =
+// unlimited). Written by the share-link issue path, read by the limiter's
+// windowed quota check.
+func (r *Repo) SetApiKeyWindowQuotas(keyID string, daily, monthly int) error {
+	_, err := r.db.Exec(
+		`UPDATE apiKeys SET dailyQuota = ?, monthlyQuota = ? WHERE id = ?`,
+		daily, monthly, keyID,
+	)
+	if err != nil {
+		return fmt.Errorf("set api key window quotas %s: %w", keyID, err)
+	}
+	return nil
+}
+
+// WindowTokenUsage sums a key's prompt+completion tokens charged at or after
+// windowStart (UTC RFC3339) — the daily/monthly half of the quota engine.
+//
+// The matching follows tokenUsageSince exactly (clientKey, raw apiKey, masked
+// apiKey), but carryover is deliberately excluded: usageLedgerCarryover keeps
+// lifetime spend from pruned rows and cannot be split by window, so a window
+// number built from the retained ledger only is the honest answer — and
+// undercounting after a prune at worst delays a cut-off by one window.
+func (r *Repo) WindowTokenUsage(rawKey, windowStart string) (int, error) {
+	if rawKey == "" {
+		return 0, nil
+	}
+	query := `SELECT COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
+	   FROM usageHistory
+	   WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?) AND timestamp >= ?`
+	var used int64
+	err := r.db.QueryRow(query,
+		handlerutil.MaskAPIKey(rawKey), rawKey, handlerutil.MaskAPIKey(rawKey), windowStart,
+	).Scan(&used)
+	if err != nil {
+		return 0, fmt.Errorf("window token usage: %w", err)
+	}
+	return int(used), nil
+}
+
+// GetApiKeyWindowTokenUsage makes the repo satisfy the limiter's optional
+// windowed-quota reader: same matched-forms rule as the lifetime sum.
+func (r *Repo) GetApiKeyWindowTokenUsage(rawKey string, windowStart time.Time) (int, error) {
+	return r.WindowTokenUsage(rawKey, windowStart.UTC().Format(time.RFC3339))
 }
 
 // SetApiKeyExpiry sets expiresAt for an API key.

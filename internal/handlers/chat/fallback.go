@@ -488,6 +488,9 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// request, but a retry must not layer this attempt's provider exchange on
 	// top of the previous one's.
 	payloadcapture.FromContext(ctx).ResetStages()
+	// The resolve boundary: this is where routing ends and provider time
+	// begins. The first attempt stamps; retries leave it alone.
+	markFirstDispatch(ctx)
 
 	providerCfg, err := h.getProviderConfig(provider, connData)
 	if err != nil {

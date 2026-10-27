@@ -30,6 +30,7 @@ func (r *Repo) ValidateApiKey(key string) (bool, error) {
 const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 	rateLimitRPM, rateLimitTPM, rateLimitConcurrency,
 	tokenQuota, queueTimeoutMs,
+	dailyQuota, monthlyQuota,
 	keyHash, lookupHash, keyDisplay,
 	expiresAt, lastUsedAt, usedCount, metadata, planId`
 
@@ -38,19 +39,33 @@ const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 func apiKeyScan(k *models.APIKey) (dest []any, apply func()) {
 	var nameVal, machineVal sql.NullString
 	var rateRPM, rateTPM, rateConc sql.NullInt64
-	var tokenQuota, queueTimeout sql.NullInt64
+	var tokenQuota, queueTimeout, dailyQuota, monthlyQuota sql.NullInt64
 	var keyHash, lookupHash, keyDisplay sql.NullString
 	var expiresAt, lastUsedAt, metadata sql.NullString
 	var usedCount sql.NullInt64
 	var planID sql.NullString
 	dest = []any{&k.ID, &k.Key, &nameVal, &machineVal, &k.IsActive, &k.CreatedAt,
-		&rateRPM, &rateTPM, &rateConc, &tokenQuota, &queueTimeout, &keyHash, &lookupHash, &keyDisplay,
+		&rateRPM, &rateTPM, &rateConc, &tokenQuota, &queueTimeout, &dailyQuota, &monthlyQuota,
+		&keyHash, &lookupHash, &keyDisplay,
 		&expiresAt, &lastUsedAt, &usedCount, &metadata, &planID}
 	apply = func() {
 		applyApiKeyNulls(k, nameVal, machineVal, rateRPM, rateTPM, rateConc, tokenQuota, queueTimeout, usedCount,
 			keyHash, lookupHash, keyDisplay, expiresAt, lastUsedAt, metadata, planID)
+		k.DailyQuota = intFromNull(dailyQuota)
+		k.MonthlyQuota = intFromNull(monthlyQuota)
 	}
 	return dest, apply
+}
+
+// intFromNull is the share of the null applier the windowed budgets need;
+// applyApiKeyNulls predates them and its signature is already at the point
+// where another parameter costs more than this one-line helper.
+func intFromNull(v sql.NullInt64) *int {
+	if !v.Valid {
+		return nil
+	}
+	out := int(v.Int64)
+	return &out
 }
 
 // applyApiKeyNulls copies the scanned nullable columns onto the model.

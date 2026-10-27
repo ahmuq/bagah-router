@@ -277,11 +277,19 @@
 
   // Share links: enrollment URLs that hand a recipient one key. The list is
   // loaded with the page because the card is information-first.
-  let shareLinks = $state<Array<{ code: string; kind?: string; label: string; expiresAt: string; status: string; url: string; models?: string[]; rpm?: number; tpm?: number; concurrency?: number }>>([])
+  let shareLinks = $state<Array<{ code: string; kind?: string; label: string; expiresAt: string; status: string; url: string; models?: string[]; rpm?: number; tpm?: number; concurrency?: number; dailyLimit?: number; monthlyLimit?: number; oneTimeLimit?: number }>>([])
   let shareLabel = $state('')
   let shareHours = $state('168')
   let shareModels = $state('')
   let shareRpm = $state(0)
+  // Token windows the recipient's key inherits (0 = unlimited): lifetime maps
+  // to the key quota engine, daily/monthly to the windowed limiter checks.
+  let shareDailyLimit = $state(0)
+  let shareMonthlyLimit = $state(0)
+  let shareOneTimeLimit = $state(0)
+  let shareNoteTitle = $state('')
+  let shareNoteSubtitle = $state('')
+  let shareNoteBody = $state('')
   let shareTpm = $state(0)
   let shareConcurrency = $state(0)
   let shareKind = $state<'enroll' | 'handoff'>('enroll')
@@ -321,6 +329,14 @@
         rpm: shareRpm,
         tpm: shareTpm,
         concurrency: shareConcurrency,
+        dailyLimit: shareDailyLimit,
+        monthlyLimit: shareMonthlyLimit,
+        oneTimeLimit: shareOneTimeLimit,
+        notes: {
+          title: shareNoteTitle.trim(),
+          subtitle: shareNoteSubtitle.trim(),
+          body: shareNoteBody.trim(),
+        },
       })
       shareLabel = ''
       shareModels = ''
@@ -2205,7 +2221,57 @@
             class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none"
           />
         </label>
+        <label class="flex w-[110px] flex-col gap-1">
+          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Daily tokens</span>
+          <input
+            type="number" min="0" bind:value={shareDailyLimit} placeholder="0"
+            title="Token budget per UTC day, enforced by the gateway (0 = unlimited)"
+            class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none"
+          />
+        </label>
+        <label class="flex w-[120px] flex-col gap-1">
+          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Monthly tokens</span>
+          <input
+            type="number" min="0" bind:value={shareMonthlyLimit} placeholder="0"
+            title="Token budget per calendar month, enforced by the gateway (0 = unlimited)"
+            class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none"
+          />
+        </label>
+        <label class="flex w-[130px] flex-col gap-1">
+          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Lifetime tokens</span>
+          <input
+            type="number" min="0" bind:value={shareOneTimeLimit} placeholder="0"
+            title="Lifetime token budget for every key this link mints (0 = unlimited)"
+            class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none"
+          />
+        </label>
       </div>
+
+      <label class="flex flex-col gap-1">
+        <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">
+          Note to recipients
+        </span>
+        <input
+          type="text"
+          bind:value={shareNoteTitle}
+          maxlength="120"
+          placeholder="Title, e.g. Ground rules"
+          class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
+        />
+        <input
+          type="text"
+          bind:value={shareNoteSubtitle}
+          maxlength="160"
+          placeholder="Subtitle, e.g. one key per person"
+          class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
+        />
+        <textarea
+          rows="2"
+          bind:value={shareNoteBody}
+          placeholder="Body shown verbatim on the share page…"
+          class="w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 py-1.5 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
+        ></textarea>
+      </label>
 
       <label class="flex flex-col gap-1">
         <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">

@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -67,9 +68,26 @@ func isQuietPath(path string) bool {
 // RequestLogger returns a middleware that logs each HTTP request with
 // method, path, status code, duration, and request ID using the
 // structured logger. It also strips repeated /v1/ prefixes from paths.
+// requestStartKey carries the wall-clock moment the request arrived, so the
+// usage writer can split "time spent resolving before the upstream dispatch"
+// from provider time. Stamped here — the outermost engine middleware — so
+// every entry handler reads the same t0 without passing one around.
+type requestStartKey struct{}
+
+// RequestStartFromContext returns when this request arrived (zero for tests
+// or lanes mounted without the logger).
+func RequestStartFromContext(ctx context.Context) time.Time {
+	if ctx == nil {
+		return time.Time{}
+	}
+	start, _ := ctx.Value(requestStartKey{}).(time.Time)
+	return start
+}
+
 func RequestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		start := time.Now()
+		req = req.WithContext(context.WithValue(req.Context(), requestStartKey{}, start))
 		path := req.URL.Path
 		for len(path) > 3 && path[:4] == "/v1/" {
 			path = path[3:]
