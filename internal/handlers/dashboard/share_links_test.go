@@ -151,3 +151,313 @@ func TestShareLinks_RefuseBadRequests(t *testing.T) {
 		t.Fatalf("missing link = %d, want 404", rec.Code)
 	}
 }
+
+// TestShareLinks_PublicModelPrefix pins the provider-hiding flow: a link built
+// with a public prefix exposes "<prefix>/<short-name>" only, registers those
+// aliases so recipients can actually call them, and refuses to take over an
+// alias that already belongs to another model.
+func TestShareLinks_PublicModelPrefix(t *testing.T) {
+	repo := setupTestRepoForCaps(t)
+	router := setupTestRouter(repo)
+
+	const realModel = "ahmuq/river/deepseek-ai/DeepSeek-V4.1-Flash-1017"
+	create := httptest.NewRequest(http.MethodPost, "/api/share-links",
+		strings.NewReader(`{"label":"Bansos","expiresInHours":24,"models":["`+realModel+`"],"modelPrefix":"bansos"}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, create)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+
+	public := httptest.NewRequest(http.MethodGet, "/api/share-links/public/"+created.Code, nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, public)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("public read = %d: %s", rec.Code, rec.Body.String())
+	}
+	var policy struct {
+		Models      []string `json:"models"`
+		ModelPrefix string   `json:"modelPrefix"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &policy); err != nil {
+		t.Fatalf("decode public: %v", err)
+	}
+	if len(policy.Models) != 1 || policy.Models[0] != "bansos/DeepSeek-V4.1-Flash-1017" {
+		t.Fatalf("public models = %v, want the aliased name only", policy.Models)
+	}
+	if policy.ModelPrefix != "bansos" {
+		t.Errorf("modelPrefix = %q, want bansos", policy.ModelPrefix)
+	}
+
+	target, err := repo.GetModelAlias("bansos/DeepSeek-V4.1-Flash-1017")
+	if err != nil {
+		t.Fatalf("read alias: %v", err)
+	}
+	if target != realModel {
+		t.Fatalf("alias target = %q, want %q — a displayed name callers cannot use is a lie", target, realModel)
+	}
+
+	t.Run("recreating the same link policy is idempotent", func(t *testing.T) {
+		again := httptest.NewRequest(http.MethodPost, "/api/share-links",
+			strings.NewReader(`{"label":"Bansos 2","models":["`+realModel+`"],"modelPrefix":"bansos"}`))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, again)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("idempotent create = %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("a different model with the same short name is a conflict", func(t *testing.T) {
+		clash := httptest.NewRequest(http.MethodPost, "/api/share-links",
+			strings.NewReader(`{"label":"Clash","models":["other/provider/x/DeepSeek-V4.1-Flash-1017"],"modelPrefix":"bansos"}`))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, clash)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("clashing create = %d, want 409 (body: %s)", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+// TestShareLinks_PurgeRemovesRecord pins "Delete" as distinct from "Revoke":
+// the record is gone from the list and the public page answers 404, while a
+// second purge is a clean 404 rather than a resurrected link.
+func TestShareLinks_PurgeRemovesRecord(t *testing.T) {
+	repo := setupTestRepoForCaps(t)
+	router := setupTestRouter(repo)
+
+	create := httptest.NewRequest(http.MethodPost, "/api/share-links",
+		strings.NewReader(`{"label":"Temp","expiresInHours":24,"models":["deepseek/deepseek-chat"]}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, create)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+
+	purge := httptest.NewRequest(http.MethodDelete, "/api/share-links/"+created.Code+"/purge", nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, purge)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("purge = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	public := httptest.NewRequest(http.MethodGet, "/api/share-links/public/"+created.Code, nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, public)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("public read after purge = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	list := httptest.NewRequest(http.MethodGet, "/api/share-links", nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, list)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list = %d: %s", rec.Code, rec.Body.String())
+	}
+	var listed struct {
+		Links []map[string]any `json:"links"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(listed.Links) != 0 {
+		t.Fatalf("links after purge = %d, want 0", len(listed.Links))
+	}
+
+	again := httptest.NewRequest(http.MethodDelete, "/api/share-links/"+created.Code+"/purge", nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, again)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("second purge = %d, want 404", rec.Code)
+	}
+}
+
+// TestShareLinks_EditUpdatesLinkAndIssuedKeys pins the edit contract: the link
+// stores the new policy, newly added models get their public aliases, and the
+// keys the link already issued follow the new allowlist — an operator who
+// removed a model expects recipients to lose it.
+func TestShareLinks_EditUpdatesLinkAndIssuedKeys(t *testing.T) {
+	repo := setupTestRepoForCaps(t)
+	router := setupTestRouter(repo)
+
+	create := httptest.NewRequest(http.MethodPost, "/api/share-links",
+		strings.NewReader(`{"label":"Edit me","expiresInHours":24,"models":["deepseek/deepseek-chat"],"modelPrefix":"bansos","rpm":60}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, create)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+
+	// Issue a key so there is something to sync.
+	issue := httptest.NewRequest(http.MethodPost, "/api/share-links/public/"+created.Code+"/issue",
+		strings.NewReader(`{"name":"recipient"}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, issue)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("issue = %d: %s", rec.Code, rec.Body.String())
+	}
+	var issued struct {
+		KeyID string `json:"keyId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil {
+		t.Fatalf("decode issue: %v", err)
+	}
+
+	update := httptest.NewRequest(http.MethodPut, "/api/share-links/"+created.Code,
+		strings.NewReader(`{"label":"Edited","expiresInHours":48,"models":["bansos/DeepSeek-V4.1-Flash-1017","deepseek/deepseek-reasoner"],"modelPrefix":"bansos","rpm":30,"dailyLimit":1000,"notes":{"title":"Rules"}}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, update)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var public struct {
+		Label       string   `json:"label"`
+		Models      []string `json:"models"`
+		ModelPrefix string   `json:"modelPrefix"`
+		DailyLimit  int      `json:"dailyLimit"`
+		Notes       struct {
+			Title string `json:"title"`
+		} `json:"notes"`
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/share-links/public/"+created.Code, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("public read = %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &public); err != nil {
+		t.Fatalf("decode public: %v", err)
+	}
+	if public.Label != "Edited" || public.DailyLimit != 1000 || public.Notes.Title != "Rules" {
+		t.Fatalf("edited policy = %+v", public)
+	}
+	// The already-public name is kept verbatim (no double prefix); the newly
+	// added real model gets aliased into the namespace.
+	wantAlias := "bansos/DeepSeek-V4.1-Flash-1017"
+	wantNew := "bansos/deepseek-reasoner"
+	foundOld, foundNew := false, false
+	for _, m := range public.Models {
+		switch m {
+		case wantAlias:
+			foundOld = true
+		case wantNew:
+			foundNew = true
+		}
+	}
+	if !foundOld || !foundNew {
+		t.Fatalf("models = %v, want %q and %q", public.Models, wantAlias, wantNew)
+	}
+
+	allowed, err := repo.GetAllowedModels(issued.KeyID)
+	if err != nil {
+		t.Fatalf("read issued key allowlist: %v", err)
+	}
+	if len(allowed) != 2 {
+		t.Fatalf("issued key allowlist = %v, want the edited two models", allowed)
+	}
+
+	t.Run("unknown link is a clean 404", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPut, "/api/share-links/nope",
+			strings.NewReader(`{"label":"x"}`))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("update unknown = %d, want 404", rec.Code)
+		}
+	})
+}
+
+// TestShareLinks_IssueRecordsProvenanceAndRevokeRevokesFamily pins the
+// reference's issued-child contract: a minted key carries the link code and
+// the claiming address, and revoking the link deactivates every key it minted
+// instead of leaving working credentials behind.
+func TestShareLinks_IssueRecordsProvenanceAndRevokeRevokesFamily(t *testing.T) {
+	repo := setupTestRepoForCaps(t)
+	router := setupTestRouter(repo)
+
+	create := httptest.NewRequest(http.MethodPost, "/api/share-links",
+		strings.NewReader(`{"label":"Family","expiresInHours":24,"models":["deepseek/deepseek-chat"]}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, create)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+
+	issue := httptest.NewRequest(http.MethodPost, "/api/share-links/public/"+created.Code+"/issue",
+		strings.NewReader(`{"name":"recipient"}`))
+	issue.RemoteAddr = "203.0.113.7:51234"
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, issue)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("issue = %d: %s", rec.Code, rec.Body.String())
+	}
+	var issued struct {
+		KeyID string `json:"keyId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil {
+		t.Fatalf("decode issue: %v", err)
+	}
+
+	key, err := repo.GetApiKeyByID(issued.KeyID)
+	if err != nil || key == nil {
+		t.Fatalf("read issued key: %v", err)
+	}
+	if key.ShareLinkCode != created.Code {
+		t.Errorf("shareLinkCode = %q, want %q", key.ShareLinkCode, created.Code)
+	}
+	if key.IssuedClientIP != "203.0.113.7" {
+		t.Errorf("issuedClientIp = %q, want 203.0.113.7", key.IssuedClientIP)
+	}
+	if key.IssuedClientIPKey != "ipv4:203.0.113.7" {
+		t.Errorf("issuedClientIpKey = %q, want ipv4:203.0.113.7", key.IssuedClientIPKey)
+	}
+
+	var revokedKeys int
+	revoke := httptest.NewRequest(http.MethodDelete, "/api/share-links/"+created.Code, nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, revoke)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revoke = %d: %s", rec.Code, rec.Body.String())
+	}
+	var revokeBody struct {
+		RevokedKeys int `json:"revokedKeys"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &revokeBody); err != nil {
+		t.Fatalf("decode revoke: %v", err)
+	}
+	revokedKeys = revokeBody.RevokedKeys
+	if revokedKeys != 1 {
+		t.Errorf("revokedKeys = %d, want 1", revokedKeys)
+	}
+
+	key, err = repo.GetApiKeyByID(issued.KeyID)
+	if err != nil || key == nil {
+		t.Fatalf("reread issued key: %v", err)
+	}
+	if key.IsActive != 0 {
+		t.Errorf("issued key isActive = %d, want 0 after the link was revoked", key.IsActive)
+	}
+}

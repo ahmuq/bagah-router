@@ -55,8 +55,10 @@ func TestSuccessfulRequestIsRecordedInUsageHistory(t *testing.T) {
 }
 
 // TestFailedRequestIsNotCountedAsSpend pins that a request which never produced
-// a completion does not inflate the usage numbers. Only requestDetails records
-// failures; usageHistory is the billing ledger.
+// a completion does not inflate the spend. The ledger keeps the failure visible
+// — status "error", zero tokens — so the dashboard's status chips and request
+// total see failures; "not counted as spend" is asserted against the token
+// sums, which is what billing and every quota read from.
 func TestFailedRequestIsNotCountedAsSpend(t *testing.T) {
 	env := newEnv(t)
 	upstream := env.NewUpstream(t, JSONResponder(http.StatusInternalServerError,
@@ -71,8 +73,15 @@ func TestFailedRequestIsNotCountedAsSpend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read usage history: %v", err)
 	}
-	if len(rows) != 0 {
-		t.Errorf("usageHistory rows = %d, want 0: a failed request must not be billed as spend", len(rows))
+	if len(rows) != 1 {
+		t.Fatalf("usageHistory rows = %d, want exactly 1: the failure belongs in the window's request count", len(rows))
+	}
+	if rows[0].Status != "error" {
+		t.Errorf("ledger status = %q, want error", rows[0].Status)
+	}
+	if rows[0].PromptTokens != 0 || rows[0].CompletionTokens != 0 {
+		t.Errorf("ledger tokens = %d/%d, want 0/0: a failed request is not billed",
+			rows[0].PromptTokens, rows[0].CompletionTokens)
 	}
 
 	// The failure still has to be visible for debugging.

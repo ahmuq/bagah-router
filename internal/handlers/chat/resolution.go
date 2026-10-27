@@ -152,6 +152,36 @@ func (h *ChatHandler) resolveModelEntryGuarded(entry string, visiting map[string
 	return &ModelInfo{Provider: provider, Model: model}
 }
 
+// resolveAliasChain follows exact model aliases to their final target (max 16
+// hops, cycles refused), mirroring the reference's routing alias resolution.
+// A cycle is a mapping an operator made by mistake; breaking it with a hard
+// stop is better than an infinite loop on the request path, and the failed
+// request is itself the diagnostic.
+func (h *ChatHandler) resolveAliasChain(modelStr string) (string, bool, error) {
+	if h.Repo == nil {
+		return "", false, nil
+	}
+	current := modelStr
+	resolved := false
+	seen := make(map[string]bool, 4)
+	for i := 0; i < 16; i++ {
+		target, err := h.Repo.GetModelAlias(current)
+		if err != nil || target == "" || target == current {
+			break
+		}
+		if seen[current] {
+			// A cycle is a mapping an operator made by mistake. Resolving it
+			// to one of its own members would hand chat a provider that does
+			// not exist; say what is wrong instead.
+			return "", false, fmt.Errorf("routing alias cycle at %q (requested %q)", current, modelStr)
+		}
+		seen[current] = true
+		current = target
+		resolved = true
+	}
+	return current, resolved, nil
+}
+
 // flattenComboModels recursively expands combo-name entries into concrete
 // "provider/model" leaves, keeping order and deduping consecutive identical
 // leaves so a nested combo can't create pointless rotation slots. Guards
@@ -225,6 +255,20 @@ func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
 	}
 	// Strip [1m] context marker before resolution (PR #3691)
 	modelStr = stripModelContextMarker(modelStr)
+
+	// 0. Exact alias, BEFORE the provider/model split. An alias like
+	// "bansos/DeepSeek-V4.1" contains a slash but is not a provider path —
+	// splitting first made every share-page name resolve to a provider that
+	// does not exist, so the reference dashboard's Test button failed. The
+	// reference resolves aliases on the whole requested string first (with
+	// chain following); this mirrors that order.
+	resolvedAlias, foundAlias, aliasErr := h.resolveAliasChain(modelStr)
+	if aliasErr != nil {
+		return nil, aliasErr
+	}
+	if foundAlias {
+		modelStr = resolvedAlias
+	}
 
 	// 1. Standard format: "provider/model"
 	if strings.Contains(modelStr, "/") {

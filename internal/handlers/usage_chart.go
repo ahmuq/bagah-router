@@ -16,10 +16,14 @@ import (
 // the server folds every family past the top ones into "other" so the legend
 // stays readable (parity with techysy/10router's getChartData).
 type chartBucket struct {
-	Label   string           `json:"label"`
-	Tokens  int64            `json:"tokens"`
-	Cost    float64          `json:"cost"`
-	ByModel map[string]int64 `json:"byModel"`
+	Label  string  `json:"label"`
+	Tokens int64   `json:"tokens"`
+	Cost   float64 `json:"cost"`
+	// Requests and Cached feed the traffic card's Requests / Cached metric
+	// pills — the same two the reference offers next to Tokens.
+	Requests int64            `json:"requests"`
+	Cached   int64            `json:"cached"`
+	ByModel  map[string]int64 `json:"byModel"`
 }
 
 // codenameFamilies maps opaque or proprietary codenames to the product family
@@ -243,6 +247,8 @@ func hourlyChartBuckets(repo *db.Repo, start time.Time, count int) []chartBucket
 		tokens := int64(row.PromptTokens) + int64(row.CompletionTokens)
 		buckets[idx].Tokens += tokens
 		buckets[idx].Cost += row.Cost
+		buckets[idx].Requests++
+		buckets[idx].Cached += int64(row.CachedTokens)
 		addFamily(buckets[idx].ByModel, row.Model, tokens)
 	}
 	return buckets
@@ -289,6 +295,8 @@ func dailyChartBuckets(repo *db.Repo, now time.Time, count int) []chartBucket {
 		var dayData struct {
 			PromptTokens     int64   `json:"promptTokens"`
 			CompletionTokens int64   `json:"completionTokens"`
+			CachedTokens     int64   `json:"cachedTokens"`
+			Requests         int64   `json:"requests"`
 			Cost             float64 `json:"cost"`
 		}
 		if err := json.Unmarshal([]byte(row.Data), &dayData); err != nil {
@@ -296,6 +304,8 @@ func dailyChartBuckets(repo *db.Repo, now time.Time, count int) []chartBucket {
 		}
 		buckets[i].Tokens = dayData.PromptTokens + dayData.CompletionTokens
 		buckets[i].Cost = dayData.Cost
+		buckets[i].Requests = dayData.Requests
+		buckets[i].Cached = dayData.CachedTokens
 	}
 
 	rangeStart := now.AddDate(0, 0, -(count - 1))

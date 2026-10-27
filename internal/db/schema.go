@@ -364,6 +364,12 @@ var goOnlyColumns = [][3]string{
 	// the share key engine enforces per request, charged from the ledger.
 	{"apiKeys", "dailyQuota", "INTEGER DEFAULT 0"},
 	{"apiKeys", "monthlyQuota", "INTEGER DEFAULT 0"},
+	// Share provenance (#729): parent key, issuing link and the client
+	// address that claimed the key, so a family can be audited and revoked.
+	{"apiKeys", "parentKeyId", "TEXT DEFAULT ''"},
+	{"apiKeys", "shareLinkCode", "TEXT DEFAULT ''"},
+	{"apiKeys", "issuedClientIp", "TEXT DEFAULT ''"},
+	{"apiKeys", "issuedClientIpKey", "TEXT DEFAULT ''"},
 	// F-6 Argon2id key hashing
 	{"apiKeys", "keyHash", "TEXT DEFAULT ''"},
 	{"apiKeys", "lookupHash", "TEXT DEFAULT ''"},

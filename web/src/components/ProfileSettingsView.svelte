@@ -7,7 +7,6 @@
     Key,
     Laptop,
     Loader2,
-    Palette,
     PanelLeft,
     RefreshCw,
     Save,
@@ -33,12 +32,6 @@
     getAnimationLevel,
     setAnimationLevel,
   } from '../lib/displayPrefs'
-  import {
-    backgroundSettings,
-    clearBackgroundImage,
-    setBackgroundImage,
-    updateBackground,
-  } from '../lib/background.svelte'
   import {
     USAGE_PANEL_FIXED_POSITION,
     USAGE_PANEL_GROUPS,
@@ -252,126 +245,6 @@
   // button is offered on its own for a few seconds after a change.
   let showSaveHint = $state(false)
   let saveHintTimer: ReturnType<typeof setTimeout> | null = null
-  // Appearance: the backdrop is a client-side preference (localStorage +
-  // IndexedDB blob), so it applies immediately and is not part of the server
-  // settings this page saves.
-  let bg = $derived(backgroundSettings())
-  let bgError = $state('')
-  let bgBusy = $state(false)
-
-  async function handleBackgroundPick(event: Event) {
-    const input = event.currentTarget as HTMLInputElement
-    const file = input.files?.[0]
-    input.value = ''
-    if (!file) return
-    bgBusy = true
-    bgError = ''
-    try {
-      await setBackgroundImage(file)
-    } catch (err) {
-      bgError = err instanceof Error ? err.message : String(err)
-    } finally {
-      bgBusy = false
-    }
-  }
-
-  // Share links: enrollment URLs that hand a recipient one key. The list is
-  // loaded with the page because the card is information-first.
-  let shareLinks = $state<Array<{ code: string; kind?: string; label: string; expiresAt: string; status: string; url: string; models?: string[]; rpm?: number; tpm?: number; concurrency?: number; dailyLimit?: number; monthlyLimit?: number; oneTimeLimit?: number }>>([])
-  let shareLabel = $state('')
-  let shareHours = $state('168')
-  let shareModels = $state('')
-  let shareRpm = $state(0)
-  // Token windows the recipient's key inherits (0 = unlimited): lifetime maps
-  // to the key quota engine, daily/monthly to the windowed limiter checks.
-  let shareDailyLimit = $state(0)
-  let shareMonthlyLimit = $state(0)
-  let shareOneTimeLimit = $state(0)
-  let shareNoteTitle = $state('')
-  let shareNoteSubtitle = $state('')
-  let shareNoteBody = $state('')
-  let shareTpm = $state(0)
-  let shareConcurrency = $state(0)
-  let shareKind = $state<'enroll' | 'handoff'>('enroll')
-  let shareKeyId = $state('')
-  let shareKeys = $state<Array<{ id: string; name: string | null; isActive: number; keyDisplay?: string }>>([])
-  let shareError = $state('')
-  let shareBusy = $state(false)
-  let shareCopied = $state('')
-
-  async function loadShareLinks() {
-    try {
-      const [links, keys] = await Promise.all([api.getShareLinks(), api.getApiKeys()])
-      shareLinks = links.links ?? []
-      shareKeys = (keys ?? []).filter((key) => key.isActive !== 0)
-      if (!shareKeyId && shareKeys.length > 0) shareKeyId = shareKeys[0].id
-    } catch (err) {
-      shareError = err instanceof Error ? err.message : String(err)
-    }
-  }
-
-  async function createShareLink() {
-    if (shareBusy) return
-    shareBusy = true
-    shareError = ''
-    try {
-      const hours = Number(shareHours)
-      const models = shareModels
-        .split(/[\n,]/)
-        .map((m) => m.trim())
-        .filter(Boolean)
-      await api.createShareLink({
-        kind: shareKind,
-        keyId: shareKind === 'handoff' ? shareKeyId : undefined,
-        label: shareLabel.trim(),
-        expiresInHours: Number.isFinite(hours) ? hours : 168,
-        models,
-        rpm: shareRpm,
-        tpm: shareTpm,
-        concurrency: shareConcurrency,
-        dailyLimit: shareDailyLimit,
-        monthlyLimit: shareMonthlyLimit,
-        oneTimeLimit: shareOneTimeLimit,
-        notes: {
-          title: shareNoteTitle.trim(),
-          subtitle: shareNoteSubtitle.trim(),
-          body: shareNoteBody.trim(),
-        },
-      })
-      shareLabel = ''
-      shareModels = ''
-      await loadShareLinks()
-    } catch (err) {
-      shareError = err instanceof Error ? err.message : String(err)
-    } finally {
-      shareBusy = false
-    }
-  }
-
-  async function revokeShareLink(code: string) {
-    shareError = ''
-    try {
-      await api.revokeShareLink(code)
-      await loadShareLinks()
-    } catch (err) {
-      shareError = err instanceof Error ? err.message : String(err)
-    }
-  }
-
-  function copyShareUrl(url: string) {
-    void navigator.clipboard?.writeText(`${window.location.origin}${url}`)
-    shareCopied = url
-    setTimeout(() => (shareCopied = ''), 1500)
-  }
-
-  async function handleBackgroundClear() {
-    bgError = ''
-    try {
-      await clearBackgroundImage()
-    } catch (err) {
-      bgError = err instanceof Error ? err.message : String(err)
-    }
-  }
   // Currency & rates: the display currency every cost surface reads. The catalog
   // and the formatting rules live in web/src/lib/currency.ts.
   let currencyCode = $state('USD')
@@ -431,6 +304,15 @@
       if (typeof settings.stickyRoundRobinLimit === 'number') stickyRoundRobinLimit = settings.stickyRoundRobinLimit
       if (typeof settings.comboStrategy === 'string') comboStrategy = settings.comboStrategy
       if (typeof settings.forceFallback === 'boolean') forceFallback = settings.forceFallback
+      if (settings.payloadCaptureMode === 'none' || settings.payloadCaptureMode === 'metadata' || settings.payloadCaptureMode === 'full') {
+        payloadCaptureMode = settings.payloadCaptureMode
+      }
+      if (settings.payloadCaptureDepth === 'minimum' || settings.payloadCaptureDepth === 'moderate' || settings.payloadCaptureDepth === 'maximum') {
+        payloadCaptureDepth = settings.payloadCaptureDepth
+      }
+      if (typeof settings.payloadCaptureRetentionMinutes === 'number' && settings.payloadCaptureRetentionMinutes > 0) {
+        payloadCaptureRetentionMinutes = settings.payloadCaptureRetentionMinutes
+      }
 
       // Global system prompt
       enableSystemPrompt = !!settings.systemPromptEnabled
@@ -501,7 +383,6 @@
     // until something asks for them. Without this the operator has to press a
     // button that is not on the page yet in order to see the page.
     loadDbStats()
-    void loadShareLinks()
   })
 
   /** Fills the suffix with the code-integrity rule. The prefix keeps whatever the operator wrote:
@@ -509,6 +390,39 @@
   function loadAntiPoisoningPreset() {
     systemPromptSuffix = ANTI_POISONING_PRESET
     enableSystemPrompt = true
+  }
+
+  // Payload capture (Usage drawer frames). Off unless an operator opts in —
+  // the mode is the privacy switch, the depth the disk budget.
+  let payloadCaptureMode = $state('none')
+  let payloadCaptureDepth = $state('minimum')
+  let payloadCaptureRetentionMinutes = $state(60)
+  let payloadStats = $state<{ liveRows?: number; liveBytes?: number; diskFiles?: number; diskBytes?: number } | null>(null)
+  let isReclaiming = $state(false)
+
+  // Disk readouts for the capture card: read once on mount and after a
+  // reclaim; the retention loop runs the same prune pass on its own timer.
+  $effect(() => {
+    api.getPayloadStats().then((res) => (payloadStats = res)).catch(() => (payloadStats = null))
+  })
+
+  async function reclaimPayloads() {
+    if (isReclaiming) return
+    try {
+      isReclaiming = true
+      const res = await api.reclaimPayloads()
+      payloadStats = {
+        liveRows: res?.liveRows,
+        liveBytes: res?.liveBytes,
+        diskFiles: res?.diskFiles,
+        diskBytes: res?.diskBytes,
+      }
+      onRefresh?.()
+    } catch {
+      // Keep the previous numbers; the next pass retries.
+    } finally {
+      isReclaiming = false
+    }
   }
 
   /** Offers the save button for a few seconds after a visibility change. */
@@ -661,6 +575,9 @@
         samlCert,
         samlLoginLabel,
         displayCurrency: currencySetting(),
+        payloadCaptureMode,
+        payloadCaptureDepth,
+        payloadCaptureRetentionMinutes,
       })
       // The arrangement is a localStorage preference, so it is written only once
       // the settings it was edited alongside have been kept.
@@ -1973,368 +1890,78 @@
     </Card>
     {/if}
 
-    <!-- Appearance: the backdrop behind the glass shell. Client-side only —
-         the image is a blob in IndexedDB and the framing is localStorage, so a
-         change applies immediately and is not part of the server settings this
-         page saves. -->
+    <!-- Payload capture: the Usage drawer's stored frames. Off by default —
+         the mode is the privacy control, the depth the disk control. -->
     <Card padding="md" class="space-y-4">
       <div class="flex items-center justify-between pb-2 border-b border-border">
         <div class="flex items-center gap-2">
-          <Palette class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Appearance</h2>
+          <Icon name="monitor" size={16} class="text-brand-500" />
+          <h2 class="text-sm font-bold text-text-main">Payload capture</h2>
         </div>
-        <Toggle
-          checked={bg.enabled}
-          size="sm"
-          label="Show background"
-          onChange={(val: boolean) => updateBackground({ enabled: val })}
-        />
-      </div>
-
-      <div class="flex flex-col gap-4 sm:flex-row">
-        <div class="h-28 w-full shrink-0 overflow-hidden rounded-[10px] border border-border-subtle bg-surface-2 sm:w-56">
-          <div
-            class="h-full w-full bg-cover bg-center"
-            style="background-image: var(--app-bg-image, url('/app-backdrop.svg'))"
-            aria-hidden="true"
-          ></div>
-        </div>
-
-        <div class="min-w-0 flex-1 space-y-3 text-xs">
-          <p class="text-text-muted leading-relaxed">
-            The artwork behind the sidebar and panels. The bundled backdrop is drawn in
-            gradients; upload a wallpaper or a muted video to use your own. It never
-            leaves this browser, and the file is capped at 12 MB so the box keeps its memory.
-          </p>
-
-          <div class="flex flex-wrap items-center gap-2">
-            <label
-              class="inline-flex cursor-pointer items-center gap-1.5 rounded-[9px] border border-border-subtle bg-surface-2 px-3 py-1.5 text-xs font-semibold text-text-main transition-colors hover:bg-surface-3 {bgBusy
-                ? 'pointer-events-none opacity-60'
-                : ''}"
-            >
-              <Upload class="w-3.5 h-3.5" />
-              {bgBusy ? 'Uploading…' : bg.hasCustom ? 'Replace image' : 'Upload image'}
-              <input type="file" accept="image/*,video/*" class="hidden" onchange={handleBackgroundPick} />
-            </label>
-            {#if bg.hasCustom}
-              <button
-                type="button"
-                onclick={handleBackgroundClear}
-                class="inline-flex cursor-pointer items-center gap-1.5 rounded-[9px] border border-border-subtle px-3 py-1.5 text-xs font-medium text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
-              >
-                Use default
-              </button>
-            {/if}
-          </div>
-
-          {#if bgError}
-            <p class="text-[11px] text-danger">{bgError}</p>
-          {/if}
-
-          <div class="grid gap-3 sm:grid-cols-3">
-            <label class="flex flex-col gap-1">
-              <span class="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle">
-                Opacity <span class="font-code normal-case tracking-normal text-text-muted">{bg.opacity}%</span>
-              </span>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                step="1"
-                value={bg.opacity}
-                oninput={(e) => updateBackground({ opacity: Number((e.currentTarget as HTMLInputElement).value) })}
-                class="w-full accent-brand-500"
-                aria-label="Background opacity"
-              />
-            </label>
-            <label class="flex flex-col gap-1">
-              <span class="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle">
-                Blur <span class="font-code normal-case tracking-normal text-text-muted">{bg.blur}px</span>
-              </span>
-              <input
-                type="range"
-                min="0"
-                max="40"
-                step="1"
-                value={bg.blur}
-                oninput={(e) => updateBackground({ blur: Number((e.currentTarget as HTMLInputElement).value) })}
-                class="w-full accent-brand-500"
-                aria-label="Background blur"
-              />
-            </label>
-            <label class="flex flex-col gap-1">
-              <span class="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle">
-                Zoom <span class="font-code normal-case tracking-normal text-text-muted">{bg.scale}%</span>
-              </span>
-              <input
-                type="range"
-                min="100"
-                max="180"
-                step="1"
-                value={bg.scale}
-                oninput={(e) => updateBackground({ scale: Number((e.currentTarget as HTMLInputElement).value) })}
-                class="w-full accent-brand-500"
-                aria-label="Background zoom"
-              />
-            </label>
-          </div>
-
-          <div class="grid gap-3 border-t border-border-subtle pt-3 sm:grid-cols-2">
-            <div class="space-y-2">
-              <p class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Panels</p>
-              <label class="flex flex-col gap-1">
-                <span class="flex items-center justify-between text-[10px] text-text-muted">
-                  Opacity <span class="font-code text-text-muted">{bg.cardsAlpha}%</span>
-                </span>
-                <input
-                  type="range" min="0" max="100" step="1" value={bg.cardsAlpha}
-                  oninput={(e) => updateBackground({ cardsAlpha: Number((e.currentTarget as HTMLInputElement).value) })}
-                  class="w-full accent-brand-500" aria-label="Panel opacity"
-                />
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="flex items-center justify-between text-[10px] text-text-muted">
-                  Blur <span class="font-code text-text-muted">{bg.cardsBlur}px</span>
-                </span>
-                <input
-                  type="range" min="0" max="40" step="1" value={bg.cardsBlur}
-                  oninput={(e) => updateBackground({ cardsBlur: Number((e.currentTarget as HTMLInputElement).value) })}
-                  class="w-full accent-brand-500" aria-label="Panel blur"
-                />
-              </label>
-            </div>
-            <div class="space-y-2">
-              <p class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Sidebar &amp; topbar</p>
-              <label class="flex flex-col gap-1">
-                <span class="flex items-center justify-between text-[10px] text-text-muted">
-                  Opacity <span class="font-code text-text-muted">{bg.chromeAlpha}%</span>
-                </span>
-                <input
-                  type="range" min="0" max="100" step="1" value={bg.chromeAlpha}
-                  oninput={(e) => updateBackground({ chromeAlpha: Number((e.currentTarget as HTMLInputElement).value) })}
-                  class="w-full accent-brand-500" aria-label="Sidebar and topbar opacity"
-                />
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="flex items-center justify-between text-[10px] text-text-muted">
-                  Blur <span class="font-code text-text-muted">{bg.chromeBlur}px</span>
-                </span>
-                <input
-                  type="range" min="0" max="40" step="1" value={bg.chromeBlur}
-                  oninput={(e) => updateBackground({ chromeBlur: Number((e.currentTarget as HTMLInputElement).value) })}
-                  class="w-full accent-brand-500" aria-label="Sidebar and topbar blur"
-                />
-              </label>
-            </div>
-          </div>
-        </div>
-      </div>
-    </Card>
-
-    <!-- Share links: one enrollment URL per key, expiring and revocable. -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between pb-2 border-b border-border">
-        <div class="flex items-center gap-2">
-          <Icon name="link" size={16} class="text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Share links</h2>
-        </div>
-        <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-surface-2 text-text-muted border border-border-subtle">
-          {shareLinks.length} link{shareLinks.length === 1 ? '' : 's'}
+        <span
+          class="text-[10px] font-mono font-bold px-2 py-0.5 rounded border {payloadCaptureMode === 'full'
+            ? 'text-warning bg-warning/10 border-warning/25'
+            : 'text-success bg-success/10 border-success/25'}"
+        >
+          {payloadCaptureMode === 'full' ? 'bodies stored' : payloadCaptureMode === 'metadata' ? 'metadata only' : 'off'}
         </span>
       </div>
-
       <p class="text-[11px] text-text-muted leading-relaxed">
-        A share link is an enrollment: whoever opens it receives the selected key and this
-        gateway's base URL. Links expire (7 days by default, 30 at most) and can be revoked here.
-        Treat a link like the key itself — anyone holding it can use the key until it expires.
+        Stores the four request/response bodies behind each Usage "View" drawer, verbatim, for the
+        retention window below. Off stores nothing; metadata keeps only the provider request line.
       </p>
-
-      <div class="flex flex-wrap items-end gap-2">
-        <label class="flex w-[140px] flex-col gap-1">
-          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Kind</span>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <label class="flex flex-col gap-1">
+          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Mode</span>
           <select
-            bind:value={shareKind}
+            bind:value={payloadCaptureMode}
+            onchange={markUnsaved}
             class="h-8 w-full cursor-pointer rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
-            aria-label="Share link kind"
+            aria-label="Payload capture mode"
           >
-            <option value="enroll">Enrollment</option>
-            <option value="handoff">Handoff</option>
+            <option value="none">Off — store nothing</option>
+            <option value="metadata">Metadata — provider request line only</option>
+            <option value="full">Full — bodies, four hop panels</option>
           </select>
         </label>
-        {#if shareKind === 'handoff'}
-          <label class="flex min-w-[180px] flex-1 flex-col gap-1">
-            <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Key to reveal</span>
-            <select
-              bind:value={shareKeyId}
-              class="h-8 w-full cursor-pointer rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
-              aria-label="Key to reveal"
-            >
-              {#if shareKeys.length === 0}
-                <option value="">No active keys</option>
-              {/if}
-              {#each shareKeys as key (key.id)}
-                <option value={key.id}>{key.name || key.keyDisplay || key.id}</option>
-              {/each}
-            </select>
-          </label>
-        {/if}
-        <label class="flex w-[180px] flex-col gap-1">
-          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Label (optional)</span>
-          <input
-            type="text"
-            bind:value={shareLabel}
-            placeholder="e.g. Alice's laptop"
-            class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
-          />
-        </label>
-        <label class="flex w-[120px] flex-col gap-1">
-          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Expires</span>
+        <label class="flex flex-col gap-1">
+          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Depth</span>
           <select
-            bind:value={shareHours}
+            bind:value={payloadCaptureDepth}
+            onchange={markUnsaved}
             class="h-8 w-full cursor-pointer rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
-            aria-label="Link lifetime"
+            aria-label="Payload capture depth"
           >
-            <option value="24">24 hours</option>
-            <option value="168">7 days</option>
-            <option value="720">30 days</option>
+            <option value="minimum">Minimum — 64 KiB per request</option>
+            <option value="moderate">Moderate — 1 MiB per request</option>
+            <option value="maximum">Maximum — 8 MiB per request</option>
           </select>
         </label>
-        <label class="flex w-[90px] flex-col gap-1">
-          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">RPM</span>
+        <label class="flex flex-col gap-1">
+          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Keep frames (minutes)</span>
           <input
-            type="number" min="0" bind:value={shareRpm} placeholder="0"
+            type="number"
+            min="1"
+            max="10080"
+            bind:value={payloadCaptureRetentionMinutes}
+            oninput={markUnsaved}
             class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none"
-          />
-        </label>
-        <label class="flex w-[90px] flex-col gap-1">
-          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">TPM</span>
-          <input
-            type="number" min="0" bind:value={shareTpm} placeholder="0"
-            class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none"
-          />
-        </label>
-        <label class="flex w-[110px] flex-col gap-1">
-          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Concurrency</span>
-          <input
-            type="number" min="0" bind:value={shareConcurrency} placeholder="0"
-            class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none"
-          />
-        </label>
-        <label class="flex w-[110px] flex-col gap-1">
-          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Daily tokens</span>
-          <input
-            type="number" min="0" bind:value={shareDailyLimit} placeholder="0"
-            title="Token budget per UTC day, enforced by the gateway (0 = unlimited)"
-            class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none"
-          />
-        </label>
-        <label class="flex w-[120px] flex-col gap-1">
-          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Monthly tokens</span>
-          <input
-            type="number" min="0" bind:value={shareMonthlyLimit} placeholder="0"
-            title="Token budget per calendar month, enforced by the gateway (0 = unlimited)"
-            class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none"
-          />
-        </label>
-        <label class="flex w-[130px] flex-col gap-1">
-          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Lifetime tokens</span>
-          <input
-            type="number" min="0" bind:value={shareOneTimeLimit} placeholder="0"
-            title="Lifetime token budget for every key this link mints (0 = unlimited)"
-            class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none"
+            aria-label="Payload retention minutes"
           />
         </label>
       </div>
-
-      <label class="flex flex-col gap-1">
-        <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">
-          Note to recipients
+      <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
+        <span class="text-[10px] font-mono text-text-muted">
+          {#if payloadStats}
+            {payloadStats.diskFiles ?? 0} frame files · {((payloadStats.diskBytes ?? 0) / 1024).toFixed(1)} KiB on disk · {payloadStats.liveRows ?? 0} live
+          {:else}
+            Frames live one hour by default, then the prune pass reclaims them.
+          {/if}
         </span>
-        <input
-          type="text"
-          bind:value={shareNoteTitle}
-          maxlength="120"
-          placeholder="Title, e.g. Ground rules"
-          class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
-        />
-        <input
-          type="text"
-          bind:value={shareNoteSubtitle}
-          maxlength="160"
-          placeholder="Subtitle, e.g. one key per person"
-          class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
-        />
-        <textarea
-          rows="2"
-          bind:value={shareNoteBody}
-          placeholder="Body shown verbatim on the share page…"
-          class="w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 py-1.5 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
-        ></textarea>
-      </label>
-
-      <label class="flex flex-col gap-1">
-        <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">
-          Allowed models <span class="font-normal normal-case text-text-subtle">(empty = every model; prefixes allowed)</span>
-        </span>
-        <textarea
-          rows="2"
-          bind:value={shareModels}
-          placeholder="claude-opus-5-5&#10;deepseek-*"
-          class="w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 py-1.5 font-code text-[11px] text-text-main focus:border-brand-500/60 focus:outline-none"
-        ></textarea>
-      </label>
-
-      <div>
-        <Button variant="primary" size="sm" onclick={createShareLink} loading={shareBusy}>Create link</Button>
+        <Button variant="secondary" size="sm" onclick={reclaimPayloads} loading={isReclaiming}>
+          Reclaim now
+        </Button>
       </div>
-
-      {#if shareError}
-        <p class="text-[11px] text-danger" role="alert">{shareError}</p>
-      {/if}
-
-      {#if shareLinks.length === 0}
-        <p class="py-4 text-center text-[12px] text-text-muted">No share links yet.</p>
-      {:else}
-        <div class="flex flex-col gap-1.5">
-          {#each shareLinks as link (link.code)}
-            <div class="flex flex-wrap items-center gap-2 rounded-[9px] border border-border-subtle bg-surface-2 px-3 py-2">
-              <span class="min-w-0 flex-1">
-                <span class="block truncate text-[12px] font-semibold text-text-main">
-                  {link.label || 'Unlabelled link'}
-                  <span class="ml-1 rounded-[4px] bg-surface-3 px-1 py-0.5 font-code text-[9px] font-semibold uppercase text-text-muted">{link.kind ?? 'enroll'}</span>
-                </span>
-                <span class="block truncate font-code text-[10px] text-text-subtle">
-                  {link.models?.length ? link.models.join(', ') : 'all models'} ·
-                  {link.rpm ?? 0}/{link.tpm ?? 0}/{link.concurrency ?? 0} ·
-                  expires {link.expiresAt ? new Date(link.expiresAt).toLocaleDateString() : 'never'}
-                </span>
-              </span>
-              <span class="shrink-0 rounded-[5px] px-1.5 py-0.5 text-[10px] font-semibold {link.status === 'active'
-                ? 'bg-success/15 text-success'
-                : 'bg-danger/15 text-danger'}">{link.status}</span>
-              <button
-                type="button"
-                onclick={() => copyShareUrl(link.url)}
-                class="topbar-icon-button"
-                aria-label="Copy share URL"
-                title="Copy share URL"
-              >
-                <Icon name={shareCopied === link.url ? 'check' : 'content_copy'} size={15} />
-              </button>
-              {#if link.status === 'active'}
-                <button
-                  type="button"
-                  onclick={() => revokeShareLink(link.code)}
-                  class="cursor-pointer rounded-[7px] border border-danger/30 px-2 py-1 text-[10px] font-semibold text-danger transition-colors hover:bg-danger/10"
-                >
-                  Revoke
-                </button>
-              {/if}
-            </div>
-          {/each}
-        </div>
-      {/if}
     </Card>
 
     <!-- Save reminder: an operator who flipped a switch must not walk away

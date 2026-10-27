@@ -352,11 +352,52 @@ func (r *Repo) GetApiKeyTokenUsage(rawKey string) (int, error) {
 	return r.tokenUsageSince(ctx, rawKey, mark)
 }
 
+// SetApiKeyShareProvenance records which share link minted a key, which
+// parent key it belongs to (empty for an enrollment link created without one),
+// and the client address that claimed it. Audit data only — the reference
+// records the same fields on every issued child and enforces nothing with
+// them; "one device, one key" is the recipient browser keeping its key.
+func (r *Repo) SetApiKeyShareProvenance(keyID, parentKeyID, shareLinkCode, issuedClientIP, issuedClientIPKey string) error {
+	_, err := r.db.ExecContext(context.Background(),
+		`UPDATE apiKeys SET parentKeyId = ?, shareLinkCode = ?, issuedClientIp = ?, issuedClientIpKey = ? WHERE id = ?`,
+		parentKeyID, shareLinkCode, issuedClientIP, issuedClientIPKey, keyID,
+	)
+	if err != nil {
+		return fmt.Errorf("set share provenance %s: %w", keyID, err)
+	}
+	return nil
+}
+
+// DeactivateShareKeys turns off every active key a link issued. Called when the
+// link is revoked: the reference revokes the parent and its children in one
+// transaction, so a revoked link cannot leave working credentials behind.
+func (r *Repo) DeactivateShareKeys(ctx context.Context, shareLinkCode string) (int64, error) {
+	if shareLinkCode == "" {
+		return 0, nil
+	}
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE apiKeys SET isActive = 0 WHERE shareLinkCode = ? AND isActive = 1`,
+		shareLinkCode,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
+	}
+	return n, nil
+}
+
 // SetApiKeyWindowQuotas writes a key's daily and monthly token caps (0 =
 // unlimited). Written by the share-link issue path, read by the limiter's
 // windowed quota check.
 func (r *Repo) SetApiKeyWindowQuotas(keyID string, daily, monthly int) error {
-	_, err := r.db.Exec(
+	// Background context, same convention as GetApiKeyTokenUsage below: the
+	// limiter's reader interface predates context, and these writes come from
+	// the same request path.
+	ctx := context.Background()
+	_, err := r.db.ExecContext(ctx,
 		`UPDATE apiKeys SET dailyQuota = ?, monthlyQuota = ? WHERE id = ?`,
 		daily, monthly, keyID,
 	)
@@ -378,11 +419,13 @@ func (r *Repo) WindowTokenUsage(rawKey, windowStart string) (int, error) {
 	if rawKey == "" {
 		return 0, nil
 	}
+	ctx := context.Background()
 	query := `SELECT COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
 	   FROM usageHistory
-	   WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?) AND timestamp >= ?`
+	   WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?)
+	     AND timestamp >= ?`
 	var used int64
-	err := r.db.QueryRow(query,
+	err := r.db.QueryRowContext(ctx, query,
 		handlerutil.MaskAPIKey(rawKey), rawKey, handlerutil.MaskAPIKey(rawKey), windowStart,
 	).Scan(&used)
 	if err != nil {

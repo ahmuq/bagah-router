@@ -113,6 +113,8 @@ export const NAV_GROUPS: NavGroup[] = [
       // entry that must never disappear — so it is the final row, out of the
       // way of the delete/arrange gestures above it.
       { kind: 'link', id: 'console-log', label: 'Console Log', icon: 'terminal' },
+      { kind: 'link', id: 'appearance', label: 'Appearance', icon: 'palette' },
+      { kind: 'link', id: 'share-links', label: 'Share Links', icon: 'link' },
       { kind: 'link', id: 'settings', label: 'Settings', icon: 'settings' },
     ],
   },

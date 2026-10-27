@@ -2,6 +2,9 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
+
+	json "encoding/json/v2"
 	"net/url"
 	"time"
 
@@ -64,6 +67,49 @@ func HandleRequestPayload(repo *db.Repo) http.HandlerFunc {
 			"capturedAt": row.CapturedAt,
 			"expiresAt":  row.ExpiresAt,
 		})
+	}
+}
+
+// HandleRequestPayloadDownload serves the captured frame as a file, with the
+// stored detail row as the fallback when no frame exists (capture off, or an
+// older row). One click gives an operator the whole artefact to attach to a
+// bug report — the reference's "Download telemetry" button.
+func HandleRequestPayloadDownload(repo *db.Repo) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := url.PathUnescape(r.PathValue("id"))
+		if err != nil || id == "" {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request id")
+			return
+		}
+		safe := strings.NewReplacer("/", "_", "\\", "_", "..", "_").Replace(id)
+		filename := "request-" + safe + "-detail.json"
+		var body []byte
+		if row, err := repo.GetLatestTelemetryPayloadByRequest(r.Context(), id); err == nil && row != nil {
+			if store := payloadcapture.Get(); store != nil {
+				frame, readErr := store.Read(payloadcapture.FrameReference{
+					Storage: row.Storage, File: row.File, Offset: row.Offset,
+					Length: row.Length, Checksum: row.Checksum, Version: row.Version,
+				})
+				if readErr == nil {
+					if encoded, marshalErr := json.Marshal(frame); marshalErr == nil {
+						body = encoded
+						filename = "request-" + safe + "-payload.json"
+					}
+				}
+			}
+		}
+		if body == nil {
+			detail, detailErr := repo.GetRequestDetailByID(id)
+			if detailErr != nil {
+				handlerutil.WriteJSONError(w, http.StatusNotFound, "request_not_found")
+				return
+			}
+			body = []byte(detail)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Disposition", "attachment; filename=\""+filename+"\"")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
 	}
 }
 

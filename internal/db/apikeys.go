@@ -31,6 +31,8 @@ const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 	rateLimitRPM, rateLimitTPM, rateLimitConcurrency,
 	tokenQuota, queueTimeoutMs,
 	dailyQuota, monthlyQuota,
+	COALESCE(parentKeyId, ''), COALESCE(shareLinkCode, ''),
+	COALESCE(issuedClientIp, ''), COALESCE(issuedClientIpKey, ''),
 	keyHash, lookupHash, keyDisplay,
 	expiresAt, lastUsedAt, usedCount, metadata, planId`
 
@@ -46,6 +48,7 @@ func apiKeyScan(k *models.APIKey) (dest []any, apply func()) {
 	var planID sql.NullString
 	dest = []any{&k.ID, &k.Key, &nameVal, &machineVal, &k.IsActive, &k.CreatedAt,
 		&rateRPM, &rateTPM, &rateConc, &tokenQuota, &queueTimeout, &dailyQuota, &monthlyQuota,
+		&k.ParentKeyID, &k.ShareLinkCode, &k.IssuedClientIP, &k.IssuedClientIPKey,
 		&keyHash, &lookupHash, &keyDisplay,
 		&expiresAt, &lastUsedAt, &usedCount, &metadata, &planID}
 	apply = func() {

@@ -157,6 +157,7 @@ func SetupRoutes(r interface {
 	// Captured payload frames for one request: the four body surfaces the
 	// detail row only summarizes, read back from the frame store.
 	r.Get("/api/usage/request-details/{id}/payload", HandleRequestPayload(repo))
+	r.Get("/api/usage/request-details/{id}/payload/download", HandleRequestPayloadDownload(repo))
 	r.Get("/api/usage/providers", dashH.HandleGetUsageProviders)
 	r.Get("/api/usage/{connectionId}", dashH.HandleGetConnectionUsage)
 	r.Get("/api/usage/{connectionId}/reset-credits", dashH.HandleListCodexResetCredits)
@@ -217,6 +218,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// Captured payload frames for one request (engine group — a bearer-key
 	// caller reads its own captures the same as the dashboard does).
 	r.Get("/api/usage/request-details/{id}/payload", HandleRequestPayload(repo))
+	r.Get("/api/usage/request-details/{id}/payload/download", HandleRequestPayloadDownload(repo))
 	r.Get("/api/usage/providers", dashH.HandleGetUsageProviders)
 	r.Get("/api/usage/{connectionId}", dashH.HandleGetConnectionUsage)
 
@@ -226,6 +228,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// Captured payload frames for one request: the four body surfaces the
 	// detail row only summarizes, served under the dashboard guard too.
 	r.Get("/api/usage/request-details/{id}/payload", HandleRequestPayload(repo))
+	r.Get("/api/usage/request-details/{id}/payload/download", HandleRequestPayloadDownload(repo))
 
 	// Cache Analytics & Management
 	r.Get("/api/cache", dashH.HandleGetCache)
@@ -340,7 +343,11 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Put("/api/gateway/switch", dashH.HandleSetGatewaySwitch)
 	r.Get("/api/share-links", dashH.HandleListShareLinks)
 	r.Post("/api/share-links", dashH.HandleCreateShareLink)
+	r.Put("/api/share-links/{code}", dashH.HandleUpdateShareLink)
 	r.Delete("/api/share-links/{code}", dashH.HandleRevokeShareLink)
+	// Purge removes the record outright (the list's "Delete"); revoke keeps it
+	// with revokedAt so the list can still say the link was withdrawn.
+	r.Delete("/api/share-links/{code}/purge", dashH.HandlePurgeShareLink)
 	r.Get("/api/system/health", dashH.HandleSystemHealth)
 	r.Put("/api/models/limits", dashH.HandleSetModelLimits)
 	r.Post("/api/models/custom", dashH.HandleSaveCustomModel)

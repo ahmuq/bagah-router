@@ -658,8 +658,13 @@ func HandleRequestDetails(repo *db.Repo) http.HandlerFunc {
 		}
 
 		status := r.URL.Query().Get("status")
+		// ok/error are vocabulary buckets; a numeric value is an HTTP code
+		// filter (the requests table's status chips). Dropping the number here
+		// made every code chip silently list the unfiltered page.
 		if status != "ok" && status != "error" {
-			status = ""
+			if code, err := strconv.Atoi(status); err != nil || code <= 0 {
+				status = ""
+			}
 		}
 		sortKey := r.URL.Query().Get("sort")
 		direction := r.URL.Query().Get("dir")

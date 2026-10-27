@@ -26,6 +26,8 @@ export type ActiveTab =
   | 'console-log'
   | 'terminal'
   | 'settings'
+  | 'appearance'
+  | 'share-links'
   | 'security'
   | 'plans'
   | 'jailbreak'
@@ -56,6 +58,8 @@ export const TAB_ROUTES: Record<ActiveTab, string> = {
   'console-log': '/dashboard/console-log',
   terminal: '/dashboard/console-log',
   settings: '/dashboard/profile',
+  appearance: '/dashboard/appearance',
+  'share-links': '/dashboard/share-links',
   security: '/dashboard/security',
   plans: '/dashboard/plans',
   jailbreak: '/dashboard/jailbreak',
@@ -171,6 +175,8 @@ const ROUTE_TO_TAB: Record<string, ActiveTab> = {
 
   // settings / profile
   '/dashboard/profile': 'settings',
+  '/dashboard/appearance': 'appearance',
+  '/dashboard/share-links': 'share-links',
   '/dashboard/settings': 'settings',
   '/profile': 'settings',
   '/settings': 'settings',

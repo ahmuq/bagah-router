@@ -122,10 +122,26 @@ func collectSurfaces(input BuildInput) []surfaceBody {
 		out = appendStage(out, snap, StageProviderRequest, SurfaceProviderRequestBody)
 		out = appendStage(out, snap, StageProviderResponse, SurfaceProviderResponseBody)
 		out = appendStage(out, snap, StageClientResponse, SurfaceClientResponseBody)
-		for i := range out {
-			if out[i].key == SurfaceClientResponseBody && len(input.ClientResponseBody) > len(out[i].head) {
-				out[i].head = input.ClientResponseBody
-				out[i].seen = int64(len(input.ClientResponseBody))
+		// The handler's assembled response text is the client surface for
+		// every lane that writes only the bounded ResponseBuf — most of the
+		// provider-specific executors. It replaces the holder's head when it
+		// is larger, and fills the surface when the holder never got one;
+		// dropping it here left the Client Response panel empty on exactly
+		// the lanes that needed the fallback most.
+		if body := trimmedBody(input.ClientResponseBody); body != nil {
+			filled := false
+			for i := range out {
+				if out[i].key == SurfaceClientResponseBody {
+					if len(body) > len(out[i].head) {
+						out[i].head = body
+						out[i].seen = int64(len(body))
+					}
+					filled = true
+					break
+				}
+			}
+			if !filled {
+				out = append(out, surfaceBody{key: SurfaceClientResponseBody, head: body, seen: int64(len(body)), found: true})
 			}
 		}
 		return out

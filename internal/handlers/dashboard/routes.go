@@ -181,7 +181,9 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Put("/gateway/switch", h.HandleSetGatewaySwitch)
 		r.Get("/share-links", h.HandleListShareLinks)
 		r.Post("/share-links", h.HandleCreateShareLink)
+		r.Put("/share-links/{code}", h.HandleUpdateShareLink)
 		r.Delete("/share-links/{code}", h.HandleRevokeShareLink)
+		r.Delete("/share-links/{code}/purge", h.HandlePurgeShareLink)
 		// Public in production (mounted outside the guard); here so the
 		// lifecycle test can reach it through the same router.
 		r.Get("/share-links/public/{code}", h.HandlePublicShareLink)

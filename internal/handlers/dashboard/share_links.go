@@ -3,7 +3,9 @@ package dashboard
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -11,8 +13,10 @@ import (
 
 	json "encoding/json/v2"
 
+	"9router/proxy/internal/auth"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/keikey"
+	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
 
@@ -68,6 +72,10 @@ type shareLink struct {
 	OneTimeLimit int `json:"oneTimeLimit,omitempty"`
 	// Notes is the operator's message to recipients, rendered verbatim.
 	Notes shareNotes `json:"notes,omitempty"`
+	// ModelPrefix is the public alias namespace: when set, the link's models
+	// are registered as "<prefix>/<short-name>" aliases and the link carries
+	// those alias names, so the public page never shows the provider path.
+	ModelPrefix string `json:"modelPrefix,omitempty"`
 }
 
 // shareNotes is the optional text block the share page renders under the
@@ -127,17 +135,22 @@ func (h *DashboardHandler) HandleListShareLinks(w http.ResponseWriter, r *http.R
 			continue
 		}
 		entry := map[string]any{
-			"code":        link.Code,
-			"kind":        linkKind(link),
-			"label":       link.Label,
-			"createdAt":   link.CreatedAt,
-			"expiresAt":   link.ExpiresAt,
-			"status":      shareStatus(link, now),
-			"url":         "/share/" + link.Code,
-			"models":      link.Models,
-			"rpm":         link.RPM,
-			"tpm":         link.TPM,
-			"concurrency": link.Concurrency,
+			"code":         link.Code,
+			"kind":         linkKind(link),
+			"label":        link.Label,
+			"createdAt":    link.CreatedAt,
+			"expiresAt":    link.ExpiresAt,
+			"status":       shareStatus(link, now),
+			"url":          "/share/" + link.Code,
+			"models":       link.Models,
+			"rpm":          link.RPM,
+			"tpm":          link.TPM,
+			"concurrency":  link.Concurrency,
+			"dailyLimit":   link.DailyLimit,
+			"monthlyLimit": link.MonthlyLimit,
+			"oneTimeLimit": link.OneTimeLimit,
+			"modelPrefix":  link.ModelPrefix,
+			"notes":        link.Notes,
 		}
 		links = append(links, entry)
 	}
@@ -169,6 +182,7 @@ func (h *DashboardHandler) HandleCreateShareLink(w http.ResponseWriter, r *http.
 		MonthlyLimit   int        `json:"monthlyLimit"`
 		OneTimeLimit   int        `json:"oneTimeLimit"`
 		Notes          shareNotes `json:"notes"`
+		ModelPrefix    string     `json:"modelPrefix"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON")
@@ -216,17 +230,31 @@ func (h *DashboardHandler) HandleCreateShareLink(w http.ResponseWriter, r *http.
 		return
 	}
 	now := time.Now().UTC()
+	prefix := normalizeShareModelPrefix(payload.ModelPrefix)
+	if prefix != "" {
+		aliased, err := h.applyShareModelPrefix(prefix, models)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusConflict, err.Error())
+			return
+		}
+		models = aliased
+	}
 	link := shareLink{
-		Code:        code,
-		Kind:        kind,
-		KeyID:       payload.KeyID,
-		Label:       strings.TrimSpace(payload.Label),
-		CreatedAt:   now.Format(time.RFC3339),
-		ExpiresAt:   now.Add(time.Duration(hours) * time.Hour).Format(time.RFC3339),
-		Models:      models,
-		RPM:         payload.RPM,
-		TPM:         payload.TPM,
-		Concurrency: payload.Concurrency,
+		Code:         code,
+		Kind:         kind,
+		KeyID:        payload.KeyID,
+		Label:        strings.TrimSpace(payload.Label),
+		CreatedAt:    now.Format(time.RFC3339),
+		ExpiresAt:    now.Add(time.Duration(hours) * time.Hour).Format(time.RFC3339),
+		Models:       models,
+		RPM:          payload.RPM,
+		TPM:          payload.TPM,
+		Concurrency:  payload.Concurrency,
+		DailyLimit:   payload.DailyLimit,
+		MonthlyLimit: payload.MonthlyLimit,
+		OneTimeLimit: payload.OneTimeLimit,
+		Notes:        payload.Notes,
+		ModelPrefix:  prefix,
 	}
 	stored, err := json.Marshal(link)
 	if err != nil {
@@ -278,8 +306,210 @@ func (h *DashboardHandler) HandleRevokeShareLink(w http.ResponseWriter, r *http.
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.recordAudit(r, "share_link.revoked", code, map[string]any{"kind": link.Kind})
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "revoked": true})
+	// A revoked link must not leave working credentials behind: the reference
+	// revokes the parent and every child it minted in one transaction.
+	revokedKeys, deactivateErr := h.Repo.DeactivateShareKeys(r.Context(), code)
+	if deactivateErr != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, deactivateErr.Error())
+		return
+	}
+	h.recordAudit(r, "share_link.revoked", code, map[string]any{
+		"kind":        link.Kind,
+		"revokedKeys": revokedKeys,
+	})
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+		"status":      "ok",
+		"revoked":     true,
+		"revokedKeys": revokedKeys,
+	})
+}
+
+// HandleUpdateShareLink edits a link's mutable policy: label, models, limits,
+// notes, prefix and expiry. Kind and the handoff key are immutable — turning an
+// enrollment into a different kind would silently re-point recipients.
+//
+// Models changed here also re-write the allowlist of every key the link has
+// already issued: an operator "removing a model" means recipients lose it, and
+// a link whose stored list disagrees with the keys it minted is a lie.
+func (h *DashboardHandler) HandleUpdateShareLink(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if code == "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "code is required")
+		return
+	}
+	rows, err := h.Repo.GetKVScope(shareLinksScope)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	raw, ok := rows[code]
+	if !ok {
+		handlerutil.WriteJSONError(w, http.StatusNotFound, "share link not found")
+		return
+	}
+	var link shareLink
+	if err := json.Unmarshal([]byte(raw), &link); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "stored link is unreadable")
+		return
+	}
+
+	var payload struct {
+		Label          string     `json:"label"`
+		ExpiresInHours int        `json:"expiresInHours"`
+		Models         []string   `json:"models"`
+		RPM            int        `json:"rpm"`
+		TPM            int        `json:"tpm"`
+		Concurrency    int        `json:"concurrency"`
+		DailyLimit     int        `json:"dailyLimit"`
+		MonthlyLimit   int        `json:"monthlyLimit"`
+		OneTimeLimit   int        `json:"oneTimeLimit"`
+		Notes          shareNotes `json:"notes"`
+		ModelPrefix    string     `json:"modelPrefix"`
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
+		return
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+
+	models := make([]string, 0, len(payload.Models))
+	seen := make(map[string]bool, len(payload.Models))
+	for _, m := range payload.Models {
+		m = strings.TrimSpace(m)
+		if m == "" || seen[m] {
+			continue
+		}
+		seen[m] = true
+		models = append(models, m)
+	}
+
+	prefix := normalizeShareModelPrefix(payload.ModelPrefix)
+	if prefix != "" {
+		aliased, err := h.applyShareModelPrefix(prefix, models)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusConflict, err.Error())
+			return
+		}
+		models = aliased
+	}
+
+	changed := make([]string, 0, 8)
+	if link.Label != strings.TrimSpace(payload.Label) {
+		link.Label = strings.TrimSpace(payload.Label)
+		changed = append(changed, "label")
+	}
+	if payload.ExpiresInHours > 0 {
+		link.ExpiresAt = time.Now().UTC().Add(time.Duration(payload.ExpiresInHours) * time.Hour).Format(time.RFC3339)
+		changed = append(changed, "expiresAt")
+	}
+	if !equalStringSlices(link.Models, models) {
+		link.Models = models
+		changed = append(changed, "models")
+	}
+	if link.RPM != payload.RPM || link.TPM != payload.TPM || link.Concurrency != payload.Concurrency {
+		link.RPM, link.TPM, link.Concurrency = payload.RPM, payload.TPM, payload.Concurrency
+		changed = append(changed, "rateLimits")
+	}
+	if link.DailyLimit != payload.DailyLimit || link.MonthlyLimit != payload.MonthlyLimit || link.OneTimeLimit != payload.OneTimeLimit {
+		link.DailyLimit, link.MonthlyLimit, link.OneTimeLimit = payload.DailyLimit, payload.MonthlyLimit, payload.OneTimeLimit
+		changed = append(changed, "tokenLimits")
+	}
+	if link.Notes != payload.Notes {
+		link.Notes = payload.Notes
+		changed = append(changed, "notes")
+	}
+	if link.ModelPrefix != prefix {
+		link.ModelPrefix = prefix
+		changed = append(changed, "modelPrefix")
+	}
+
+	stored, err := json.Marshal(link)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to marshal link")
+		return
+	}
+	if err := h.Repo.SetKV(shareLinksScope, code, string(stored)); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	// Sync already-issued keys to the new allowlist. A key that was deleted
+	// since issue makes this a no-op for that key, not an error for the edit.
+	if strings.Contains(strings.Join(changed, ","), "models") {
+		for _, keyID := range link.IssuedKeys {
+			if err := h.Repo.SetAllowedModels(keyID, link.Models); err != nil {
+				log.Warn("share", "sync issued key allowlist failed", "key", keyID, "error", err)
+			}
+		}
+	}
+
+	h.recordAudit(r, "share_link.updated", code, map[string]any{
+		"kind":    linkKind(link),
+		"changed": changed,
+	})
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"code":    code,
+		"changed": changed,
+	})
+}
+
+// equalStringSlices reports order-sensitive equality; the editor submits the
+// list it showed, so a reorder is a deliberate change worth persisting.
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// HandlePurgeShareLink deletes a link record outright — the "Delete" action
+// next to "Revoke". Revoke keeps the row (with revokedAt) so the list can say
+// a link was withdrawn; purge removes it because an operator asked for it to
+// be gone.
+//
+// Keys already issued by the link are NOT touched: they are independent rows
+// with their own policy, and silently deleting a credential someone is using
+// is not a side effect of tidying a list. Revoking the keys is a separate,
+// explicit action.
+func (h *DashboardHandler) HandlePurgeShareLink(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if code == "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "code is required")
+		return
+	}
+	rows, err := h.Repo.GetKVScope(shareLinksScope)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	raw, ok := rows[code]
+	if !ok {
+		handlerutil.WriteJSONError(w, http.StatusNotFound, "share link not found")
+		return
+	}
+	var link shareLink
+	_ = json.Unmarshal([]byte(raw), &link)
+
+	if err := h.Repo.DeleteKV(shareLinksScope, code); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.recordAudit(r, "share_link.purged", code, map[string]any{
+		"kind":       linkKind(link),
+		"label":      link.Label,
+		"issuedKeys": len(link.IssuedKeys),
+	})
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "deleted": true})
 }
 
 // HandlePublicShareLink handles GET /api/share-links/public/{code}.
@@ -327,6 +557,7 @@ func (h *DashboardHandler) HandlePublicShareLink(w http.ResponseWriter, r *http.
 		// baseUrl) ride along for any older template still mounted.
 		"kind":                  kind,
 		"name":                  link.Label,
+		"label":                 link.Label,
 		"keyPrefix":             shareKeyPrefix(h, link),
 		"dailyLimit":            link.DailyLimit,
 		"monthlyLimit":          link.MonthlyLimit,
@@ -337,8 +568,8 @@ func (h *DashboardHandler) HandlePublicShareLink(w http.ResponseWriter, r *http.
 		"maxConcurrentRequests": link.Concurrency,
 		"concurrency":           link.Concurrency,
 		"models":                link.Models,
-		"modelInfo":             shareModelInfo(link.Models),
-		"modelPrefix":           nil,
+		"modelInfo":             h.shareModelInfo(link.Models),
+		"modelPrefix":           link.ModelPrefix,
 		"notes": map[string]any{
 			"title":    link.Notes.Title,
 			"subtitle": link.Notes.Subtitle,
@@ -415,6 +646,14 @@ func (h *DashboardHandler) HandleIssueShareKey(w http.ResponseWriter, r *http.Re
 		name = name[:64]
 	}
 
+	// Unattributable issuance is refused, mirroring the reference: a child key
+	// nobody can trace to an address is an audit hole.
+	clientIP, clientIPKey := canonicalShareClientIP(auth.LoginClientIP(r))
+	if clientIP == "" {
+		handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, "client_ip_unavailable")
+		return
+	}
+
 	secret := "sk-" + strings.ReplaceAll(uuid.New().String(), "-", "")
 	keyID := uuid.New().String()
 	if err := h.Repo.CreateApiKey(keyID, secret, name, "share"); err != nil {
@@ -422,6 +661,12 @@ func (h *DashboardHandler) HandleIssueShareKey(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err := h.Repo.SetApiKeyDisplay(keyID, keikey.Mask(secret)); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Provenance mirrors the reference's issued-child columns: which link, the
+	// parent key when the link has one, and the claiming address.
+	if err := h.Repo.SetApiKeyShareProvenance(keyID, link.KeyID, code, clientIP, clientIPKey); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -500,13 +745,104 @@ func linkKind(link shareLink) string {
 // shareModelInfo gives the recipient the two numbers they budget against,
 // resolved from the same capability chain the catalog uses. An empty provider
 // asks for the model-only resolution: the link is not provider-scoped.
+// canonicalShareClientIP normalizes the claimant's address the way the
+// reference does before it records it: parse when possible, fold IPv4-mapped
+// IPv6 onto IPv4, and fall back to the trimmed text. An empty answer means the
+// transport never told us — the reference refuses to issue without an address,
+// because an unattributable child key cannot be audited.
+func canonicalShareClientIP(raw string) (string, string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", ""
+	}
+	if ip := net.ParseIP(trimmed); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			return v4.String(), "ipv4:" + v4.String()
+		}
+		return ip.String(), "ipv6:" + ip.String()
+	}
+	return trimmed, "raw:" + trimmed
+}
+
+// normalizeShareModelPrefix trims the operator's public prefix: outer spaces
+// and a trailing slash are noise, an inner one is allowed (a namespace may be
+// nested). Whitespace inside is rejected because a model name carrying a space
+// is not addressable on the wire.
+func normalizeShareModelPrefix(prefix string) string {
+	return strings.Trim(strings.TrimSpace(prefix), "/")
+}
+
+// shareModelShortName is the public half of an alias: the last path segment of
+// the real model. "ahmuq/river/deepseek-ai/DeepSeek-V4.1" becomes
+// "DeepSeek-V4.1", so the provider path never leaves the gateway.
+func shareModelShortName(model string) string {
+	if i := strings.LastIndex(model, "/"); i >= 0 {
+		return model[i+1:]
+	}
+	return model
+}
+
+// applyShareModelPrefix registers "<prefix>/<short>" aliases for the link's
+// models and returns those alias names. The link then carries the aliases, so
+// its allowlist, the public page and the recipient's calls all use one
+// spelling — the provider path stays private, and chat's existing alias
+// resolution maps the alias back to the real model.
+//
+// A taken alias is a conflict, never a silent overwrite: pointing someone
+// else's alias at this link's model would redirect their traffic.
+func (h *DashboardHandler) applyShareModelPrefix(prefix string, models []string) ([]string, error) {
+	if prefix == "" {
+		return models, nil
+	}
+	if strings.ContainsAny(prefix, " \t\n") {
+		return nil, fmt.Errorf("public prefix must not contain whitespace")
+	}
+	aliased := make([]string, 0, len(models))
+	seen := make(map[string]string, len(models))
+	for _, model := range models {
+		// A model that already lives in the namespace is kept verbatim: an
+		// edit sends the stored (already-aliased) names back, and prefixing
+		// them again would mint "bansos/bansos/x".
+		if strings.HasPrefix(model, prefix+"/") {
+			aliased = append(aliased, model)
+			continue
+		}
+		alias := prefix + "/" + shareModelShortName(model)
+		if prev, dup := seen[alias]; dup {
+			return nil, fmt.Errorf("public prefix %q: %q and %q share the public name %q — rename one or choose another prefix", prefix, prev, model, alias)
+		}
+		seen[alias] = model
+		existing, err := h.Repo.GetModelAlias(alias)
+		if err != nil {
+			return nil, fmt.Errorf("read alias %q: %w", alias, err)
+		}
+		if existing != "" && existing != model {
+			return nil, fmt.Errorf("public alias %q already points at %q — choose another prefix", alias, existing)
+		}
+		if existing == "" {
+			value, _ := json.Marshal(model)
+			if err := h.Repo.SetKV("modelAliases", alias, string(value)); err != nil {
+				return nil, fmt.Errorf("register alias %q: %w", alias, err)
+			}
+		}
+		aliased = append(aliased, alias)
+	}
+	return aliased, nil
+}
+
 // shareModelInfo is the catalog slice the model-access cards read: the two
 // numbers a client budgets against, plus the capability flags the cards show
-// as icons (reasoning / vision / tool call / web search).
-func shareModelInfo(models []string) map[string]map[string]any {
+// as icons (reasoning / vision / tool call / web search). An alias resolves to
+// its target first, so a public "bansos/…" name still reports the real model's
+// limits instead of "n/a".
+func (h *DashboardHandler) shareModelInfo(models []string) map[string]map[string]any {
 	out := make(map[string]map[string]any, len(models))
 	for _, model := range models {
-		detail := providers.GetCapabilitiesDetailForModel("", model)
+		target := model
+		if resolved, err := h.Repo.GetModelAlias(model); err == nil && resolved != "" {
+			target = resolved
+		}
+		detail := providers.GetCapabilitiesDetailForModel("", target)
 		capsInput := make([]string, 0, 2)
 		if detail.Vision {
 			capsInput = append(capsInput, "image")

@@ -239,6 +239,12 @@ export interface APIKey {
   metadata?: string
   /** Plan template this key inherits from. Empty means no plan. */
   planId?: string
+  /** Share provenance: the link that minted this key, its parent key, and the
+   * client address that claimed it (reference's issued-child columns). */
+  parentKeyId?: string
+  shareLinkCode?: string
+  issuedClientIp?: string
+  issuedClientIpKey?: string
 }
 
 export interface APIKeyPolicy {
@@ -1943,6 +1949,9 @@ export const api = {
     monthlyLimit?: number
     oneTimeLimit?: number
     notes?: { title?: string; subtitle?: string; body?: string }
+    /** Public alias namespace: models appear as `<prefix>/<name>` and the
+     * aliases are registered so recipients can call them. */
+    modelPrefix?: string
   }) =>
     request<{ status: string; code: string; url: string; expiresAt: string }>('/api/share-links', {
       method: 'POST',
@@ -1950,6 +1959,33 @@ export const api = {
     }),
   revokeShareLink: (code: string) =>
     request<{ status: string; revoked: boolean }>(`/api/share-links/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+    }),
+  /** Edits a link's policy. Model changes also re-write every issued key's
+   * allowlist, so an edit is what recipients actually experience. */
+  updateShareLink: (
+    code: string,
+    payload: {
+      label?: string
+      expiresInHours?: number
+      models?: string[]
+      rpm?: number
+      tpm?: number
+      concurrency?: number
+      dailyLimit?: number
+      monthlyLimit?: number
+      oneTimeLimit?: number
+      notes?: { title?: string; subtitle?: string; body?: string }
+      modelPrefix?: string
+    }
+  ) =>
+    request<{ status: string; code: string; changed: string[] }>(
+      `/api/share-links/${encodeURIComponent(code)}`,
+      { method: 'PUT', body: JSON.stringify(payload) }
+    ),
+  /** Removes the link record outright. Keys it issued stay untouched. */
+  purgeShareLink: (code: string) =>
+    request<{ status: string; deleted: boolean }>(`/api/share-links/${encodeURIComponent(code)}/purge`, {
       method: 'DELETE',
     }),
   /** Public read for /share/<code>; no session required. */

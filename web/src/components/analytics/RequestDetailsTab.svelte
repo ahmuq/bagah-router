@@ -796,6 +796,13 @@
 
       <!-- Modal Body -->
       <div class="flex-1 overflow-y-auto p-6 space-y-4 font-body text-xs">
+        {#if detailError}
+          <div role="alert" class="rounded-[9px] border border-red-500/25 bg-red-500/10 px-3 py-2 text-[11px] text-red-600 dark:text-red-400">
+            Could not load the full detail: {detailError}
+          </div>
+        {:else if detailLoading}
+          <div class="text-[10px] text-text-subtle">Loading the full detail…</div>
+        {/if}
         <!-- Top Metrics / Execution Summary (OmniRoute style) -->
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div class="p-3 rounded-lg bg-surface-2 border border-border">
@@ -982,6 +989,96 @@
             </div>
           {/if}
         </div>
+        <!-- Flow and Detail: the hop as four nodes, read left to right. The
+             reference lays it out this way because a request failure has a
+             layer — client, gateway, upstream, response — and the node that
+             looks wrong names the layer to investigate. -->
+        <div class="space-y-2 pt-2 border-t border-border/60">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-text-main uppercase text-[10px] tracking-wider">Flow and detail</span>
+            <a
+              href={`/api/usage/request-details/${encodeURIComponent(selectedDetail.id ?? '')}/payload/download`}
+              download
+              class="inline-flex items-center gap-1 rounded-[6px] border border-border-subtle bg-surface-2 px-2 py-0.5 text-[10px] font-semibold text-text-muted no-underline transition-colors hover:text-text-main"
+              title="Download the captured payload (or the stored detail when capture had no frame)"
+            >
+              <Icon name="download" size={11} /> Download telemetry
+            </a>
+          </div>
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <div class="space-y-1 rounded-xl border border-border bg-surface-2 p-2.5">
+              <div class="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-text-subtle">
+                <Icon name="upload" size={11} /> Client request in
+              </div>
+              <p class="truncate font-code text-[10px] text-text-main" title={selectedDetail.clientIp || ''}>
+                {maskIpAddress(selectedDetail.clientIp) || '—'}
+              </p>
+              <p class="truncate font-code text-[9px] text-text-muted" title={selectedDetail.clientKey || ''}>
+                {selectedDetail.clientKey || 'no client key'}
+              </p>
+              <p class="truncate font-sans text-[9px] text-text-subtle">
+                {surfaceFamily(selectedDetail.protocol)} · {selectedDetail.stream ? 'streaming' : 'non-streaming'}
+              </p>
+            </div>
+            <div class="space-y-1 rounded-xl border border-border bg-surface-2 p-2.5">
+              <div class="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-text-subtle">
+                <Icon name="settings" size={11} /> Gateway
+              </div>
+              <p class="font-code text-[10px] text-text-main">{fmtLatency(selectedDetail.latency?.total)} total</p>
+              <p class="font-code text-[9px] text-text-muted">TTFT {fmtLatency(selectedDetail.latency?.ttft)} · resolve {fmtLatency(selectedDetail.latency?.resolve)}</p>
+              <p class="font-code text-[9px] text-text-subtle">
+                {selectedDetail.latency?.total && selectedDetail.tokens?.completion_tokens
+                  ? `${(selectedDetail.tokens.completion_tokens / (selectedDetail.latency.total / 1000)).toFixed(1)} tok/s`
+                  : '— tok/s'} · cache {fmt(cachedTokensFor(selectedDetail))}
+              </p>
+            </div>
+            <div class="space-y-1 rounded-xl border border-border bg-surface-2 p-2.5">
+              <div class="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-text-subtle">
+                <Icon name="arrow_outward" size={11} /> Upstream · {selectedDetail.provider || '—'}
+              </div>
+              <p class="truncate font-code text-[10px] text-text-main" title={resolveAccount(selectedDetail).name}>
+                {resolveAccount(selectedDetail).name || '—'}
+              </p>
+              <p class="truncate font-code text-[9px] text-text-muted" title={selectedDetail.model}>{selectedDetail.model || '—'}</p>
+              <p class="truncate font-code text-[9px] text-text-subtle" title={selectedDetail.apiKey || ''}>
+                {selectedDetail.apiKey || 'upstream key n/a'}{selectedDetail.reportedModel && selectedDetail.reportedModel !== selectedDetail.model ? ` · answers as ${selectedDetail.reportedModel}` : ''}
+              </p>
+            </div>
+            <div class="space-y-1 rounded-xl border border-border bg-surface-2 p-2.5">
+              <div class="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-text-subtle">
+                <Icon name="download" size={11} /> Response out
+              </div>
+              <p class="font-code text-[10px] {statusChip(selectedDetail).cls}" title={statusChip(selectedDetail).title}>
+                {statusChip(selectedDetail).label}
+              </p>
+              <p class="font-code text-[9px] text-text-muted">
+                {fmt((selectedDetail.tokens?.prompt_tokens ?? 0) + (selectedDetail.tokens?.completion_tokens ?? 0))} tokens
+              </p>
+              <p class="font-code text-[9px] text-text-subtle">{costIn(selectedDetail.cost ?? 0, 4)}</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Session signals: three counters, zeros included, so an empty grid
+             reads as "no tools/images/attachments" rather than "not measured". -->
+        <div class="space-y-2 pt-2 border-t border-border/60">
+          <span class="font-semibold text-text-main uppercase text-[10px] tracking-wider">Session signals</span>
+          <div class="grid grid-cols-3 gap-2">
+            <div class="rounded-xl border border-border bg-surface-2 p-2.5">
+              <p class="font-code text-[15px] font-bold tabular-nums text-text-main">{selectedDetail.payload?.signals?.toolCalls ?? 0}</p>
+              <p class="text-[9px] uppercase tracking-wider text-text-subtle">Tool calls</p>
+            </div>
+            <div class="rounded-xl border border-border bg-surface-2 p-2.5">
+              <p class="font-code text-[15px] font-bold tabular-nums text-text-main">{selectedDetail.payload?.signals?.images ?? 0}</p>
+              <p class="text-[9px] uppercase tracking-wider text-text-subtle">Images</p>
+            </div>
+            <div class="rounded-xl border border-border bg-surface-2 p-2.5">
+              <p class="font-code text-[15px] font-bold tabular-nums text-text-main">{selectedDetail.payload?.signals?.attachments ?? 0}</p>
+              <p class="text-[9px] uppercase tracking-wider text-text-subtle">Attachments</p>
+            </div>
+          </div>
+        </div>
+
         <!-- Captured payload frames: the four hops, in dispatch order. A panel
              that says "No payload captured" is capture knowing the stage did
              not run; a panel that never renders means the frame itself is
@@ -995,16 +1092,6 @@
               </span>
             {/if}
           </div>
-          {#if selectedDetail.payload?.signals}
-            {@const sig = selectedDetail.payload.signals}
-            {#if (sig.toolCalls ?? 0) > 0 || (sig.images ?? 0) > 0 || (sig.attachments ?? 0) > 0}
-              <div class="flex flex-wrap gap-1.5 font-code text-[10px] text-text-muted">
-                {#if (sig.toolCalls ?? 0) > 0}<span class="rounded bg-surface-3 px-1.5 py-0.5">{sig.toolCalls} tool calls</span>{/if}
-                {#if (sig.images ?? 0) > 0}<span class="rounded bg-surface-3 px-1.5 py-0.5">{sig.images} images</span>{/if}
-                {#if (sig.attachments ?? 0) > 0}<span class="rounded bg-surface-3 px-1.5 py-0.5">{sig.attachments} attachments</span>{/if}
-              </div>
-            {/if}
-          {/if}
           {#if payloadFrame === null}
             {#if selectedDetail.payload?.state && selectedDetail.payload.state !== 'skipped_mode_none'}
               <div class="p-2.5 rounded-lg bg-surface-2 border border-border-subtle font-body text-[11px] text-text-muted">
@@ -1033,8 +1120,25 @@
                     <Icon name={panel.icon} size={12} class="text-text-muted" />
                     {panel.title}
                   </span>
-                  <span class="font-code text-[10px] font-normal text-text-subtle">
-                    {body === null ? 'empty' : `${(typeof body === 'string' ? body.length : JSON.stringify(body ?? {}).length).toLocaleString()} bytes`}
+                  <span class="flex items-center gap-2">
+                    <span class="font-code text-[10px] font-normal text-text-subtle">
+                      {body === null ? 'empty' : `${(typeof body === 'string' ? body.length : JSON.stringify(body ?? {}).length).toLocaleString()} bytes`}
+                    </span>
+                    {#if body != null && !body._truncated}
+                      <button
+                        type="button"
+                        onclick={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          copyToClipboard(formatFrameBody(body))
+                        }}
+                        class="rounded p-0.5 text-text-subtle transition-colors hover:bg-surface-3 hover:text-text-main"
+                        title="Copy this panel"
+                        aria-label={`Copy ${panel.title}`}
+                      >
+                        <Icon name="content_copy" size={12} />
+                      </button>
+                    {/if}
                   </span>
                 </summary>
                 {#if body == null}
@@ -1053,34 +1157,6 @@
           {/if}
         </div>
 
-        <!-- Raw JSON details inspector with loading & error states -->
-        <div class="space-y-1.5 pt-2 border-t border-border/60">
-          <div class="flex items-center justify-between text-xs text-text-muted">
-            <span class="font-semibold text-text-main uppercase text-[10px] tracking-wider">Payload</span>
-            <button
-              type="button"
-              onclick={() => copyToClipboard(JSON.stringify(selectedDetail, null, 2))}
-              class="flex items-center gap-1 text-text-muted hover:text-text-main transition-colors lowercase font-normal"
-            >
-              <Icon name="content_copy" size={13} />
-              copy json
-            </button>
-          </div>
-          {#if detailError}
-            <div role="alert" class="p-3 rounded-xl bg-red-500/10 border border-red-500/25 font-body text-[11px] text-red-600 dark:text-red-400 break-words">
-              {detailError}
-            </div>
-          {:else if detailLoading}
-            <div class="p-8 rounded-xl bg-bg border border-border flex items-center justify-center gap-2 font-body text-[11px] text-text-muted">
-              <span class="w-3.5 h-3.5 border-2 border-brand-500 border-t-transparent rounded-full animate-spin"></span>
-              Loading full payload...
-            </div>
-          {:else}
-            <pre class="font-code text-[11px] p-3 rounded-lg bg-surface-3/80 border border-border-subtle max-h-60 overflow-y-auto overflow-x-auto text-text-main whitespace-pre-wrap">
-{JSON.stringify(selectedDetail, null, 2)}
-            </pre>
-          {/if}
-        </div>
         </div>
 
       <!-- Modal Footer -->
