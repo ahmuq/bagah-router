@@ -5,7 +5,7 @@ export type PeriodPreset = 'today' | '24h' | '7d' | '30d' | '60d' | 'all'
 // A custom entry is "<n>d" or "<n>h"; the server parses both, so the selector is
 // not limited to the presets below.
 export type Period = PeriodPreset | (string & {})
-export type TableView = 'model' | 'provider' | 'account' | 'apiKey' | 'endpoint'
+export type TableView = 'model' | 'provider' | 'account' | 'apiKey' | 'endpoint' | 'client' | 'clientIp'
 export type ViewMode = 'costs' | 'tokens'
 
 // ViewOption names one entry of a section's sub-view picker. The option carries
@@ -115,6 +115,8 @@ export interface StatsData {
   byAccount?: Record<string, UsageItem>
   byApiKey?: Record<string, UsageItem>
   byEndpoint?: Record<string, UsageItem>
+  byClient?: Record<string, UsageItem & { label?: string }>
+  byClientIp?: Record<string, UsageItem & { label?: string }>
   activeRequests?: ActiveRequestItem[]
   recentRequests?: RecentRequestItem[]
   errorProvider?: string
@@ -172,6 +174,11 @@ export const TABLE_OPTIONS: { value: TableView; label: string }[] = [
   { value: 'account', label: 'Usage by Account' },
   { value: 'apiKey', label: 'Usage by API Key' },
   { value: 'endpoint', label: 'Usage by Endpoint' },
+  // The caller side of the ledger: which client key sent the request and from
+  // which address. "Client" answers "who spent this?", where byApiKey answers
+  // "which upstream credential paid?".
+  { value: 'client', label: 'Usage by Client' },
+  { value: 'clientIp', label: 'Usage by Client IP' },
 ]
 
 // providerDisplayName resolves a stored provider id to the label the dashboard

@@ -149,6 +149,18 @@ type EndpointUsageItem struct {
 	LastUsed         string  `json:"lastUsed"`
 }
 
+// ClientUsageItem is one "client" or "client IP" bucket. The label is what the
+// dashboard prints; the raw key stays available for copying.
+type ClientUsageItem struct {
+	Requests         int     `json:"requests"`
+	PromptTokens     int64   `json:"promptTokens"`
+	CompletionTokens int64   `json:"completionTokens"`
+	CachedTokens     int64   `json:"cachedTokens"`
+	Cost             float64 `json:"cost"`
+	LastUsed         string  `json:"lastUsed,omitempty"`
+	Label            string  `json:"label,omitempty"`
+}
+
 type UsageStatsResponse struct {
 	TotalRequests         int                          `json:"totalRequests"`
 	TotalPromptTokens     int64                        `json:"totalPromptTokens"`
@@ -160,6 +172,8 @@ type UsageStatsResponse struct {
 	ByAccount             map[string]AccountUsageItem  `json:"byAccount"`
 	ByApiKey              map[string]ApiKeyUsageItem   `json:"byApiKey"`
 	ByEndpoint            map[string]EndpointUsageItem `json:"byEndpoint"`
+	ByClient              map[string]ClientUsageItem   `json:"byClient"`
+	ByClientIp            map[string]ClientUsageItem   `json:"byClientIp"`
 	ActiveRequests        []usagetracker.ActiveRequest `json:"activeRequests"`
 	RecentRequests        []usagetracker.RecentRequest `json:"recentRequests"`
 	ErrorProvider         string                       `json:"errorProvider"`
@@ -201,6 +215,8 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 			ByAccount:      make(map[string]AccountUsageItem),
 			ByApiKey:       make(map[string]ApiKeyUsageItem),
 			ByEndpoint:     make(map[string]EndpointUsageItem),
+			ByClient:       make(map[string]ClientUsageItem),
+			ByClientIp:     make(map[string]ClientUsageItem),
 			ActiveRequests: activeState.ActiveRequests,
 			Pending:        activeState.Pending,
 			ErrorProvider:  activeState.ErrorProvider,
@@ -421,6 +437,32 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 							getMapInt64(km, "cachedTokens"),
 							getMapFloat(km, "cost"),
 						)
+					}
+				}
+
+				// byClient / byClientIp. The daily payload predates both fields
+				// on old installs, so a missing map simply contributes nothing.
+				for scope, target := range map[string]map[string]ClientUsageItem{
+					"byClient":   resp.ByClient,
+					"byClientIp": resp.ByClientIp,
+				} {
+					bucketMap, ok := dayData[scope].(map[string]any)
+					if !ok {
+						continue
+					}
+					for key, value := range bucketMap {
+						entry, ok := value.(map[string]any)
+						if !ok {
+							continue
+						}
+						cur := target[key]
+						cur.Label = key
+						cur.Requests += getMapInt(entry, "requests")
+						cur.PromptTokens += getMapInt64(entry, "promptTokens")
+						cur.CompletionTokens += getMapInt64(entry, "completionTokens")
+						cur.CachedTokens += getMapInt64(entry, "cachedTokens")
+						cur.Cost += getMapFloat(entry, "cost")
+						target[key] = cur
 					}
 				}
 

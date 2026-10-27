@@ -14,7 +14,8 @@ import (
 // usageHistoryColumns is the projection every usageHistory reader shares.
 const usageHistoryColumns = `SELECT timestamp, COALESCE(provider, ''), COALESCE(model, ''), COALESCE(connectionId, ''),
 	       COALESCE(apiKey, ''), COALESCE(endpoint, ''), COALESCE(promptTokens, 0),
-	       COALESCE(completionTokens, 0), COALESCE(cost, 0.0), COALESCE(status, 'ok'), COALESCE(tokens, '{}')
+	       COALESCE(completionTokens, 0), COALESCE(cost, 0.0), COALESCE(status, 'ok'), COALESCE(tokens, '{}'),
+	       COALESCE(clientKey, ''), COALESCE(meta, '{}')
 		FROM usageHistory`
 
 // The three usageHistory reads are named constants because
@@ -114,6 +115,11 @@ type UsageHistoryRow struct {
 	Cost             float64
 	Status           string
 	Tokens           string
+	// ClientKey is the masked key the caller authenticated with, and Meta is
+	// the stored JSON that carries clientIp; together they are the "client" and
+	// "client IP" dimensions of the usage breakdown.
+	ClientKey string
+	Meta      string
 }
 
 // GetUsageDailyRecent returns the most recent daily usage records up to limit.
@@ -489,7 +495,7 @@ func (r *Repo) GetUsageHistorySince(cutoff string) ([]UsageHistoryRow, error) {
 		if err := rows.Scan(
 			&row.Timestamp, &row.Provider, &row.Model, &row.ConnectionID,
 			&row.APIKey, &row.Endpoint, &row.PromptTokens, &row.CompletionTokens,
-			&row.Cost, &row.Status, &row.Tokens,
+			&row.Cost, &row.Status, &row.Tokens, &row.ClientKey, &row.Meta,
 		); err != nil {
 			return nil, fmt.Errorf("scan usageHistory since %s: %w", cutoff, err)
 		}
@@ -528,7 +534,7 @@ func (r *Repo) GetUsageHistoryBetween(since, until string) ([]UsageHistoryRow, e
 		var row UsageHistoryRow
 		if err := rows.Scan(&row.Timestamp, &row.Provider, &row.Model, &row.ConnectionID,
 			&row.APIKey, &row.Endpoint, &row.PromptTokens, &row.CompletionTokens,
-			&row.Cost, &row.Status, &row.Tokens); err != nil {
+			&row.Cost, &row.Status, &row.Tokens, &row.ClientKey, &row.Meta); err != nil {
 			return nil, fmt.Errorf("scan usageHistory between %s and %s: %w", since, until, err)
 		}
 		res = append(res, row)
@@ -553,7 +559,7 @@ func (r *Repo) GetRecentUsageHistory(limit int) ([]UsageHistoryRow, error) {
 		if err := rows.Scan(
 			&row.Timestamp, &row.Provider, &row.Model, &row.ConnectionID,
 			&row.APIKey, &row.Endpoint, &row.PromptTokens, &row.CompletionTokens,
-			&row.Cost, &row.Status, &row.Tokens,
+			&row.Cost, &row.Status, &row.Tokens, &row.ClientKey, &row.Meta,
 		); err != nil {
 			return nil, fmt.Errorf("scan recent usageHistory: %w", err)
 		}

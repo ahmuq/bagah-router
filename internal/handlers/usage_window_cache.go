@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	json "encoding/json/v2"
+
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/translator"
 )
@@ -147,6 +149,8 @@ type rawAggregate struct {
 	byAccount  map[string]*rawTotals
 	byAPIKey   map[string]*rawTotals
 	byEndpoint map[string]*rawTotals
+	byClient   map[string]*rawTotals
+	byClientIp map[string]*rawTotals
 
 	providerMeta map[string]rawMeta
 	modelMeta    map[string]rawMeta
@@ -162,6 +166,8 @@ func newRawAggregate() *rawAggregate {
 		byAccount:    map[string]*rawTotals{},
 		byAPIKey:     map[string]*rawTotals{},
 		byEndpoint:   map[string]*rawTotals{},
+		byClient:     map[string]*rawTotals{},
+		byClientIp:   map[string]*rawTotals{},
 		providerMeta: map[string]rawMeta{},
 		modelMeta:    map[string]rawMeta{},
 		accountMeta:  map[string]rawMeta{},
@@ -193,6 +199,22 @@ func apiKeyBucketKey(apiKey string) string {
 	return apiKey
 }
 
+// clientIPFromMeta reads the caller address out of the stored row JSON. Older
+// rows predate the field, and a row that cannot be parsed is skipped rather than
+// bucketed as "unknown".
+func clientIPFromMeta(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	var meta struct {
+		ClientIP string `json:"clientIp"`
+	}
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(meta.ClientIP)
+}
+
 // foldRow folds one history row into the aggregate.
 //
 // Rows must arrive in ascending timestamp order. Float addition is not
@@ -215,6 +237,16 @@ func (a *rawAggregate) foldRow(row db.UsageHistoryRow) {
 	}
 	bucket(a.byModel, modelKey).add(row, promptTok, complTok, cachedTok)
 	a.modelMeta[modelKey] = rawMeta{rawModel: row.Model, provider: row.Provider}
+
+	clientKey := row.ClientKey
+	if clientKey == "" {
+		clientKey = "local-no-key"
+	}
+	bucket(a.byClient, clientKey).add(row, promptTok, complTok, cachedTok)
+
+	if clientIP := clientIPFromMeta(row.Meta); clientIP != "" {
+		bucket(a.byClientIp, clientIP).add(row, promptTok, complTok, cachedTok)
+	}
 
 	if row.ConnectionID != "" {
 		key := accountKey(row.Model, row.Provider, row.ConnectionID)
@@ -281,6 +313,16 @@ func (a *rawAggregate) unfoldRow(row db.UsageHistoryRow) {
 		delete(a.modelMeta, modelKey)
 	} else if t.lastUsed == row.Timestamp {
 		t.lastUsed = ""
+	}
+
+	clientKey := row.ClientKey
+	if clientKey == "" {
+		clientKey = "local-no-key"
+	}
+	bucket(a.byClient, clientKey).add(row, promptTok, complTok, cachedTok)
+
+	if clientIP := clientIPFromMeta(row.Meta); clientIP != "" {
+		bucket(a.byClientIp, clientIP).add(row, promptTok, complTok, cachedTok)
 	}
 
 	if row.ConnectionID != "" {
@@ -577,6 +619,14 @@ func apiKeyDisplayName(storedKey string, keyNames map[string]string) string {
 // applyRawAggregate copies a cached fold onto the response, applying the
 // display names that depend on connections and nodes rather than on the ledger.
 func applyRawAggregate(resp *UsageStatsResponse, agg *rawAggregate, nodeNameMap, connMap, keyNames map[string]string) {
+	// Callers build the response with only the maps they know about; the client
+	// buckets were added later and a nil map must not panic an aggregate apply.
+	if resp.ByClient == nil {
+		resp.ByClient = map[string]ClientUsageItem{}
+	}
+	if resp.ByClientIp == nil {
+		resp.ByClientIp = map[string]ClientUsageItem{}
+	}
 	for key, t := range agg.byProvider {
 		p := resp.ByProvider[key]
 		p.Requests = t.requests
@@ -654,5 +704,29 @@ func applyRawAggregate(resp *UsageStatsResponse, agg *rawAggregate, nodeNameMap,
 		e.Cost = t.cost
 		e.LastUsed = t.lastUsed
 		resp.ByEndpoint[key] = e
+	}
+
+	for key, t := range agg.byClient {
+		c := resp.ByClient[key]
+		c.Label = key
+		c.Requests = t.requests
+		c.PromptTokens = t.promptTokens
+		c.CompletionTokens = t.completionTokens
+		c.CachedTokens = t.cachedTokens
+		c.Cost = t.cost
+		c.LastUsed = t.lastUsed
+		resp.ByClient[key] = c
+	}
+
+	for key, t := range agg.byClientIp {
+		c := resp.ByClientIp[key]
+		c.Label = key
+		c.Requests = t.requests
+		c.PromptTokens = t.promptTokens
+		c.CompletionTokens = t.completionTokens
+		c.CachedTokens = t.cachedTokens
+		c.Cost = t.cost
+		c.LastUsed = t.lastUsed
+		resp.ByClientIp[key] = c
 	}
 }

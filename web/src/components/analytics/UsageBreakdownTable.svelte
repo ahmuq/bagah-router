@@ -41,6 +41,10 @@
         return stats.byApiKey || {}
       case 'endpoint':
         return stats.byEndpoint || {}
+      case 'client':
+        return stats.byClient || {}
+      case 'clientIp':
+        return stats.byClientIp || {}
       default:
         return stats.byModel || {}
     }
@@ -56,6 +60,12 @@
         return item.endpoint || key
       case 'provider':
         return providerDisplayName(key)
+      case 'client':
+        // A masked client key is already the identity an operator recognises
+        // in the key table; the full secret is never stored here.
+        return key === 'local-no-key' ? 'No key (local)' : key
+      case 'clientIp':
+        return key
       default:
         return item.rawModel || key
     }

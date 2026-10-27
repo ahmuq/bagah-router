@@ -7,8 +7,8 @@ import type { UsagePanelId } from './usagePanel'
 
 // The arrangement decides what the Usage page draws and in which order, and the
 // two ways it can go wrong are both silent: an unknown id in storage hides a
-// panel from its section for good, and a mis-paired row puts the topology map and
-// the Recent Requests list in the wrong half of the grid.
+// panel from its section for good, and a mis-paired row puts the breakdown and
+// the traffic chart in the wrong half of the grid.
 
 test('the order repair appends panels this build knows that storage predates', () => {
   const stored = ['overview.breakdown', 'overview.kpi']
@@ -16,18 +16,15 @@ test('the order repair appends panels this build knows that storage predates', (
     'overview.breakdown',
     'overview.kpi',
     'overview.trend',
-    'overview.topology',
     'overview.recent',
-    'overview.comboFlow',
   ])
 })
 
-test('the Default preset hides the combo flow and the three Details-only cards', () => {
+test('the Default preset hides the three Details-only cards', () => {
   const preset = USAGE_PANEL_PRESETS.find((p) => p.id === 'default')
   assert.ok(preset, 'the default preset must exist')
   const hidden = USAGE_PANEL_IDS.filter((id) => !preset.visible.includes(id))
   assert.deepEqual(hidden, [
-    'overview.comboFlow',
     'details.lifetime',
     'details.heatmap',
     'details.nodeHealth',
@@ -72,18 +69,18 @@ test('moveInList swaps one place and refuses to leave the list', () => {
 test('moveBeforeInList drops a panel into the slot above or below its target', () => {
   const order: UsagePanelId[] = [
     'overview.kpi',
-    'overview.comboFlow',
+    'overview.recent',
     'overview.trend',
     'overview.breakdown',
   ]
   assert.deepEqual(moveBeforeInList(order, 'overview.breakdown', 'overview.kpi', true), [
     'overview.breakdown',
     'overview.kpi',
-    'overview.comboFlow',
+    'overview.recent',
     'overview.trend',
   ])
   assert.deepEqual(moveBeforeInList(order, 'overview.kpi', 'overview.trend', false), [
-    'overview.comboFlow',
+    'overview.recent',
     'overview.trend',
     'overview.kpi',
     'overview.breakdown',
@@ -101,10 +98,10 @@ test('moveBeforeInList leaves the order alone when the drop changes nothing', ()
 })
 
 test('blocksFor pairs the two panels that share a row when they stay adjacent', () => {
-  const blocks = blocksFor(['overview.kpi', 'overview.topology', 'overview.recent', 'overview.trend'])
+  const blocks = blocksFor(['overview.kpi', 'overview.breakdown', 'overview.trend', 'overview.recent'])
   assert.deepEqual(
     blocks.map((b) => b.ids),
-    [['overview.kpi'], ['overview.topology', 'overview.recent'], ['overview.trend']]
+    [['overview.kpi'], ['overview.breakdown', 'overview.trend'], ['overview.recent']]
   )
 })
 
@@ -117,10 +114,10 @@ test('blocksFor pairs the breakdown and the traffic chart when adjacent', () => 
 })
 
 test('blocksFor splits the row once the arrangement separates the pair', () => {
-  const blocks = blocksFor(['overview.topology', 'overview.kpi', 'overview.recent'])
+  const blocks = blocksFor(['overview.breakdown', 'overview.kpi', 'overview.trend'])
   assert.deepEqual(
     blocks.map((b) => b.ids),
-    [['overview.topology'], ['overview.kpi'], ['overview.recent']]
+    [['overview.breakdown'], ['overview.kpi'], ['overview.trend']]
   )
 })
 

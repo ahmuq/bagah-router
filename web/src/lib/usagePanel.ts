@@ -13,8 +13,6 @@ export type UsagePanelGroupId = 'overview' | 'details' | 'cache' | 'compression'
 
 export type UsagePanelId =
   | 'overview.kpi'
-  | 'overview.comboFlow'
-  | 'overview.topology'
   | 'overview.recent'
   | 'overview.trend'
   | 'overview.breakdown'
@@ -55,12 +53,10 @@ export const USAGE_PANEL_GROUPS: UsagePanelGroup[] = [
       { id: 'overview.kpi', label: 'KPI cards' },
       // Breakdown and Traffic sit directly under the KPI row, the order
       // Cartethyia's Usage page uses: the window's totals, then who carried them
-      // and when. The map and the request list follow.
+      // and when. The request list follows.
       { id: 'overview.breakdown', label: 'Usage breakdown' },
       { id: 'overview.trend', label: 'Traffic chart' },
-      { id: 'overview.topology', label: 'Provider topology map' },
       { id: 'overview.recent', label: 'Recent requests' },
-      { id: 'overview.comboFlow', label: 'Combo flow' },
     ],
   },
   {
@@ -132,31 +128,29 @@ export const USAGE_PANEL_FIXED_POSITION: Partial<Record<UsagePanelId, string>> =
 export const USAGE_PANEL_ORDERABLE_GROUPS: UsagePanelGroupId[] = ['overview', 'details']
 
 /**
- * The panels a dashboard that has never been arranged starts without: the
- * animated combo flow, and the three Details cards that only repeat what the
- * Overview already says. defaultLayout() hides these, and the Default preset
- * restores exactly this set.
+ * The panels a dashboard that has never been arranged starts without: the three
+ * Details cards that only repeat what the Overview already says.
+ * defaultLayout() hides these, and the Default preset restores exactly this set.
  */
 export const USAGE_PANEL_DEFAULT_HIDDEN: UsagePanelId[] = [
-  'overview.comboFlow',
   'details.lifetime',
   'details.heatmap',
   'details.nodeHealth',
 ]
 
 /**
- * Four ready-made shapes. Default is what an unarranged dashboard shows: no
- * combo flow, and the Details section down to its paged request table. Advanced
- * is everything; Simple drops the two animated maps and the operational panels;
- * Super Lite keeps only the four reads an operator checks on a phone — the KPI
- * row, the recent list, lifetime totals and the request table. A preset fills
- * the toggles only: an arrangement, once made, is kept.
+ * Four ready-made shapes. Default is what an unarranged dashboard shows: the
+ * Details section down to its paged request table. Advanced is everything;
+ * Simple drops the operational panels; Super Lite keeps only the four reads an
+ * operator checks on a phone — the KPI row, the recent list, lifetime totals and
+ * the request table. A preset fills the toggles only: an arrangement, once made,
+ * is kept.
  */
 export const USAGE_PANEL_PRESETS: UsagePanelPresetDef[] = [
   {
     id: 'default',
     label: 'Default',
-    hint: 'No combo flow, no Details-only cards',
+    hint: 'No Details-only cards',
     visible: USAGE_PANEL_IDS.filter((id) => !USAGE_PANEL_DEFAULT_HIDDEN.includes(id)),
   },
   {
@@ -172,8 +166,6 @@ export const USAGE_PANEL_PRESETS: UsagePanelPresetDef[] = [
     visible: USAGE_PANEL_IDS.filter(
       (id) =>
         ![
-          'overview.comboFlow',
-          'overview.topology',
           'details.payload',
           'cache.invalidation',
           'cache.entries',

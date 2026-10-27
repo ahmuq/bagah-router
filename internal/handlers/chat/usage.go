@@ -249,7 +249,15 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		CacheCreationTokens: cacheCreationTokens,
 		ReasoningTokens:     usage.ReasoningTokens(),
 	})
-	metaJSON := fmt.Sprintf(`{"provider":"%s","model":"%s","connectionId":"%s"}`, info.Provider, info.Model, info.ConnectionID)
+	// The caller's address is part of the ledger record because "which client
+	// is this?" is a usage question the dashboard now answers by dimension. It
+	// is resolved once in the transport (middleware.ClientIP) and read here:
+	// after a stream has been copied out, the *http.Request is gone.
+	clientIP := middleware.ClientIPFromContext(ctx)
+	metaJSON := fmt.Sprintf(
+		`{"provider":%q,"model":%q,"connectionId":%q,"clientIp":%q}`,
+		info.Provider, info.Model, info.ConnectionID, clientIP,
+	)
 
 	usageKVs := []any{
 		"provider", info.Provider, "model", info.Model,
@@ -378,7 +386,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		}
 	}
 
-	h.upsertDailyUsage(info.Provider, info.Model, info.Endpoint, info.ConnectionID, info.APIKey, usage.PromptTokens, usage.CompletionTokens, cachedTokens, cost)
+	h.upsertDailyUsage(info.Provider, info.Model, info.Endpoint, info.ConnectionID, info.APIKey, clientKey, clientIP, usage.PromptTokens, usage.CompletionTokens, cachedTokens, cost)
 
 	usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{
 		Timestamp:        now.Format(time.RFC3339),
@@ -433,7 +441,7 @@ func extractContent(content any) string {
 }
 
 // upsertDailyUsage reads the existing daily aggregate, merges new tokens, and upserts.
-func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, apiKey string, promptTokens, completionTokens, cachedTokens int, cost float64) {
+func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, apiKey, clientKey, clientIP string, promptTokens, completionTokens, cachedTokens int, cost float64) {
 	dailyUsageMu.Lock()
 	defer dailyUsageMu.Unlock()
 
@@ -499,6 +507,36 @@ func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, 
 	ak["apiKey"] = apiKeyVal
 	byApiKey[akKey] = ak
 	data["byApiKey"] = byApiKey
+
+	// byClient: the caller's own key, which is a different question from the
+	// upstream credential above ("who spent this?" vs "which account paid?").
+	clientVal := clientKey
+	if clientVal == "" {
+		clientVal = "local-no-key"
+	}
+	byClient := getJSONMap(data, "byClient")
+	ck := getJSONMap(byClient, clientVal)
+	ck["requests"] = getJSONInt(ck, "requests") + 1
+	ck["promptTokens"] = getJSONInt(ck, "promptTokens") + promptTokens
+	ck["completionTokens"] = getJSONInt(ck, "completionTokens") + completionTokens
+	ck["cachedTokens"] = getJSONInt(ck, "cachedTokens") + cachedTokens
+	ck["cost"] = getJSONFloat(ck, "cost") + cost
+	byClient[clientVal] = ck
+	data["byClient"] = byClient
+
+	// byClientIp: the caller's address. A row written before the address was
+	// captured has none, and is skipped rather than bucketed as "unknown".
+	if clientIP != "" {
+		byClientIp := getJSONMap(data, "byClientIp")
+		ipBucket := getJSONMap(byClientIp, clientIP)
+		ipBucket["requests"] = getJSONInt(ipBucket, "requests") + 1
+		ipBucket["promptTokens"] = getJSONInt(ipBucket, "promptTokens") + promptTokens
+		ipBucket["completionTokens"] = getJSONInt(ipBucket, "completionTokens") + completionTokens
+		ipBucket["cachedTokens"] = getJSONInt(ipBucket, "cachedTokens") + cachedTokens
+		ipBucket["cost"] = getJSONFloat(ipBucket, "cost") + cost
+		byClientIp[clientIP] = ipBucket
+		data["byClientIp"] = byClientIp
+	}
 
 	// byEndpoint
 	epKey := endpoint + "|" + model + "|" + provider
