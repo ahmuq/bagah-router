@@ -6,11 +6,11 @@
 
 **Connect Claude Code, Cursor, Antigravity, Codex, Gemini, OpenCode, Cline, OpenClaw... to 40+ AI providers & 100+ models — no Node.js needed at runtime.**
 
-[![CI](https://github.com/luqman-v1/9router-go/actions/workflows/ci.yml/badge.svg)](https://github.com/luqman-v1/9router-go/actions/workflows/ci.yml)
-[![Release](https://github.com/luqman-v1/9router-go/actions/workflows/release.yml/badge.svg)](https://github.com/luqman-v1/9router-go/actions/workflows/release.yml)
-[![GitHub release](https://img.shields.io/github/v/release/luqman-v1/9router-go)](https://github.com/luqman-v1/9router-go/releases/latest)
-[![License](https://img.shields.io/github/license/luqman-v1/9router-go)](https://github.com/luqman-v1/9router-go/blob/main/LICENSE)
-[![GitHub All Releases](https://img.shields.io/github/downloads/luqman-v1/9router-go/total.svg)](https://github.com/luqman-v1/9router-go/releases)
+[![CI](https://github.com/ahmuq/bagah-router/actions/workflows/ci.yml/badge.svg)](https://github.com/ahmuq/bagah-router/actions/workflows/ci.yml)
+[![Release](https://github.com/ahmuq/bagah-router/actions/workflows/release.yml/badge.svg)](https://github.com/ahmuq/bagah-router/actions/workflows/release.yml)
+[![GitHub release](https://img.shields.io/github/v/release/ahmuq/bagah-router)](https://github.com/ahmuq/bagah-router/releases/latest)
+[![License](https://img.shields.io/github/license/ahmuq/bagah-router)](https://github.com/ahmuq/bagah-router/blob/main/LICENSE)
+[![GitHub All Releases](https://img.shields.io/github/downloads/ahmuq/bagah-router/total.svg)](https://github.com/ahmuq/bagah-router/releases)
 [![Telegram](https://img.shields.io/badge/Telegram-Join%20Group-26A5E1?logo=telegram&logoColor=white)](https://luqman-v1.github.io/9router-go/tg)
 
 [🚀 Quick Start](#-quick-start) • [💡 Features](#-key-features) • [⚙️ Setup](#-setup-guide) • [🔄 Share DB with 9Router](#-sharing-a-database-with-9router) • [🌐 Upstream](https://github.com/decolua/9router)
@@ -79,12 +79,12 @@ Result: Never stop coding, minimal cost + 20-40% token savings via RTK
 
 ```bash
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/luqman-v1/9router-go/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ahmuq/bagah-router/main/install.sh | bash
 ```
 
 ```powershell
 # Windows (PowerShell — installer writes to %LOCALAPPDATA% + user PATH, no admin needed)
-irm https://raw.githubusercontent.com/luqman-v1/9router-go/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/ahmuq/bagah-router/main/install.ps1 | iex
 ```
 
 🎉 Then start it (defaults: port `20130`, data `~/.9router` — no flags needed):
@@ -163,7 +163,7 @@ docker run -d --name 9router-go --restart unless-stopped \
 # Linux VPS → linux-amd64 | Raspberry Pi → linux-arm64
 ```
 
-📦 [All release binaries](https://github.com/luqman-v1/9router-go/releases/latest) • 🔨 [Build from source](#-setup-guide)
+📦 [All release binaries](https://github.com/ahmuq/bagah-router/releases/latest) • 🔨 [Build from source](#-setup-guide)
 
 ---
 
@@ -232,7 +232,7 @@ Full schema, operator contract, and multi-process limits: [`DATABASE.md`](DATABA
 
 ### Release binary
 
-Download from [GitHub Releases](https://github.com/luqman-v1/9router-go/releases/latest), verify against `SHA256SUMS.txt`.
+Download from [GitHub Releases](https://github.com/ahmuq/bagah-router/releases/latest), verify against `SHA256SUMS.txt`.
 
 ### 🧪 Experimental builds
 
@@ -249,7 +249,7 @@ docker pull luqmenul/9router-go:exp
 
 Opt in only if you want to help shake out bugs. `9router-go update` will not
 install one over a stable release — grab the asset for your platform from the
-[pre-releases page](https://github.com/luqman-v1/9router-go/releases) and
+[pre-releases page](https://github.com/ahmuq/bagah-router/releases) and
 replace the running binary with it.
 
 ### Build from source
@@ -257,7 +257,7 @@ replace the running binary with it.
 Prerequisites: Go 1.27 and Bun 1.x (dashboard is embedded into the binary, so build web first):
 
 ```bash
-git clone https://github.com/luqman-v1/9router-go.git
+git clone https://github.com/ahmuq/bagah-router.git
 cd 9router-go
 make web-build   # bun install --frozen-lockfile && bun run build
 make build       # embeds VERSION into the Go binary
@@ -437,4 +437,4 @@ PRs follow the checks CI runs: `go vet ./...`, `go test -count=1 ./...`, `make t
 
 ## 📄 License
 
-MIT License — lihat [`LICENSE`](https://github.com/luqman-v1/9router-go/blob/main/LICENSE).
+MIT License — lihat [`LICENSE`](https://github.com/ahmuq/bagah-router/blob/main/LICENSE).

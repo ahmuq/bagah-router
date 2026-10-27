@@ -33,11 +33,17 @@ import (
 // Default fallback is read from version.json at init if not overridden.
 var CurrentVersion = "1.9.15-exp.11"
 
-// DefaultUpdateURL is the primary remote version manifest URL.
-var DefaultUpdateURL = "https://raw.githubusercontent.com/luqman-v1/9router-go/main/version.json"
+// DefaultUpdateURL is the primary remote version manifest URL. This fork ships
+// with the channel unset on purpose (operator decision, 2026-10-27): the fork
+// repository is private, so its raw manifest and Releases API answer 404 to an
+// anonymous gateway, and pointing the defaults at upstream's public channel
+// would let an installed gateway self-update away from this fork. A fork that
+// wants update checks sets UPDATE_URL / UPDATE_REPO (and pins them to a
+// channel it controls), or re-points these two vars at its own public mirror.
+var DefaultUpdateURL = ""
 
 // DefaultGitHubRepo is the repository for GitHub Releases API fallback.
-var DefaultGitHubRepo = "luqman-v1/9router-go"
+var DefaultGitHubRepo = ""
 
 // DefaultCheckInterval is the periodic background update check interval (6 hours).
 const DefaultCheckInterval = 6 * time.Hour

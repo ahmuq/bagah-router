@@ -94,7 +94,7 @@ if [ -z "$entries" ]; then
   entries="$(grep -E '^[-*] ' "$NOTES_FILE" | head -"$ENTRIES" || true)"
 fi
 
-release_url="https://github.com/luqman-v1/9router-go/releases/tag/${TAG}"
+release_url="https://github.com/ahmuq/bagah-router/releases/tag/${TAG}"
 docker_image="${DOCKER_IMAGE:-luqmenul/9router-go}"
 
 # A prerelease must not read like a stable install: it is absent from `latest`,
