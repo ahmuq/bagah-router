@@ -8,6 +8,9 @@ package proc
 
 import (
 	"os"
+	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -65,4 +68,38 @@ func SelfExecutable() (string, error) {
 // Windows.
 func Detached() *syscall.SysProcAttr {
 	return detached()
+}
+
+// ImageMatchesCommandLine reports whether the process behind pid was started
+// from image, reading the process's command line instead of its image path.
+//
+// It exists for the platforms that cannot report another process's image path
+// at all. macOS 26 (Darwin 25) no longer publishes `kern.proc.pathname.<pid>`,
+// so Executable answers with an error there and every pid-file claim reads as
+// unverifiable — `status` reported a running gateway as stopped *and deleted
+// its pid file*, which left `stop` with nothing to act on. `ps` reports the
+// command line on every Unix, and the executed image is its first argument:
+// the recorded path is compared as a prefix so a binary path containing spaces
+// still matches.
+func ImageMatchesCommandLine(pid int, image string) bool {
+	if pid <= 0 || image == "" {
+		return false
+	}
+	out, err := exec.Command("ps", "-ww", "-p", strconv.Itoa(pid), "-o", "command=").Output()
+	if err != nil {
+		return false
+	}
+	cmdline := strings.TrimSpace(string(out))
+	if cmdline == "" {
+		return false
+	}
+	for _, want := range []string{image, resolveImagePath(image)} {
+		if want == "" {
+			continue
+		}
+		if cmdline == want || strings.HasPrefix(cmdline, want+" ") {
+			return true
+		}
+	}
+	return false
 }

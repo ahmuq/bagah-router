@@ -106,9 +106,20 @@ func (c claim) owner() bool {
 	}
 	exe, err := proc.Executable(c.pid)
 	if err != nil {
-		return false
+		// The platform cannot read another process's image path (macOS 26
+		// dropped `kern.proc.pathname`). Fall back to the command line, which
+		// still names the executed image, instead of declaring a live daemon
+		// unfindable — and deleting its claim.
+		return proc.ImageMatchesCommandLine(c.pid, c.exePath)
 	}
-	return exe == c.exePath || resolvedPath(exe) == resolvedPath(c.exePath)
+	if exe == c.exePath || resolvedPath(exe) == resolvedPath(c.exePath) {
+		return true
+	}
+	// A path read through the `ps` fallback is cut at the first space, so a
+	// binary installed under a path that contains one reads as a mismatch here
+	// even though the process is ours. The full command line still starts with
+	// the recorded path; check that before calling the claim wrong.
+	return proc.ImageMatchesCommandLine(c.pid, c.exePath)
 }
 
 // resolvedPath expands symlinks on whichever side the filesystem allows it; a

@@ -133,3 +133,28 @@ func TestWaitExit_Timeout(t *testing.T) {
 		t.Error("expected waitExit to return false on timeout")
 	}
 }
+
+// The command-line fallback exists for platforms without a per-pid image
+// lookup; on the ones that have one it must still answer correctly, because a
+// wrong `true` here is what lets `stop` signal a recycled PID.
+func TestImageMatchesCommandLine_OwnProcess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("ps is not available on Windows")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	if !ImageMatchesCommandLine(os.Getpid(), self) {
+		t.Errorf("ImageMatchesCommandLine(self=%d, %q) = false, want true", os.Getpid(), self)
+	}
+	if ImageMatchesCommandLine(os.Getpid(), "/nonexistent/other-binary") {
+		t.Error("ImageMatchesCommandLine matched a binary this process is not running")
+	}
+	if ImageMatchesCommandLine(0, self) {
+		t.Error("ImageMatchesCommandLine(0) matched")
+	}
+	if ImageMatchesCommandLine(os.Getpid(), "") {
+		t.Error("ImageMatchesCommandLine with an empty image matched")
+	}
+}

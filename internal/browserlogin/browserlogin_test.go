@@ -117,8 +117,11 @@ func TestReadSessionNeedsBothSessionCookies(t *testing.T) {
 // DISPLAY/WAYLAND_DISPLAY, but a browser can still open a window if it is
 // handed the socket the session actually listens on.
 func TestResolveDisplayEnvFillsWayland(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("session sockets are a unix concept")
+	if runtime.GOOS != "linux" {
+		// resolveDisplayEnv discovers Wayland/X11 sockets only on Linux; on
+		// darwin the simulated socket is deliberately ignored, so asserting a
+		// discovered WAYLAND_DISPLAY here tests a code path that cannot run.
+		t.Skip("session socket discovery is Linux-only")
 	}
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "")
@@ -190,8 +193,10 @@ func TestEnvNamesDisplay(t *testing.T) {
 // process environment but a live Wayland socket, the resolved environment
 // names a display and the launch must proceed to the browser, not refuse.
 func TestResolveDisplayEnvSatisfiesTheLaunchGate(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("session sockets are a unix concept")
+	if runtime.GOOS != "linux" {
+		// Same reason as TestResolveDisplayEnvFillsWayland: the socket this
+		// test plants is only consulted by the Linux discovery path.
+		t.Skip("session socket discovery is Linux-only")
 	}
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "")
