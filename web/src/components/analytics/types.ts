@@ -81,8 +81,19 @@ export interface RequestDetailItem {
   /** Code the client received, and how the turn was delivered. */
   httpStatus?: number
   stream?: boolean
-  /** Bitset of kept payload stages: 1 request, 2 response, 4 tokens. */
+  /** Legacy bitset: 1 request, 2 response, 4 tokens. Superseded by payload.stages. */
   capture?: number
+  /** Thinking level the client asked for: low, medium, high, max, … */
+  reasoningEffort?: string
+  /** Terminal capture state for the frame (skipped_mode_none, captured, …). */
+  payloadState?: string
+  /** Payload capture summary: state, kept stage bitmask, expiry and signals. */
+  payload?: {
+    state?: string
+    stages?: number
+    expiresAt?: string
+    signals?: { toolCalls?: number; images?: number; attachments?: number }
+  }
   cost?: number
   error?: string
   latency?: {

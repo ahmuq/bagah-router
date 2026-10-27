@@ -102,6 +102,10 @@
   let detailsSortDir = $state<'asc' | 'desc'>('desc')
   // Live stream: the Requests header shows what is being served right now.
   let activeRequests = $state<ActiveRequestItem[]>([])
+  // In-flight totals from the same stream: the count the pill shows and the
+  // client addresses it came from. `null` while no stream message has landed.
+  let inFlight = $state<{ count: number; ips: string[] } | null>(null)
+  let usageStreamLive = $state(false)
 
   function setDetailsStatus(next: string) {
     if (detailsStatus === next) return
@@ -257,12 +261,22 @@
               if (Array.isArray(data.activeRequests)) {
                 activeRequests = data.activeRequests
               }
+              usageStreamLive = true
+              if (data.pending) {
+                inFlight = {
+                  count: typeof data.pending.count === 'number' ? data.pending.count : 0,
+                  ips: Array.isArray(data.pending.ips) ? data.pending.ips : [],
+                }
+              }
             } catch (err) {
               console.error('Failed to parse SSE usage stream:', err)
             }
           }
         }
       } catch (err) {
+        // The pill greys out and keeps its last value: a disconnected feed
+        // must not read as a live zero.
+        usageStreamLive = false
         if (!isCancelled) {
           reconnectTimeout = setTimeout(connectStream, 3000)
         }
@@ -447,6 +461,8 @@
     latency={stats.latency}
     activeCount={activeRequests.length}
     activeModels={activeRequests.map((request) => request.model).filter((m): m is string => !!m)}
+    inFlight={inFlight ?? undefined}
+    streamLive={usageStreamLive}
     sortKey={detailsSortKey}
     sortDir={detailsSortDir}
     onSortChange={setDetailsSort}

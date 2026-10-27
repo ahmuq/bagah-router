@@ -13,8 +13,8 @@ import (
 
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/keikey"
-	"9router/proxy/internal/providers"
 	"9router/proxy/internal/models"
+	"9router/proxy/internal/providers"
 
 	"github.com/google/uuid"
 )
@@ -43,7 +43,7 @@ const (
 
 type shareLink struct {
 	Code      string `json:"code"`
-	Kind      string `json:"kind,omitempty"` // "enroll" (default) or "handoff"
+	Kind      string `json:"kind,omitempty"`  // "enroll" (default) or "handoff"
 	KeyID     string `json:"keyId,omitempty"` // handoff: the key revealed by the link
 	Label     string `json:"label"`
 	CreatedAt string `json:"createdAt"`
@@ -216,6 +216,7 @@ func (h *DashboardHandler) HandleCreateShareLink(w http.ResponseWriter, r *http.
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.recordAudit(r, "share_link.created", code, map[string]any{"kind": kind, "keyId": payload.KeyID, "expiresAt": link.ExpiresAt})
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status":    "ok",
 		"code":      code,
@@ -256,6 +257,7 @@ func (h *DashboardHandler) HandleRevokeShareLink(w http.ResponseWriter, r *http.
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.recordAudit(r, "share_link.revoked", code, map[string]any{"kind": link.Kind})
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "revoked": true})
 }
 
@@ -318,7 +320,6 @@ func (h *DashboardHandler) HandlePublicShareLink(w http.ResponseWriter, r *http.
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, payload)
 }
-
 
 // HandleIssueShareKey handles POST /api/share-links/public/{code}/issue.
 //

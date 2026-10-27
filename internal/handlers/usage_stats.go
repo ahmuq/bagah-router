@@ -605,6 +605,9 @@ type detailListItem struct {
 	HTTPStatus   int64            `json:"httpStatus,omitempty"`
 	Stream       bool             `json:"stream"`
 	Capture      int64            `json:"capture"`
+	// ReasoningEffort is the thinking level the client asked for, empty when
+	// it asked for none — the usage table renders the chip from this field.
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 }
 
 // HandleRequestDetails returns paged request detail objects for the Details tab.
@@ -705,23 +708,24 @@ func newDetailListItem(row db.RequestDetailListRow) detailListItem {
 		protocol = "OpenAI-Chat"
 	}
 	return detailListItem{
-		ID:           row.ID,
-		Timestamp:    row.Timestamp,
-		Provider:     row.Provider,
-		Model:        row.Model,
-		ConnectionID: row.ConnectionID,
-		Status:       row.Status,
-		Latency:      map[string]int64{"ttft": row.LatencyTTFT, "total": row.LatencyTotal},
-		Tokens:       tokens,
-		Account:      account,
-		Cost:         row.Cost,
-		Combo:        row.Combo,
-		Protocol:     protocol,
-		ClientIP:     row.ClientIP,
-		ClientKey:    row.ClientKey,
-		HTTPStatus:   row.HTTPStatus,
-		Stream:       row.Stream == 1,
-		Capture:      row.Capture,
+		ID:              row.ID,
+		Timestamp:       row.Timestamp,
+		Provider:        row.Provider,
+		Model:           row.Model,
+		ConnectionID:    row.ConnectionID,
+		Status:          row.Status,
+		Latency:         map[string]int64{"ttft": row.LatencyTTFT, "total": row.LatencyTotal},
+		Tokens:          tokens,
+		Account:         account,
+		Cost:            row.Cost,
+		Combo:           row.Combo,
+		Protocol:        protocol,
+		ClientIP:        row.ClientIP,
+		ClientKey:       row.ClientKey,
+		HTTPStatus:      row.HTTPStatus,
+		Stream:          row.Stream == 1,
+		Capture:         row.Capture,
+		ReasoningEffort: row.ReasoningEffort,
 	}
 }
 

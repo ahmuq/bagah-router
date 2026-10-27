@@ -36,6 +36,7 @@ func (h *DashboardHandler) HandlePruneDatabase(w http.ResponseWriter, r *http.Re
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to prune database: "+err.Error())
 		return
 	}
+	h.recordAudit(r, "backup.prune", "requestDetails", map[string]any{"pruned": result.Total()})
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"success": true,
 		"pruned":  result.Total(),
@@ -54,6 +55,7 @@ func (h *DashboardHandler) HandleVacuumDatabase(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to vacuum database: "+err.Error())
 		return
 	}
+	h.recordAudit(r, "backup.vacuum", "", nil)
 	stats, _ := h.Repo.GetDatabaseStats(r.Context())
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"success":           true,

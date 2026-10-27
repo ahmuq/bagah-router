@@ -110,6 +110,11 @@ func ProvideServer(p ServerParams) *http.Server {
 			providers.StartBackgroundCatalogSync(shutdown.Context(), nil, catalogPath)
 			oauth.StartBackgroundRefresh(shutdown.Context(), p.Repo)
 			db.StartRetentionLoop(shutdown.Context(), p.Repo, db.DefaultRequestDetailRetention)
+			// The admin audit trail's table: created before any dashboard
+			// mutation can report, so the first mutation is audited too.
+			if err := db.EnsureAdminAuditLog(p.Repo.RawDB()); err != nil {
+				log.Printf("[AUDIT] table bootstrap failed: %v", err)
+			}
 			// The Gemini Web session cookie is renewed by the site every few
 			// minutes, and the renewed value is what keeps a signed-in
 			// account reaching the models it pays for. Without this loop the
@@ -117,6 +122,7 @@ func ProvideServer(p ServerParams) *http.Server {
 			executor.StartGeminiWebRotation(shutdown.Context(), p.Repo)
 			startAutoPingScheduler(shutdown.Context(), p.Repo, p.ChatHandler)
 			startModelHealthScheduler(shutdown.Context(), p.Repo, p.ChatHandler)
+			startPayloadCapture(shutdown.Context(), p.Repo, p.Config)
 
 			log.Printf("9router-go Proxy (%s) starting on port %d", updater.CurrentVersion, p.Config.Port)
 

@@ -221,6 +221,7 @@ func (h *DashboardHandler) HandleCreateApiKey(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.recordAudit(r, "api_key.created", req.ID, map[string]any{"name": req.Name})
 
 	// The secret is stored in the clear so the dashboard can reveal and copy
 	// it again later (issue #199). This reopens the F-6/DB-02 trade-off — a
@@ -272,6 +273,7 @@ func (h *DashboardHandler) HandleRotateApiKey(w http.ResponseWriter, r *http.Req
 	// The old key is live in the auth cache for its TTL; without this the
 	// leaked secret keeps working after the operator rotated it away.
 	keikey.DefaultAuthCache().InvalidateByID(id)
+	h.recordAudit(r, "api_key.rotated", id, nil)
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "ok",
@@ -347,6 +349,7 @@ func (h *DashboardHandler) HandleDeleteApiKey(w http.ResponseWriter, r *http.Req
 	// The auth cache holds the verified row for its TTL, so without this a key
 	// deleted here keeps authenticating until the entry expires.
 	keikey.DefaultAuthCache().InvalidateByID(id)
+	h.recordAudit(r, "api_key.revoked", id, nil)
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
 }
@@ -403,6 +406,7 @@ func (h *DashboardHandler) HandleToggleApiKey(w http.ResponseWriter, r *http.Req
 	// key authenticating after it was deactivated, and deactivating is exactly
 	// what an operator does when they believe a key has leaked.
 	keikey.DefaultAuthCache().InvalidateByID(id)
+	h.recordAudit(r, "api_key.toggled", id, map[string]any{"isActive": newStatus})
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status":   "ok",

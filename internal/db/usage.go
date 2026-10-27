@@ -601,6 +601,10 @@ type RequestDetailListRow struct {
 	HTTPStatus   int64
 	Stream       int64
 	Capture      int64
+	// ReasoningEffort is the effort level the client asked for ("high",
+	// "medium", …), empty for a body that asked for none. It rides the list
+	// so the usage table can show the thinking chip without opening the row.
+	ReasoningEffort string
 }
 
 // requestDetailListSelect pulls the renderable values straight out of the
@@ -623,6 +627,7 @@ const requestDetailListSelect = `
 	       COALESCE(json_extract(data, '$.httpStatus'), 0),
 	       COALESCE(json_extract(data, '$.stream'), 0),
 	       COALESCE(json_extract(data, '$.capture'), 0),
+	       COALESCE(json_extract(data, '$.reasoningEffort'), ''),
 	       json_valid(data)
 	FROM requestDetails
 	%s
@@ -648,20 +653,20 @@ const requestDetailCount = `SELECT COUNT(*) FROM requestDetails %s`
 // concatenation from the query: an ORDER BY assembled from user input is the
 // one place a SQL injection can hide behind a "read-only" query.
 var detailSortColumns = map[string]string{
-	"timestamp": "timestamp",
-	"provider":  "provider",
-	"model":     "model",
-	"status":    "status",
-	"ttft":      "json_extract(data, '$.latency.ttft')",
-	"duration":  "json_extract(data, '$.latency.total')",
+	"timestamp":  "timestamp",
+	"provider":   "provider",
+	"model":      "model",
+	"status":     "status",
+	"ttft":       "json_extract(data, '$.latency.ttft')",
+	"duration":   "json_extract(data, '$.latency.total')",
 	"tokens":     "json_extract(data, '$.tokens.total_tokens')",
 	"prompt":     "json_extract(data, '$.tokens.prompt_tokens')",
 	"completion": "json_extract(data, '$.tokens.completion_tokens')",
 	"cached":     "json_extract(data, '$.tokens.cached_tokens')",
 	"tps":        "(CAST(json_extract(data, '$.tokens.completion_tokens') AS REAL) / NULLIF(json_extract(data, '$.latency.total'), 0))",
 	"cost":       "json_extract(data, '$.cost')",
-	"clientIp":  "json_extract(data, '$.clientIp')",
-	"apiKey":    "json_extract(data, '$.clientKey')",
+	"clientIp":   "json_extract(data, '$.clientIp')",
+	"apiKey":     "json_extract(data, '$.clientKey')",
 }
 
 // detailOrder builds the ORDER BY clause from the allowlist. An unknown key
@@ -722,7 +727,7 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 			&row.ConnectionID, &row.Status, &row.LatencyTTFT, &row.LatencyTotal, &row.TokensJSON,
 			&row.Account, &row.Cost, &row.Combo, &row.Protocol,
 			&row.ClientIP, &row.ClientKey, &row.HTTPStatus, &row.Stream, &row.Capture,
-			&dataValid); err != nil {
+			&row.ReasoningEffort, &dataValid); err != nil {
 			return nil, total, fmt.Errorf("scan requestDetails: %w", err)
 		}
 		// A stored `data` that is NULL or not JSON is a broken read, not an

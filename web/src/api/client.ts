@@ -17,6 +17,16 @@ export interface PruneUsageResult {
 }
 // Typed API client for 9router-go Native Dashboard
 
+/** One row of the admin audit trail: a privileged dashboard mutation. */
+export interface AuditLogEntry {
+  id: string
+  actor: string
+  action: string
+  target?: string
+  detail?: string
+  createdAt: string
+}
+
 export interface ProviderConnection {
   id: string
   provider: string
@@ -239,6 +249,10 @@ export interface Settings {
   appLogoUrl?: string
   requireApiKey?: boolean
   tunnelDashboardAccess?: boolean
+  /** Usage-drawer payload capture: mode switch, combined body budget, TTL. */
+  payloadCaptureMode?: 'none' | 'metadata' | 'full' | string
+  payloadCaptureDepth?: 'minimum' | 'moderate' | 'maximum' | string
+  payloadCaptureRetentionMinutes?: number
   rtkEnabled?: boolean
   rtkMode?: 'simple' | 'advance' | string
   rtkIntensity?: 'minimal' | 'standard' | 'aggressive' | string
@@ -2211,6 +2225,23 @@ export const api = {
     ),
   /** Full stored payload for one request; the list omits request/response bodies. */
   getRequestDetail: (id: string) => request<any>(`/api/usage/request-details/${encodeURIComponent(id)}`),
+  /** Captured payload frame for one request: the four hop bodies the drawer renders. */
+  getRequestPayload: (id: string) =>
+    request<any>(`/api/usage/request-details/${encodeURIComponent(id)}/payload`),
+  /** Payload capture disk usage (the Data Management panel's line). */
+  getPayloadStats: () => request<{ liveRows?: number; liveBytes?: number; diskFiles?: number; diskBytes?: number }>(
+    '/api/payloads/stats'
+  ),
+  /** Run the payload prune pass now (expired rows, then reclaimed frame files). */
+  reclaimPayloads: () => request<any>('/api/payloads/reclaim', { method: 'POST' }),
+  /** The admin audit trail, cursor-paginated, filtered by action or actor. */
+  getAuditLogs: (limit = 50, cursor = '', action = '', actor = '') => {
+    const q = new URLSearchParams({ limit: String(limit) })
+    if (cursor) q.set('cursor', cursor)
+    if (action) q.set('action', action)
+    if (actor) q.set('actor', actor)
+    return request<{ entries?: AuditLogEntry[]; nextCursor?: string }>(`/api/audit-logs?${q.toString()}`)
+  },
   resetHealth: (provider: string, model?: string) =>
     request<{ status: string }>(`/admin/health/reset?provider=${encodeURIComponent(provider)}${model ? `&model=${encodeURIComponent(model)}` : ''}`, {
       method: 'POST',

@@ -2,12 +2,9 @@
   import Icon from '../lib/ui/Icon.svelte'
   import {
     Check,
-    Copy,
     Database,
     Download,
-    Key,
     Loader2,
-    Lock,
     RefreshCw,
     Save,
     Shield,
@@ -33,6 +30,36 @@
   $effect(() => {
     formData = { ...settings }
   })
+
+  // Payload capture disk usage + the manual reclaim. The prune loop runs the
+  // same pass on its own timer; this exists for the moment an operator wants
+  // the answer now. Read once on mount: the numbers change only when frames
+  // are written or reclaimed, and the reclaim handler refreshes them itself.
+  let payloadStats = $state<{ liveRows?: number; liveBytes?: number; diskFiles?: number; diskBytes?: number } | null>(null)
+  let isReclaiming = $state(false)
+
+  $effect(() => {
+    api.getPayloadStats().then((res) => (payloadStats = res)).catch(() => (payloadStats = null))
+  })
+
+  async function handleReclaimPayloads() {
+    try {
+      isReclaiming = true
+      const res = await api.reclaimPayloads()
+      payloadStats = {
+        liveRows: res?.liveRows,
+        liveBytes: res?.liveBytes,
+        diskFiles: res?.diskFiles,
+        diskBytes: res?.diskBytes,
+      }
+      onRefresh()
+    } catch {
+      // The panel keeps showing the previous numbers; the next prune pass
+      // retries anyway.
+    } finally {
+      isReclaiming = false
+    }
+  }
 
   async function handleSave() {
     try {
@@ -269,6 +296,86 @@
             <Check class="w-3.5 h-3.5 text-success" />
           {/if}
           <span>Reset Cooldown</span>
+        </button>
+      </div>
+    </div>
+    <!-- Payload capture: the Usage drawer's stored frames. Off by default —
+         the mode switch is the privacy control, the depth the disk control. -->
+    <div class="p-6 rounded-xl bg-surface border border-border space-y-4 shadow-xl lg:col-span-2">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <Icon name="monitor" size={16} class="text-brand-500" />
+          <h3 class="font-headline text-sm font-bold text-text-main">Payload Capture</h3>
+          <span class="font-code text-[10px] text-text-muted bg-surface-2 px-2 py-0.5 rounded border border-border">
+            usage drawer frames
+          </span>
+        </div>
+        <span
+          class="font-code text-[10px] px-2 py-0.5 rounded border {formData.payloadCaptureMode === 'full'
+            ? 'text-warning bg-warning/10 border-warning/25'
+            : 'text-success bg-success/10 border-success/25'}"
+        >
+          {formData.payloadCaptureMode === 'full' ? 'bodies stored' : 'off'}
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <label class="space-y-1">
+          <span class="text-[10px] uppercase font-bold tracking-wider text-text-muted">Mode</span>
+          <select
+            bind:value={formData.payloadCaptureMode}
+            class="w-full px-3 py-2 rounded-lg bg-bg border border-border font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
+          >
+            <option value="none">Off — store nothing</option>
+            <option value="metadata">Metadata — provider request line only</option>
+            <option value="full">Full — redacted bodies, four hop panels</option>
+          </select>
+        </label>
+        <label class="space-y-1">
+          <span class="text-[10px] uppercase font-bold tracking-wider text-text-muted">Capture depth</span>
+          <select
+            bind:value={formData.payloadCaptureDepth}
+            class="w-full px-3 py-2 rounded-lg bg-bg border border-border font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
+          >
+            <option value="minimum">Minimum — 64 KiB per request</option>
+            <option value="moderate">Moderate — 1 MiB per request</option>
+            <option value="maximum">Maximum — 8 MiB per request</option>
+          </select>
+        </label>
+        <label class="space-y-1">
+          <span class="text-[10px] uppercase font-bold tracking-wider text-text-muted">Keep frames for (minutes)</span>
+          <input
+            type="number"
+            min="1"
+            max="10080"
+            bind:value={formData.payloadCaptureRetentionMinutes}
+            placeholder="60"
+            class="w-full px-3 py-2 rounded-lg bg-bg border border-border font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
+          />
+        </label>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
+        <div class="font-code text-[10px] text-text-muted" id="payload-capture-stats">
+          {#if payloadStats}
+            {payloadStats.diskFiles ?? 0} frame files · {((payloadStats.diskBytes ?? 0) / 1024).toFixed(1)} KiB on disk ·
+            {payloadStats.liveRows ?? 0} live
+          {:else}
+            Frames live one hour by default, then the prune pass reclaims them.
+          {/if}
+        </div>
+        <button
+          type="button"
+          onclick={handleReclaimPayloads}
+          disabled={isReclaiming}
+          class="px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-body text-xs font-semibold border border-border transition cursor-pointer flex items-center gap-1.5"
+        >
+          {#if isReclaiming}
+            <Loader2 class="w-3 h-3 animate-spin" />
+          {:else}
+            <Check class="w-3 h-3 text-success" />
+          {/if}
+          Reclaim now
         </button>
       </div>
     </div>

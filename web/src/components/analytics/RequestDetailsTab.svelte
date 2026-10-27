@@ -45,6 +45,10 @@
     activeCount?: number
     /** Their models, shown in the pill's title. */
     activeModels?: string[]
+    /** Live in-flight totals: request count and distinct client addresses. */
+    inFlight?: { count?: number; ips?: string[] }
+    /** True while the usage stream is connected; the pill greys out without it. */
+    streamLive?: boolean
     /** Server-side sort, owned by the parent so paging and sorting agree. */
     sortKey?: string
     sortDir?: 'asc' | 'desc'
@@ -70,6 +74,8 @@
     latency,
     activeCount = 0,
     activeModels = [],
+    inFlight,
+    streamLive = false,
     sortKey = 'timestamp',
     sortDir = 'desc',
     onSortChange = () => {},
@@ -152,6 +158,16 @@
   let searchFilter = $state('')
   let detailLoading = $state(false)
   let detailError = $state('')
+  // The captured frame: the four hop bodies, loaded alongside the detail row.
+  // null = not attempted, undefined = read landed with no frame (capture off).
+  let payloadFrame = $state<any | null | undefined>(null)
+
+  /** Whether the row's payload stages bitset (new `payload.stages`, falling
+   * back to the legacy `capture` bits) kept the given stage. */
+  function hasStage(item: RequestDetailItem, bit: number): boolean {
+    const stages = item.payload?.stages ?? item.capture ?? 0
+    return (stages & bit) !== 0
+  }
 
   // The list response carries only what the table renders — the request
   // messages and response body stay server-side until a row is opened, which
@@ -171,6 +187,7 @@
       return
     }
     detailLoading = true
+    payloadFrame = null
     try {
       const res = await api.getRequestDetail(id)
       // A newer row opened while this read was in flight wins.
@@ -184,11 +201,40 @@
     } finally {
       detailLoading = false
     }
+    // The frame read is independent of the detail read: a capture that is
+    // still being written answers 404, and the panel explains itself.
+    try {
+      const res = await api.getRequestPayload(id)
+      if (selectedDetail?.id === id && res?.payload) {
+        payloadFrame = res.payload
+      }
+    } catch {
+      payloadFrame = undefined
+    }
   }
 
   function closeDetail() {
     selectedDetail = null
     detailError = ''
+    payloadFrame = null
+  }
+
+  /** The frame's bodies arrive as JSON text or already-parsed values; render
+   * them uniformly as pretty text. A truncation marker renders in its own
+   * panel body instead. */
+  function formatFrameBody(body: unknown): string {
+    if (typeof body === 'string') {
+      try {
+        return JSON.stringify(JSON.parse(body), null, 2)
+      } catch {
+        return body
+      }
+    }
+    try {
+      return JSON.stringify(body, null, 2)
+    } catch {
+      return String(body)
+    }
   }
 
   function resolveAccount(item: RequestDetailItem | null | undefined): { name: string; email?: string } {
@@ -300,13 +346,19 @@
         {maskIp ? 'IP masked' : 'Mask IP'}
       </button>
 
-      {#if activeCount > 0}
+      {#if streamLive || (inFlight?.count ?? activeCount) > 0}
+        {@const pillCount = inFlight?.count ?? activeCount}
+        {@const pillIps = inFlight?.ips ?? []}
         <span
-          class="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-[10px] font-semibold text-success"
-          title={activeModels.length > 0 ? activeModels.join(', ') : `${activeCount} requests in flight`}
+          class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold {streamLive
+            ? 'border-success/30 bg-success/10 text-success'
+            : 'border-border-subtle bg-surface-2 text-text-muted'}"
+          title="{streamLive
+          ? 'Live: the usage stream is connected, so this value updates as requests land.'
+          : 'Live feed disconnected — this is the last value seen.'} {activeModels.length > 0 ? ' · ' + activeModels.join(', ') : ''} {pillIps.length ? ` · from ${pillIps.length} client ${pillIps.length === 1 ? 'IP' : 'IPs'}` : ''}"
         >
-          <span class="size-1.5 animate-pulse rounded-full bg-success"></span>
-          {activeCount} in flight
+          <span class="size-1.5 rounded-full {streamLive ? 'animate-pulse bg-success' : 'bg-text-subtle'}"></span>
+          {pillCount} in flight{pillIps.length ? ` · ${pillIps.length}` : ''}
         </span>
       {/if}
     </div>
@@ -432,15 +484,28 @@
                 <div class="flex flex-col gap-0.5">
                   <span class="font-mono text-[10px] font-semibold {statusTone(item)}">{statusLabel(item)}</span>
                   <span class="font-sans text-[9px] text-text-subtle">{item.stream ? 'streaming' : 'non-streaming'}</span>
+                  {#if item.reasoningEffort && item.reasoningEffort !== 'none'}
+                    {@const effortLabels: Record<string, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-High', max: 'Max', auto: 'Auto' }}
+                    <span
+                      class="inline-flex w-fit items-center gap-0.5 rounded-full border border-purple-500/25 bg-purple-500/10 px-1.5 py-px text-[9px] font-semibold text-purple-500"
+                      title={`Requested thinking effort: ${item.reasoningEffort}${item.reasoningEffort === 'auto' ? " (the provider decides)" : ''}`}
+                    >
+                      <Icon name="psychology" size={9} />
+                      {effortLabels[item.reasoningEffort] ?? item.reasoningEffort}
+                    </span>
+                  {/if}
                   <span class="flex items-center gap-1 text-text-subtle" aria-label="Captured payload stages">
-                    <span title="Request captured" class={item.capture && item.capture & 1 ? 'text-text-muted' : 'opacity-30'}>
+                    <span title="Client request captured" class={hasStage(item, 1) ? 'text-text-muted' : 'opacity-30'}>
                       <Icon name="upload" size={10} />
                     </span>
-                    <span title="Response captured" class={item.capture && item.capture & 2 ? 'text-text-muted' : 'opacity-30'}>
-                      <Icon name="download" size={10} />
+                    <span title="Provider request captured" class={hasStage(item, 2) ? 'text-text-muted' : 'opacity-30'}>
+                      <Icon name="arrow_outward" size={10} />
                     </span>
-                    <span title="Tokens recorded" class={item.capture && item.capture & 4 ? 'text-text-muted' : 'opacity-30'}>
-                      <Icon name="token" size={10} />
+                    <span title="Provider response captured" class={hasStage(item, 4) ? 'text-text-muted' : 'opacity-30'}>
+                      <Icon name="arrow_downward" size={10} />
+                    </span>
+                    <span title="Client response captured" class={hasStage(item, 8) ? 'text-text-muted' : 'opacity-30'}>
+                      <Icon name="download" size={10} />
                     </span>
                   </span>
                 </div>
@@ -718,6 +783,14 @@
               {selectedDetail.protocol || 'OpenAI-Chat'}
             </div>
           </div>
+          {#if selectedDetail.reasoningEffort}
+            <div class="p-3 rounded-xl bg-purple-500/5 border border-purple-500/20 space-y-1">
+              <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Thinking</div>
+              <div class="font-code text-xs font-medium text-purple-500 capitalize">
+                {selectedDetail.reasoningEffort}{selectedDetail.reasoningEffort === 'auto' ? ' (provider decides)' : ''}
+              </div>
+            </div>
+          {/if}
           <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Cache Source</div>
             <div class="font-code text-xs text-cyan-400 font-medium">
@@ -787,6 +860,77 @@
             </div>
           {/if}
         </div>
+        <!-- Captured payload frames: the four hops, in dispatch order. A panel
+             that says "No payload captured" is capture knowing the stage did
+             not run; a panel that never renders means the frame itself is
+             gone (capture off, or already past its retention window). -->
+        <div class="space-y-2 pt-2 border-t border-border/60">
+          <div class="flex items-center justify-between text-xs text-text-muted">
+            <span class="font-semibold text-text-main uppercase text-[10px] tracking-wider">Captured payloads</span>
+            {#if selectedDetail.payload?.state}
+              <span class="font-code text-[10px] text-text-subtle" title="Capture state recorded with the row">
+                {selectedDetail.payload.state}
+              </span>
+            {/if}
+          </div>
+          {#if selectedDetail.payload?.signals}
+            {@const sig = selectedDetail.payload.signals}
+            {#if (sig.toolCalls ?? 0) > 0 || (sig.images ?? 0) > 0 || (sig.attachments ?? 0) > 0}
+              <div class="flex flex-wrap gap-1.5 font-code text-[10px] text-text-muted">
+                {#if (sig.toolCalls ?? 0) > 0}<span class="rounded bg-surface-3 px-1.5 py-0.5">{sig.toolCalls} tool calls</span>{/if}
+                {#if (sig.images ?? 0) > 0}<span class="rounded bg-surface-3 px-1.5 py-0.5">{sig.images} images</span>{/if}
+                {#if (sig.attachments ?? 0) > 0}<span class="rounded bg-surface-3 px-1.5 py-0.5">{sig.attachments} attachments</span>{/if}
+              </div>
+            {/if}
+          {/if}
+          {#if payloadFrame === null}
+            {#if selectedDetail.payload?.state && selectedDetail.payload.state !== 'skipped_mode_none'}
+              <div class="p-2.5 rounded-lg bg-surface-2 border border-border-subtle font-body text-[11px] text-text-muted">
+                Frame is being written — open the row again in a moment.
+              </div>
+            {/if}
+          {:else if payloadFrame === undefined}
+            <div class="p-2.5 rounded-lg bg-surface-2 border border-border-subtle font-body text-[11px] text-text-muted">
+              {#if selectedDetail.payloadState === 'skipped_mode_none'}
+                No payload captured: payload capture is off (Settings → Payload capture).
+              {:else}
+                No payload frame for this row: capture was off, or the frame has passed its retention window.
+              {/if}
+            </div>
+          {:else}
+            {#each [
+              { key: 'request_body', title: '1. Client Request (Input)', icon: 'upload' },
+              { key: 'provider_request_body', title: '2. Provider Request (Translated)', icon: 'arrow_outward' },
+              { key: 'provider_response_body', title: '3. Provider Response (Raw)', icon: 'arrow_downward' },
+              { key: 'client_response_body', title: '4. Client Response (Final)', icon: 'download' },
+            ] as panel (panel.key)}
+              {@const body = payloadFrame[panel.key]}
+              <details class="group rounded-lg border border-border-subtle bg-surface-2/60">
+                <summary class="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-[11px] font-semibold text-text-main select-none">
+                  <span class="flex items-center gap-1.5">
+                    <Icon name={panel.icon} size={12} class="text-text-muted" />
+                    {panel.title}
+                  </span>
+                  <span class="font-code text-[10px] font-normal text-text-subtle">
+                    {body === null ? 'empty' : `${(typeof body === 'string' ? body.length : JSON.stringify(body ?? {}).length).toLocaleString()} bytes`}
+                  </span>
+                </summary>
+                {#if body == null}
+                  <div class="px-3 pb-2.5 font-body text-[10px] text-text-subtle">
+                    No payload captured for this stage.
+                  </div>
+                {:else if body._truncated}
+                  <div class="px-3 pb-2.5 font-body text-[10px] text-amber-500">
+                    Truncated by the capture cap — original size {(body._original_bytes ?? 0).toLocaleString()} bytes. Raise the capture depth to keep more.
+                  </div>
+                {:else}
+                  <pre class="mx-3 mb-2.5 max-h-56 overflow-auto whitespace-pre-wrap break-all font-code text-[10px] text-text-main">{formatFrameBody(body)}</pre>
+                {/if}
+              </details>
+            {/each}
+          {/if}
+        </div>
+
         <!-- Raw JSON details inspector with loading & error states -->
         <div class="space-y-1.5 pt-2 border-t border-border/60">
           <div class="flex items-center justify-between text-xs text-text-muted">

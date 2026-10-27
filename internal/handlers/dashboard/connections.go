@@ -512,6 +512,10 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.recordAudit(r, "provider_account.created", req.Provider+"/"+name, map[string]any{
+		"id":       req.ID,
+		"authType": req.AuthType,
+	})
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "ok",
@@ -628,6 +632,7 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		h.recordAudit(r, "provider_account.updated", id, map[string]any{"isActive": a})
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "isActive": a})
 		return
 	}
@@ -735,6 +740,11 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.recordAudit(r, "provider_account.updated", id, map[string]any{
+		"name":     name,
+		"isActive": isActive,
+		"priority": priority,
+	})
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
 }
@@ -824,6 +834,7 @@ func (h *DashboardHandler) HandleDeleteConnection(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.recordAudit(r, "provider_account.deleted", id, nil)
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
 }

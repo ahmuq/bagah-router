@@ -154,6 +154,9 @@ func SetupRoutes(r interface {
 	r.Get("/api/usage/dashboard", HandleUsageDashboard(repo))
 	r.Get("/api/usage/request-details", HandleRequestDetails(repo))
 	r.Get("/api/usage/request-details/{id}", HandleRequestDetail(repo))
+	// Captured payload frames for one request: the four body surfaces the
+	// detail row only summarizes, read back from the frame store.
+	r.Get("/api/usage/request-details/{id}/payload", HandleRequestPayload(repo))
 	r.Get("/api/usage/providers", dashH.HandleGetUsageProviders)
 	r.Get("/api/usage/{connectionId}", dashH.HandleGetConnectionUsage)
 	r.Get("/api/usage/{connectionId}/reset-credits", dashH.HandleListCodexResetCredits)
@@ -211,11 +214,18 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/usage/dashboard", HandleUsageDashboard(repo))
 	r.Get("/api/usage/request-details", HandleRequestDetails(repo))
 	r.Get("/api/usage/request-details/{id}", HandleRequestDetail(repo))
+	// Captured payload frames for one request (engine group — a bearer-key
+	// caller reads its own captures the same as the dashboard does).
+	r.Get("/api/usage/request-details/{id}/payload", HandleRequestPayload(repo))
 	r.Get("/api/usage/providers", dashH.HandleGetUsageProviders)
 	r.Get("/api/usage/{connectionId}", dashH.HandleGetConnectionUsage)
 
 	r.Get("/api/usage/{connectionId}/reset-credits", dashH.HandleListCodexResetCredits)
 	r.Post("/api/usage/{connectionId}/reset-credits/consume", dashH.HandleConsumeCodexResetCredit)
+
+	// Captured payload frames for one request: the four body surfaces the
+	// detail row only summarizes, served under the dashboard guard too.
+	r.Get("/api/usage/request-details/{id}/payload", HandleRequestPayload(repo))
 
 	// Cache Analytics & Management
 	r.Get("/api/cache", dashH.HandleGetCache)
@@ -369,6 +379,13 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Post("/api/settings/database/prune", dashH.HandlePruneDatabase)
 	r.Post("/api/settings/database/prune-usage", dashH.HandlePruneUsageHistory)
 	r.Post("/api/settings/database/vacuum", dashH.HandleVacuumDatabase)
+	// Captured payload frames: the Data Management panel's disk-usage line
+	// and the reclaim button that runs the same pass the pruning loop runs.
+	r.Get("/api/payloads/stats", HandlePayloadStats(repo))
+	r.Post("/api/payloads/reclaim", HandlePayloadReclaim(repo))
+	// Admin audit trail: the cursor-paginated read over every privileged
+	// mutation the dashboard writes.
+	r.Get("/api/audit-logs", dashH.HandleListAuditLogs)
 	r.Post("/api/settings/proxy-test", dashH.HandleProxyTest)
 	// White-label logo upload: the file lands under DATA_DIR/uploads and
 	// appLogoUrl is rewritten to the path this gateway serves it from.
@@ -419,7 +436,13 @@ func SetupConsoleLogRoutes(r chi.Router, repo *db.Repo) {
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireConsoleLogAuth(repo))
 		r.Get("/api/translator/console-logs", HandleConsoleLogsGet)
-		r.Delete("/api/translator/console-logs", HandleConsoleLogsDelete)
+		// A trail whose past can be erased silently is not a trail: the
+		// clear is audited at the route, because this handler is
+		// package-level and carries no repo of its own.
+		r.Delete("/api/translator/console-logs", func(w http.ResponseWriter, req *http.Request) {
+			dashboard.AuditSystemAction(repo, req, "console_logs.cleared", "")
+			HandleConsoleLogsDelete(w, req)
+		})
 		r.Get("/api/translator/console-logs/stream", HandleConsoleLogsStream)
 		r.Get("/api/translator/console-logs/level", HandleConsoleLogsLevelGet)
 		r.Put("/api/translator/console-logs/level", HandleConsoleLogsLevelPut)

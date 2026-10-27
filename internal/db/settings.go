@@ -129,6 +129,16 @@ type SettingsData struct {
 	// 0 means "keep forever", which is the default: the ledger is only pruned
 	// when an operator asks for it. See usage_retention_ledger.go.
 	UsageHistoryRetentionDays int `json:"usageHistoryRetentionDays,omitempty"`
+	// Payload capture (Usage drawer frames). Mode is none/metadata/full,
+	// depth is minimum/moderate/maximum; both default to their
+	// fail-closed values (nothing captured). RetentionMinutes of 0 keeps
+	// the payloadcapture package's one-hour default. The structured
+	// interpretation lives in internal/payloadcapture, which owns the
+	// bounds; here they are stored strings — an unknown value must fail
+	// closed, never widen capture.
+	PayloadCaptureMode             string `json:"payloadCaptureMode,omitempty"`
+	PayloadCaptureDepth            string `json:"payloadCaptureDepth,omitempty"`
+	PayloadCaptureRetentionMinutes int    `json:"payloadCaptureRetentionMinutes,omitempty"`
 }
 
 // DefaultSettings returns fallback settings.
@@ -319,6 +329,15 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 	// must not read as an instruction to prune at zero days.
 	if _, present := raw["usageHistoryRetentionDays"]; present {
 		s.UsageHistoryRetentionDays = settingsInt(raw["usageHistoryRetentionDays"])
+	}
+
+	// Payload capture. Absent keys fall through to the defaults the
+	// payloadcapture package re-checks; the parse here only copies strings
+	// and a bounded integer.
+	s.PayloadCaptureMode = handlerutil.GetString(raw, "payloadCaptureMode")
+	s.PayloadCaptureDepth = handlerutil.GetString(raw, "payloadCaptureDepth")
+	if v, ok := raw["payloadCaptureRetentionMinutes"].(float64); ok && v >= 0 {
+		s.PayloadCaptureRetentionMinutes = int(v)
 	}
 
 	// Global provider fallback strategy

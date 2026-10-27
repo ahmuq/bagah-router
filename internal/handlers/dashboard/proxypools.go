@@ -156,6 +156,8 @@ func (h *DashboardHandler) HandleCreateProxyPool(w http.ResponseWriter, r *http.
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	poolID, _ := created["id"].(string)
+	h.recordAudit(r, "network_pool.created", poolID, map[string]any{"name": req.Name, "type": req.Type})
 
 	handlerutil.WriteJSON(w, http.StatusOK, created)
 }
@@ -182,10 +184,12 @@ func (h *DashboardHandler) HandleUpdateProxyPool(w http.ResponseWriter, r *http.
 	}
 
 	if err := h.Repo.UpdateProxyPool(id, updates); err != nil {
+		h.recordAudit(r, "network_pool.updated", id, nil)
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
+	h.recordAudit(r, "network_pool.updated", id, nil)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
@@ -207,10 +211,12 @@ func (h *DashboardHandler) HandleDeleteProxyPool(w http.ResponseWriter, r *http.
 	}
 
 	if err := h.Repo.DeleteProxyPool(id); err != nil {
+		h.recordAudit(r, "network_pool.deleted", id, nil)
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
+	h.recordAudit(r, "network_pool.deleted", id, nil)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 

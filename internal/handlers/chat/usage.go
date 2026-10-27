@@ -118,28 +118,37 @@ func (h *ChatHandler) LogFailure(
 	}
 	failureStream := requestIsStreaming(requestBody)
 	failureCapture := captureStages(extractRequestMessages(requestBody), responseContent)
+	// The attempt's payload frame: the holder holds the forwarding stages,
+	// and the upstream error body rides in as the provider stage when the
+	// lane was not instrumented. State + stages travel on the row so the
+	// drawer can explain an empty panel.
+	failureUpstreamBody, _ := upstreamBodyFromError(err)
+	failurePayload, failurePayloadState := h.finalizeCapture(ctx, reqID, []byte(responseContent), failureUpstreamBody)
 	reqData, marshalErr := json.Marshal(map[string]any{
-		"id":             reqID,
-		"provider":       info.Provider,
-		"model":          info.Model,
-		"requestedModel": info.RequestedModel,
-		"connectionId":   info.ConnectionID,
-		"connName":       info.ConnName,
-		"connEmail":      info.ConnEmail,
-		"account":        info.AccountLabel(),
-		"apiKey":         maskAPIKey(info.APIKey),
-		"combo":          info.ComboName,
-		"protocol":       info.Protocol,
-		"cacheSource":    info.CacheSource,
-		"status":         "error",
-		"httpStatus":     statusCode,
-		"stream":         failureStream,
-		"capture":        failureCapture,
-		"clientKey":      failureClientKey,
-		"clientIp":       middleware.ClientIPFromContext(ctx),
-		"timestamp":      now.Format("2006-01-02T15:04:05.000Z"),
-		"startedAt":      startedAt.Format("2006-01-02T15:04:05.000Z"),
-		"endedAt":        now.Format("2006-01-02T15:04:05.000Z"),
+		"id":              reqID,
+		"provider":        info.Provider,
+		"model":           info.Model,
+		"requestedModel":  info.RequestedModel,
+		"connectionId":    info.ConnectionID,
+		"connName":        info.ConnName,
+		"connEmail":       info.ConnEmail,
+		"account":         info.AccountLabel(),
+		"apiKey":          maskAPIKey(info.APIKey),
+		"combo":           info.ComboName,
+		"protocol":        info.Protocol,
+		"cacheSource":     info.CacheSource,
+		"status":          "error",
+		"httpStatus":      statusCode,
+		"stream":          failureStream,
+		"capture":         failureCapture,
+		"payload":         failurePayload,
+		"payloadState":    failurePayloadState,
+		"reasoningEffort": reasoningEffortFromRequest(requestBody),
+		"clientKey":       failureClientKey,
+		"clientIp":        middleware.ClientIPFromContext(ctx),
+		"timestamp":       now.Format("2006-01-02T15:04:05.000Z"),
+		"startedAt":       startedAt.Format("2006-01-02T15:04:05.000Z"),
+		"endedAt":         now.Format("2006-01-02T15:04:05.000Z"),
 		"latency": map[string]int64{
 			"ttft":  metricsTTFT(metrics),
 			"total": latencyMs,
@@ -189,6 +198,17 @@ func metricsTTFT(metrics *streamMetrics) int64 {
 		return 0
 	}
 	return metrics.TTFT
+}
+
+// upstreamBodyFromError extracts the upstream's own body from an upstreamError
+// so a failed attempt's frame can still show the refusal. Non-upstream errors
+// contribute nothing.
+func upstreamBodyFromError(err error) ([]byte, bool) {
+	var ue *upstreamError
+	if err == nil || !errors.As(err, &ue) || len(ue.Body) == 0 {
+		return nil, false
+	}
+	return ue.Body, true
 }
 
 func sanitizeDetailError(message string) string {
@@ -385,33 +405,40 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		startedAtUsage = now.Add(-time.Duration(latencyMs) * time.Millisecond)
 	}
 
+	// The terminal attempt's frame: the holder's stages are exactly this
+	// attempt's (each try resets them), the handler's assembled response text
+	// completes the client stage.
+	successPayload, successPayloadState := h.finalizeCapture(ctx, reqID, []byte(respContent), nil)
 	reqData, err := json.Marshal(map[string]any{
-		"id":             reqID,
-		"provider":       info.Provider,
-		"model":          info.Model,
-		"requestedModel": info.RequestedModel,
-		"connectionId":   info.ConnectionID,
-		"connName":       info.ConnName,
-		"connEmail":      info.ConnEmail,
-		"account":        info.AccountLabel(),
-		"apiKey":         maskAPIKey(info.APIKey),
-		"combo":          info.ComboName,
-		"protocol":       info.Protocol,
-		"cacheSource":    info.CacheSource,
-		"status":         "success",
-		"httpStatus":     http.StatusOK,
-		"stream":         stream,
-		"capture":        capture,
-		"clientKey":      clientKey,
-		"clientIp":       clientIP,
-		"timestamp":      now.Format("2006-01-02T15:04:05.000Z"),
-		"startedAt":      startedAtUsage.Format("2006-01-02T15:04:05.000Z"),
-		"endedAt":        now.Format("2006-01-02T15:04:05.000Z"),
-		"latency":        map[string]int64{"ttft": ttftMs, "total": latencyMs},
-		"tokens":         tokensMap,
-		"cost":           cost,
-		"request":        map[string]any{"messages": reqMsgs},
-		"response":       map[string]any{"content": respContent},
+		"id":              reqID,
+		"provider":        info.Provider,
+		"model":           info.Model,
+		"requestedModel":  info.RequestedModel,
+		"connectionId":    info.ConnectionID,
+		"connName":        info.ConnName,
+		"connEmail":       info.ConnEmail,
+		"account":         info.AccountLabel(),
+		"apiKey":          maskAPIKey(info.APIKey),
+		"combo":           info.ComboName,
+		"protocol":        info.Protocol,
+		"cacheSource":     info.CacheSource,
+		"status":          "success",
+		"httpStatus":      http.StatusOK,
+		"stream":          stream,
+		"capture":         capture,
+		"payload":         successPayload,
+		"payloadState":    successPayloadState,
+		"reasoningEffort": reasoningEffortFromRequest(requestBody),
+		"clientKey":       clientKey,
+		"clientIp":        clientIP,
+		"timestamp":       now.Format("2006-01-02T15:04:05.000Z"),
+		"startedAt":       startedAtUsage.Format("2006-01-02T15:04:05.000Z"),
+		"endedAt":         now.Format("2006-01-02T15:04:05.000Z"),
+		"latency":         map[string]int64{"ttft": ttftMs, "total": latencyMs},
+		"tokens":          tokensMap,
+		"cost":            cost,
+		"request":         map[string]any{"messages": reqMsgs},
+		"response":        map[string]any{"content": respContent},
 	})
 	if err != nil {
 		log.Error("usage", "marshal request detail failed", "error", err)

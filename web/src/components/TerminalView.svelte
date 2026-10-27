@@ -1,8 +1,9 @@
 <script lang="ts">
   // Console Log page. Owns the authenticated SSE transport, the server log
   // level, and the buffer window; ConsoleLogStream owns how rows are read.
-  import { Pause, Play, Trash2 } from 'lucide-svelte'
+  import { Trash2 } from 'lucide-svelte'
   import ConsoleLogStream from './ConsoleLogStream.svelte'
+  import AuditLogPanel from './AuditLogPanel.svelte'
   import Button from '../lib/ui/Button.svelte'
   import Card from '../lib/ui/Card.svelte'
   import { getAuthHeaders, responseErrorMessage } from '../api/client'
@@ -11,6 +12,12 @@
 
   const MAX_LINES = 200
   const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const
+
+  // Two panels share this page: the live console stream and the append-only
+  // audit trail. The stream keeps running while Audit is open — its buffer
+  // refills via the connected SSE, so switching back shows what was logged
+  // meanwhile.
+  let panel = $state<'stream' | 'audit'>('stream')
 
   let entries = $state<ConsoleEntry[]>([])
   let logLevel = $state<string>('info')
@@ -145,6 +152,30 @@
 
 <Card padding="none" class="flex flex-col">
   <div class="flex flex-wrap items-center gap-2 border-b border-border-subtle px-4 py-2.5">
+    <div class="inline-flex items-center gap-0.5 rounded-[8px] border border-border-subtle bg-surface p-0.5" role="group" aria-label="Console log panel">
+      <button
+        type="button"
+        aria-pressed={panel === 'stream'}
+        onclick={() => (panel = 'stream')}
+        class="cursor-pointer rounded-[6px] px-2.5 py-1 text-xs font-semibold transition-colors {panel === 'stream'
+          ? 'bg-accent text-accent-fg'
+          : 'text-text-muted hover:text-text-main'}"
+      >
+        Stream
+      </button>
+      <button
+        type="button"
+        aria-pressed={panel === 'audit'}
+        onclick={() => (panel = 'audit')}
+        class="cursor-pointer rounded-[6px] px-2.5 py-1 text-xs font-semibold transition-colors {panel === 'audit'
+          ? 'bg-accent text-accent-fg'
+          : 'text-text-muted hover:text-text-main'}"
+      >
+        Audit log
+      </button>
+    </div>
+
+    {#if panel === 'stream'}
     <label class="text-xs text-text-muted" for="console-log-level">Level</label>
     <select
       id="console-log-level"
@@ -165,7 +196,12 @@
       <Trash2 class="h-3.5 w-3.5" />
       Clear
     </Button>
+    {/if}
   </div>
 
-  <ConsoleLogStream {entries} />
+  {#if panel === 'stream'}
+    <ConsoleLogStream {entries} />
+  {:else}
+    <AuditLogPanel />
+  {/if}
 </Card>

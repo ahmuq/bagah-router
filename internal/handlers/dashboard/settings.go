@@ -81,7 +81,17 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 	}
 
 	// Password change carries current/new instead of a direct `password` write.
+	// Password-change requests audit as their own action; every other write
+	// records the key NAMES it touched, never the values.
+	auditAction := "settings.runtime.updated"
+	auditKeys := make([]string, 0, len(updates))
+	for k := range updates {
+		auditKeys = append(auditKeys, k)
+	}
+	auditDetailPayload := map[string]any{"keys": auditKeys}
 	if _, wantsPasswordChange := updates["newPassword"]; wantsPasswordChange {
+		auditAction = "console.password_changed"
+		auditDetailPayload = nil
 		newPassword, _ := updates["newPassword"].(string)
 		currentPassword, _ := updates["currentPassword"].(string)
 		delete(updates, "currentPassword")
@@ -134,6 +144,7 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.recordAudit(r, auditAction, "", auditDetailPayload)
 	if clearLogo {
 		removeUploadedLogo(previousLogo)
 	}

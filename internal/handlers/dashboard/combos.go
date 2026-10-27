@@ -132,6 +132,7 @@ func (h *DashboardHandler) HandleCreateCombo(w http.ResponseWriter, r *http.Requ
 	// the members the patterns selected rather than an empty list.
 	h.reconcileSmartCombosBestEffort(r.Context(), "combo created")
 
+	h.recordAudit(r, "model_combo.created", req.Name, map[string]any{"id": req.ID})
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": req.ID})
 }
 
@@ -266,6 +267,7 @@ func (h *DashboardHandler) HandleUpdateCombo(w http.ResponseWriter, r *http.Requ
 	// An edited rule list is applied immediately, so the card shows the members
 	// the new patterns select instead of waiting for the next model write.
 	h.reconcileSmartCombosBestEffort(r.Context(), "combo updated")
+	h.recordAudit(r, "model_combo.updated", name, map[string]any{"id": id})
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
 }
@@ -478,6 +480,6 @@ func (h *DashboardHandler) HandleDeleteCombo(w http.ResponseWriter, r *http.Requ
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-
+	h.recordAudit(r, "model_combo.deleted", id, nil)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
 }

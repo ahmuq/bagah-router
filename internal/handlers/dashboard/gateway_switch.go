@@ -35,5 +35,6 @@ func (h *DashboardHandler) HandleSetGatewaySwitch(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.recordAudit(r, "settings.gateway_switch.updated", "gateway", map[string]any{"paused": payload.Paused})
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "paused": payload.Paused})
 }

@@ -18,6 +18,7 @@ import (
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/middleware"
 	"9router/proxy/internal/observ"
+	"9router/proxy/internal/payloadcapture"
 	"9router/proxy/internal/providers"
 	internalproxy "9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/executor"
@@ -483,6 +484,10 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	body, isStream := f.Body, f.IsStream
 	translateResponse, endpoint := f.TranslateResponse, f.Endpoint
 	ctx = translator.WithUsageCapture(ctx)
+	// Each attempt's captured bodies start empty: the holder keeps the client
+	// request, but a retry must not layer this attempt's provider exchange on
+	// top of the previous one's.
+	payloadcapture.FromContext(ctx).ResetStages()
 
 	providerCfg, err := h.getProviderConfig(provider, connData)
 	if err != nil {
@@ -726,15 +731,16 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// a combo request RequestedModel is the combo the client asked for and
 	// ComboName marks that a combo served it, while model/provider name the
 	// member that is doing the work. The dashboard animates exactly that hop.
+	// The client address rides along for the in-flight pill's IP count.
 	requestedName := f.RequestedModel
 	if requestedName == "" {
 		requestedName = translator.RequestedModelFromContext(ctx)
 	}
 	comboName := f.ComboName
-	usagetracker.GetTracker().TrackPendingRequested(requestedName, comboName, model, provider, connectionID, true, false)
+	usagetracker.GetTracker().TrackPendingRequested(requestedName, comboName, model, provider, connectionID, true, false, middleware.ClientIPFromContext(ctx))
 	defer func() {
 		hasErr := fwdErr != nil
-		usagetracker.GetTracker().TrackPendingRequested(requestedName, comboName, model, provider, connectionID, false, hasErr)
+		usagetracker.GetTracker().TrackPendingRequested(requestedName, comboName, model, provider, connectionID, false, hasErr, middleware.ClientIPFromContext(ctx))
 	}()
 
 	// A connection bound to a pool that cannot serve traffic must fail before

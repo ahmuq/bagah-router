@@ -3,6 +3,7 @@ package usagetracker
 import (
 	json "encoding/json/v2"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -59,9 +60,18 @@ type StreamPayload struct {
 }
 
 // PendingState represents in-flight counts by model and account.
+//
+// Count and Ips power the usage page's in-flight pill: Count is the total
+// number of requests in flight and Ips is the set of client addresses they
+// come from — the same two numbers Cartethyia's "N in flight · M IPs" line
+// shows. Ips are masked by the middleware that resolved them (trusted-proxy
+// aware); the tracker only remembers that a client with this address has a
+// request in flight, dropping it once no request from there is left.
 type PendingState struct {
 	ByModel   map[string]int            `json:"byModel"`
 	ByAccount map[string]map[string]int `json:"byAccount"`
+	Count     int                       `json:"count"`
+	Ips       []string                  `json:"ips,omitempty"`
 }
 
 // Tracker tracks in-flight requests, recent completions, and broadcasts SSE updates.
@@ -75,7 +85,12 @@ type Tracker struct {
 	// on one member at once, the later start names the row and the row goes
 	// back to unnamed once the count drains. Completed requests do not rely on
 	// it — each carries its own names on the ring entry.
-	requestedByKey    map[string]pendingNames
+	requestedByKey map[string]pendingNames
+	// pendingIPs counts in-flight requests per client address. Entries exist
+	// only while their request is in flight — the paired started/finished
+	// calls keep the map from growing with history, which is what keeps a
+	// client-supplied value from becoming an unbounded key set.
+	pendingIPs        map[string]int
 	lastErrorProvider string
 	lastErrorTs       int64
 	recentRing        []RecentRequest
@@ -122,10 +137,24 @@ func (t *Tracker) TrackPending(model, provider, connectionID string, started boo
 // the combo that served it. A combo request asks for the combo and is served by
 // a member, so both names describe one in-flight request: they share the same
 // counter and key, and they ride along for as long as that counter is above
-// zero.
-func (t *Tracker) TrackPendingRequested(requested, combo, model, provider, connectionID string, started bool, isError bool) {
+// zero. The variadic clientIP rides along too — the in-flight pill's "from M
+// IPs" reads it — because every lane funnels through this one call.
+func (t *Tracker) TrackPendingRequested(requested, combo, model, provider, connectionID string, started bool, isError bool, clientIP ...string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
+	if len(clientIP) > 0 && clientIP[0] != "" {
+		if t.pendingIPs == nil {
+			t.pendingIPs = make(map[string]int)
+		}
+		if started {
+			t.pendingIPs[clientIP[0]]++
+		} else if t.pendingIPs[clientIP[0]] > 1 {
+			t.pendingIPs[clientIP[0]]--
+		} else {
+			delete(t.pendingIPs, clientIP[0])
+		}
+	}
 
 	modelKey := model
 	if provider != "" {
@@ -339,8 +368,10 @@ func (t *Tracker) buildPayloadLocked(repo *db.Repo) StreamPayload {
 	}
 
 	byModelCopy := make(map[string]int, len(t.byModel))
+	inFlight := 0
 	for k, v := range t.byModel {
 		byModelCopy[k] = v
+		inFlight += v
 	}
 
 	byAccountCopy := make(map[string]map[string]int, len(t.byAccount))
@@ -352,6 +383,12 @@ func (t *Tracker) buildPayloadLocked(repo *db.Repo) StreamPayload {
 		byAccountCopy[k] = inner
 	}
 
+	ips := make([]string, 0, len(t.pendingIPs))
+	for ip := range t.pendingIPs {
+		ips = append(ips, ip)
+	}
+	sort.Strings(ips)
+
 	return StreamPayload{
 		ActiveRequests: active,
 		RecentRequests: recent,
@@ -359,6 +396,8 @@ func (t *Tracker) buildPayloadLocked(repo *db.Repo) StreamPayload {
 		Pending: PendingState{
 			ByModel:   byModelCopy,
 			ByAccount: byAccountCopy,
+			Count:     inFlight,
+			Ips:       ips,
 		},
 	}
 }

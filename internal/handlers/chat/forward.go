@@ -15,6 +15,7 @@ import (
 	"9router/proxy/internal/guardrails"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/payloadcapture"
 	"9router/proxy/internal/providers"
 	internalproxy "9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/executor"
@@ -73,6 +74,10 @@ func (h *ChatHandler) forwardRequest(
 	if apiKey != "" && providers.ShouldApplyNousAttribution(cfg.BaseURL) {
 		body = providers.ApplyNousAttribution(body)
 	}
+	// The provider-request stage records the body this attempt actually sent
+	// upstream — after every sanitize, translation and per-provider rewrite
+	// above. The payloadcapture holder no-ops when capture is off.
+	payloadcapture.FromContext(ctx).Add(payloadcapture.StageProviderRequest, body)
 	resp, err := internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, body, isStream)
 	if err != nil {
 		return fmt.Errorf("forward to upstream: %w", err)
@@ -90,6 +95,11 @@ func (h *ChatHandler) forwardRequest(
 		if err != nil {
 			return fmt.Errorf("read upstream error body: %w", err)
 		}
+		// A failed upstream still answered: keep its body as the provider
+		// stage so the drawer can show the refusal, not just the gateway's
+		// wrapper around it. The client stage stays empty — what the client
+		// received is the gateway's own error shape, written later.
+		payloadcapture.FromContext(ctx).Add(payloadcapture.StageProviderResponse, respBody)
 		return &upstreamError{StatusCode: resp.StatusCode, Body: respBody, Header: resp.Header}
 	}
 
@@ -114,6 +124,7 @@ func (h *ChatHandler) forwardRequest(
 
 // handleStreamResponse pipes SSE chunks from upstream to the client.
 func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader, translate bool, startTime time.Time, metrics *streamMetrics) error {
+	holder := payloadcapture.FromContext(ctx)
 	// A /v1/responses client needs Responses events, and translate marks a
 	// Claude client, so this branch is decided by the client format alone. It
 	// runs before the header write because the bridge owns its own writer.
@@ -156,8 +167,12 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 			if metrics.TTFT == 0 {
 				metrics.TTFT = time.Since(startTime).Milliseconds()
 			}
+			// Capture is cheaper than the frame framing itself: the payload
+			// is the provider's chunk; the frame is what the client receives.
+			holder.Add(payloadcapture.StageProviderResponse, payload)
 			frame := append([]byte("data: "), payload...)
 			frame = append(frame, '\n', '\n')
+			holder.Add(payloadcapture.StageClientResponse, frame)
 			metrics.ResponseBuf.Write(frame)
 			_, _ = hw.Write(frame)
 			if flusher != nil {
@@ -189,6 +204,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 	}()
 	finished := false
 	err := internalproxy.ScanStream(upstream, func(chunk []byte) {
+		holder.Add(payloadcapture.StageProviderResponse, chunk)
 		translated, err := translator.TranslateOpenAIToClaudeStreamSession(sessionKey, chunk)
 		if err != nil {
 			log.Error("stream", "translate error", "error", err)
@@ -203,6 +219,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 		if metrics.TTFT == 0 {
 			metrics.TTFT = time.Since(startTime).Milliseconds()
 		}
+		holder.Add(payloadcapture.StageClientResponse, translated)
 		metrics.ResponseBuf.Write(translated)
 		hw.Write(translated)
 		if flusher != nil {
@@ -375,10 +392,14 @@ func sseToClaudeJSON(raw []byte) ([]byte, bool) {
 
 // handleJSONResponse forwards a non-streaming JSON response.
 func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader, translate bool, metrics *streamMetrics) error {
+	holder := payloadcapture.FromContext(ctx)
 	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
 	if err != nil {
 		return fmt.Errorf("read upstream response body: %w", err)
 	}
+	// The provider stage is the undecorated upstream body — unwrapping and
+	// folding below are gateway transformations the provider never spoke.
+	holder.Add(payloadcapture.StageProviderResponse, body)
 
 	body = translator.UnwrapClineEnvelope(body)
 
@@ -442,6 +463,7 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
+		holder.Add(payloadcapture.StageClientResponse, body)
 		w.Write(body)
 		return nil
 	}
@@ -467,6 +489,7 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
+	holder.Add(payloadcapture.StageClientResponse, translated)
 	w.Write(translated)
 	return nil
 }

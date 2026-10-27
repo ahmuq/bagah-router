@@ -80,6 +80,11 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	}
 
 	ctx := handlerutil.WithSessionID(r.Context(), handlerutil.ExtractSessionID(r))
+	// Payload capture trips on the same engines-wide entry: body-bearing
+	// handlers plant the holder here, the forward lanes fill its stages, and
+	// the usage finalizers read it back. Off by default; one settings read
+	// when off, nothing else.
+	ctx = h.beginCapture(ctx, body)
 	// Provider-scope limit state travels with the request: what one attempt
 	// learns (this provider is full) must steer the next one, and must not
 	// outlive the request (docs/provider-limits-plan.md D7).
@@ -237,6 +242,9 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer r.Body.Close()
+	// Capture pins the raw client bytes before any sanitize/translate pass
+	// rewrites body: the Request panel shows what the client actually sent.
+	ctx := h.beginCapture(r.Context(), body)
 
 	var reqBody struct {
 		Model  string `json:"model"`
@@ -306,7 +314,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	workingBody["stream"] = reqBody.Stream
-	ctx := handlerutil.WithSessionID(r.Context(), handlerutil.ExtractSessionID(r))
+	ctx = handlerutil.WithSessionID(ctx, handlerutil.ExtractSessionID(r))
 	ctx = withProviderLimitState(ctx)
 	ctx = translator.WithRequestedModel(ctx, stripModelContextMarker(reqBody.Model))
 	// Record the dispatching key so the outbound guardrail tap can resolve the
