@@ -1,15 +1,37 @@
-# 9router-go — Team Engineering & AI Collaboration Guidelines
+# bagah-router — Team Engineering & AI Collaboration Guidelines
 
-This repository (`9router-go`) is the high-performance, native Golang implementation and companion of [**decolua/9router**](https://github.com/decolua/9router).
+This repository (`bagah-router`, published as `ahmuq/bagah-router`) is a fork of the Go implementation of 9router, [**luqman-v1/9router-go**](https://github.com/luqman-v1/9router-go), which in turn is the high-performance native Go port of [**decolua/9router**](https://github.com/decolua/9router). Source files, packages and the binary still carry the `9router`/`9router-go` names; only the fork's git identity differs.
 
 ---
 
 ## 1. Upstream Source of Truth & Local Reference
 
+Ask "upstream" in this fork and there are two answers, and they are not
+interchangeable. Know which one a task means before touching code.
+
+### A. Direct upstream — where fixes and features arrive from
+
+- **Repository**: `https://github.com/luqman-v1/9router-go`
+- **Git remote**: `upstream` (fetch-only; `remote.upstream.pushurl=no_push`, so a stray `git push upstream` cannot land on someone else's repo)
+- **Refspec**: narrowed to `+refs/heads/main:refs/remotes/upstream/main` and `+refs/tags/*:refs/tags/*` — 34 of upstream's 154 heads are `agent/*` scratch branches, and those are deliberately not fetched.
+
+This fork diverges from it by its own feature work, so upstream bug fixes are
+**merged forward**, never re-ported by hand. `main` here was grafted onto the
+real upstream history precisely so that works: `git merge-base main upstream/main`
+is a genuine upstream commit, and taking a fix is a normal three-way merge.
+Procedure and conflict rules: §7.8.
+
+- `git fetch upstream && git merge upstream/main` (or `make upstream-sync`), then
+  the standard §7.5 verification.
+- **Never `git push upstream`** and never branch from a stale local `main` —
+  `git fetch upstream` first.
+
+### B. Behavioral spec — what the wire contract must match
+
 Whenever you implement features, fix bugs, add providers, update routing logic, or verify API parity, **always treat the upstream project as the behavioral specification**.
 
-- **Upstream Repository**: `https://github.com/decolua/9router`
-- **Local Clone Path**: `/Users/luqmannul.hakim/htdocs/9router`
+- **Behavioral upstream**: `https://github.com/decolua/9router` (the original TypeScript/Next.js gateway; `luqman-v1/9router-go` is its Go port)
+- **Local Clone Path**: `/Users/luqmannul.hakim/htdocs/9router` (only on the machine that has it; when absent, read the same files from GitHub)
 
 ### Parity Protocol
 1. **Always Inspect Local Upstream First**:
@@ -587,6 +609,44 @@ When tasked with syncing a feature, bugfix, or provider from upstream:
      `go run ./cmd/changelog-merge --tag <next> --dry-run` previews what the next
      release will contain without writing anything.
 
+8. **Pull upstream fixes into this fork (`git merge upstream/main`)**:
+   This fork tracks `luqman-v1/9router-go` as the `upstream` remote (§1.A). When
+   upstream ships a bug fix you did not write — the case that remote exists for —
+   **merge it**; do not re-port it by hand from `decolua/9router`, and do not
+   leave it to be discovered by a user.
+   ```bash
+   git switch main
+   git fetch upstream                          # tags included by the narrowed refspec
+   git log --oneline HEAD..upstream/main       # what you are about to take
+   git merge upstream/main                     # ordinary three-way merge
+   ```
+   `make upstream-sync` runs the same three steps in one go.
+   - **A clean merge is the expected outcome, not a lucky one.** `main` was
+     grafted onto real upstream history for exactly this reason: `git merge-base
+     main upstream/main` is a genuine upstream commit, so upstream's own fix is
+     applied as a three-way merge instead of a whole-tree diff. There is no
+     `--allow-unrelated-histories` here, and needing it would mean the graft was
+     lost.
+   - **Say what arrived before merging, verify after.** `git log HEAD..upstream/main`
+     names the fixes; then run §7.5 in full — `go test ./...`, `make build`,
+     `make vet-svelte`. On macOS, `internal/browserlogin`, `internal/daemon` and
+     `internal/proc` fail on tests that call `sysctl kern.proc.pathname.<pid>`
+     (current macOS answers `unknown oid`); that is an environment failure, not
+     merge damage — confirm on Linux/CI instead of "fixing" the merge.
+   - **A conflict means "take upstream, then re-apply the fork's delta."** Never
+     `git checkout --theirs` a file that carries fork work (you drop it), and
+     never `git checkout --ours` a file only upstream touched (you drop the fix
+     you came for). If a leftover is unclear, `git diff upstream/main -- <file>`
+     after the merge shows exactly what the fork still changes.
+   - **Upstream's `.changes/` fragments arrive with the merge.** They are
+     historical entries: leave them, do not renumber them, and never move them
+     into `CHANGELOG.md` (§7.6).
+   - **Rebase is the wrong tool.** `git pull --rebase` rewrites published history
+     and makes the next sync rediscover conflicts already resolved once; the
+     merge commit is the record of that resolution.
+   - **`git push upstream` is disabled** (`remote.upstream.pushurl=no_push`).
+     Contributing upstream is a PR from a fork, never a direct push.
+
 ---
 
 ## 8. Daily Commands Cheat-Sheet
@@ -660,6 +720,11 @@ make changelog-merge TAG=v1.9.11
 # Prove a PR does not touch CHANGELOG.md (prints nothing when clean)
 { rtk git diff --name-only HEAD; rtk git diff --name-only main...HEAD; \
   rtk git status --porcelain | cut -c4-; } | rtk grep -qx CHANGELOG.md
+
+# Upstream (luqman-v1/9router-go, fetch-only remote — §7.8). Merge, never rebase.
+git log --oneline HEAD..upstream/main   # what the next sync would bring
+make upstream-sync                      # fetch + print incoming + merge
+git diff upstream/main -- <file>        # what this fork still changes in a file
 
 # Git operations (always prefix with rtk)
 rtk git status

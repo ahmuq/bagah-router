@@ -42,7 +42,7 @@ AUTO_UPDATE ?= false
 # single-quoted form passed a quoted symbol name straight to the linker.
 LDFLAGS := -s -w -X "9router/proxy/internal/updater.CurrentVersion=$(VERSION)"
 
-.PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge
+.PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge upstream-sync
 
 ## web-build — build frontend static assets (Svelte/Vite) into web/dist
 #
@@ -248,6 +248,19 @@ docker:
 ## docker-build — build Docker image only
 docker-build:
 	docker build -t $(BINARY_NAME) .
+
+# upstream-sync — merge luqman-v1/9router-go main into this fork (§7.8)
+#
+# A merge, never a rebase: the merge commit records how a conflict was resolved,
+# and a rebase would make the next sync rediscover it. The `upstream` remote is
+# fetch-only (pushurl=no_push) and narrowed to main + tags, so this never drags
+# in upstream's agent/* scratch branches. Print what is about to arrive first,
+# then verify with `make test-short` and `make build`.
+## upstream-sync — fetch and merge upstream/main (luqman-v1/9router-go)
+upstream-sync:
+	git fetch --prune upstream
+	@git log --oneline HEAD..upstream/main | sed 's/^/  incoming: /'
+	git merge --no-edit upstream/main
 
 ## clean — remove build artifacts
 clean:
