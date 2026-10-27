@@ -50,7 +50,7 @@
     : ''} {klass}"
 >
   {#if title || action}
-    <div class="flex items-start justify-between gap-4 px-4 py-3 border-b border-border-subtle">
+    <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3 border-b border-border-subtle">
       <div class="flex items-center gap-2.5 min-w-0">
         {#if icon}
           <div
