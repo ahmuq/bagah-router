@@ -1828,6 +1828,23 @@ export const api = {
     ),
   getDatabaseStats: () => request<DatabaseStats>('/api/settings/database/stats'),
   /** Process-local runtime numbers for the Overview health tiles. */
+  /** Share links: enrollment URLs that hand a recipient one key. */
+  getShareLinks: () =>
+    request<{ links: Array<{ code: string; keyId: string; label: string; createdAt: string; expiresAt: string; status: string; url: string; keyName?: string; keyDisplay?: string }> }>('/api/share-links'),
+  createShareLink: (payload: { keyId: string; label?: string; expiresInHours?: number }) =>
+    request<{ status: string; code: string; url: string; expiresAt: string }>('/api/share-links', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  revokeShareLink: (code: string) =>
+    request<{ status: string; revoked: boolean }>(`/api/share-links/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+    }),
+  /** Public read for /share/<code>; no session required. */
+  getPublicShareLink: (code: string) =>
+    request<{ label: string; expiresAt: string; keyName: string; key: string; baseUrl: string }>(
+      `/api/share-links/public/${encodeURIComponent(code)}`
+    ),
   getSystemHealth: () =>
     request<{
       uptimeSeconds: number

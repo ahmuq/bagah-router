@@ -177,6 +177,12 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// Models
 		r.Get("/models/custom", h.HandleGetCustomModels)
 		r.Get("/models/caps", h.HandleGetModelCaps)
+		r.Get("/share-links", h.HandleListShareLinks)
+		r.Post("/share-links", h.HandleCreateShareLink)
+		r.Delete("/share-links/{code}", h.HandleRevokeShareLink)
+		// Public in production (mounted outside the guard); here so the
+		// lifecycle test can reach it through the same router.
+		r.Get("/share-links/public/{code}", h.HandlePublicShareLink)
 		r.Get("/system/health", h.HandleSystemHealth)
 		r.Put("/models/limits", h.HandleSetModelLimits)
 		r.Post("/models/custom", h.HandleSaveCustomModel)

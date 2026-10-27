@@ -18,6 +18,7 @@
   import OAuthCallbackView from './components/connections/OAuthCallbackView.svelte'
   import OverviewView from './components/OverviewView.svelte'
   import ModelLabView from './components/ModelLabView.svelte'
+  import ShareView from './components/ShareView.svelte'
   import EndpointView from './components/EndpointView.svelte'
   import LoginView from './components/LoginView.svelte'
   import MediaKindView from './components/media/MediaKindView.svelte'
@@ -47,6 +48,14 @@
   import { applyAnimationLevel } from './lib/displayPrefs'
   import { backgroundMedia, initBackground } from './lib/background.svelte'
   const bgMedia = $derived(backgroundMedia())
+
+  // A public enrollment link renders outside the shell and before any session
+  // read; it is the one page a recipient without a login must reach.
+  const shareCode = $derived.by(() => {
+    if (typeof window === 'undefined') return ''
+    const match = /^\/share\/([^/]+)\/?$/.exec(window.location.pathname)
+    return match ? decodeURIComponent(match[1]) : ''
+  })
 
   let activeTab = $state<ActiveTab>(
     typeof window !== 'undefined' ? pathToTab(window.location.pathname) : 'endpoint'
@@ -193,6 +202,7 @@
   onMount(() => {
     applyAnimationLevel()
     void initBackground()
+    if (shareCode) return
     const unsubscribeUnauthorized = onUnauthorized(() => {
       isAuthenticatedState = false
       requireLogin = true
@@ -311,7 +321,9 @@
   let systemVersion = $state('')
 </script>
 
-{#if isOAuthCallback}
+{#if shareCode}
+  <ShareView code={shareCode} />
+{:else if isOAuthCallback}
   <OAuthCallbackView />
 {:else if isAuthChecking}
   <div class="min-h-screen flex items-center justify-center bg-bg p-4">

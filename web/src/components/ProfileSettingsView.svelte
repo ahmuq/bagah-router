@@ -275,6 +275,64 @@
     }
   }
 
+  // Share links: enrollment URLs that hand a recipient one key. The list is
+  // loaded with the page because the card is information-first.
+  let shareLinks = $state<Array<{ code: string; label: string; expiresAt: string; status: string; url: string; keyName?: string; keyDisplay?: string }>>([])
+  let shareKeys = $state<Array<{ id: string; name: string | null; isActive: number; keyDisplay?: string }>>([])
+  let shareKeyId = $state('')
+  let shareLabel = $state('')
+  let shareHours = $state('168')
+  let shareError = $state('')
+  let shareBusy = $state(false)
+  let shareCopied = $state('')
+
+  async function loadShareLinks() {
+    try {
+      const [links, keys] = await Promise.all([api.getShareLinks(), api.getApiKeys()])
+      shareLinks = links.links ?? []
+      shareKeys = (keys ?? []).filter((key) => key.isActive !== 0)
+      if (!shareKeyId && shareKeys.length > 0) shareKeyId = shareKeys[0].id
+    } catch (err) {
+      shareError = err instanceof Error ? err.message : String(err)
+    }
+  }
+
+  async function createShareLink() {
+    if (!shareKeyId || shareBusy) return
+    shareBusy = true
+    shareError = ''
+    try {
+      const hours = Number(shareHours)
+      await api.createShareLink({
+        keyId: shareKeyId,
+        label: shareLabel.trim(),
+        expiresInHours: Number.isFinite(hours) ? hours : 168,
+      })
+      shareLabel = ''
+      await loadShareLinks()
+    } catch (err) {
+      shareError = err instanceof Error ? err.message : String(err)
+    } finally {
+      shareBusy = false
+    }
+  }
+
+  async function revokeShareLink(code: string) {
+    shareError = ''
+    try {
+      await api.revokeShareLink(code)
+      await loadShareLinks()
+    } catch (err) {
+      shareError = err instanceof Error ? err.message : String(err)
+    }
+  }
+
+  function copyShareUrl(url: string) {
+    void navigator.clipboard?.writeText(`${window.location.origin}${url}`)
+    shareCopied = url
+    setTimeout(() => (shareCopied = ''), 1500)
+  }
+
   async function handleBackgroundClear() {
     bgError = ''
     try {
@@ -412,6 +470,7 @@
     // until something asks for them. Without this the operator has to press a
     // button that is not on the page yet in order to see the page.
     loadDbStats()
+    void loadShareLinks()
   })
 
   /** Fills the suffix with the code-integrity rule. The prefix keeps whatever the operator wrote:
@@ -2040,6 +2099,109 @@
           </div>
         </div>
       </div>
+    </Card>
+
+    <!-- Share links: one enrollment URL per key, expiring and revocable. -->
+    <Card padding="md" class="space-y-4">
+      <div class="flex items-center justify-between pb-2 border-b border-border">
+        <div class="flex items-center gap-2">
+          <Icon name="link" size={16} class="text-brand-500" />
+          <h2 class="text-sm font-bold text-text-main">Share links</h2>
+        </div>
+        <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-surface-2 text-text-muted border border-border-subtle">
+          {shareLinks.length} link{shareLinks.length === 1 ? '' : 's'}
+        </span>
+      </div>
+
+      <p class="text-[11px] text-text-muted leading-relaxed">
+        A share link is an enrollment: whoever opens it receives the selected key and this
+        gateway's base URL. Links expire (7 days by default, 30 at most) and can be revoked here.
+        Treat a link like the key itself — anyone holding it can use the key until it expires.
+      </p>
+
+      <div class="flex flex-wrap items-end gap-2">
+        <label class="flex min-w-[180px] flex-1 flex-col gap-1">
+          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Key</span>
+          <select
+            bind:value={shareKeyId}
+            class="h-8 w-full cursor-pointer rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
+            aria-label="Key to share"
+          >
+            {#if shareKeys.length === 0}
+              <option value="">No active keys</option>
+            {/if}
+            {#each shareKeys as key (key.id)}
+              <option value={key.id}>{key.name || key.keyDisplay || key.id}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="flex w-[180px] flex-col gap-1">
+          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Label (optional)</span>
+          <input
+            type="text"
+            bind:value={shareLabel}
+            placeholder="e.g. Alice's laptop"
+            class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
+          />
+        </label>
+        <label class="flex w-[120px] flex-col gap-1">
+          <span class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Expires</span>
+          <select
+            bind:value={shareHours}
+            class="h-8 w-full cursor-pointer rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
+            aria-label="Link lifetime"
+          >
+            <option value="24">24 hours</option>
+            <option value="168">7 days</option>
+            <option value="720">30 days</option>
+          </select>
+        </label>
+        <Button variant="primary" size="sm" onclick={createShareLink} loading={shareBusy} disabled={!shareKeyId}>
+          Create link
+        </Button>
+      </div>
+
+      {#if shareError}
+        <p class="text-[11px] text-danger" role="alert">{shareError}</p>
+      {/if}
+
+      {#if shareLinks.length === 0}
+        <p class="py-4 text-center text-[12px] text-text-muted">No share links yet.</p>
+      {:else}
+        <div class="flex flex-col gap-1.5">
+          {#each shareLinks as link (link.code)}
+            <div class="flex flex-wrap items-center gap-2 rounded-[9px] border border-border-subtle bg-surface-2 px-3 py-2">
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-[12px] font-semibold text-text-main">{link.label || 'Unlabelled link'}</span>
+                <span class="block truncate font-code text-[10px] text-text-subtle">
+                  {link.keyName || link.keyDisplay || 'key'} · expires {link.expiresAt ? new Date(link.expiresAt).toLocaleDateString() : 'never'}
+                </span>
+              </span>
+              <span class="shrink-0 rounded-[5px] px-1.5 py-0.5 text-[10px] font-semibold {link.status === 'active'
+                ? 'bg-success/15 text-success'
+                : 'bg-danger/15 text-danger'}">{link.status}</span>
+              <button
+                type="button"
+                onclick={() => copyShareUrl(link.url)}
+                class="topbar-icon-button"
+                aria-label="Copy share URL"
+                title="Copy share URL"
+              >
+                <Icon name={shareCopied === link.url ? 'check' : 'content_copy'} size={15} />
+              </button>
+              {#if link.status === 'active'}
+                <button
+                  type="button"
+                  onclick={() => revokeShareLink(link.code)}
+                  class="cursor-pointer rounded-[7px] border border-danger/30 px-2 py-1 text-[10px] font-semibold text-danger transition-colors hover:bg-danger/10"
+                >
+                  Revoke
+                </button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
     </Card>
 
     <!-- Save reminder: an operator who flipped a switch must not walk away

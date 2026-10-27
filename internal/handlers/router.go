@@ -326,6 +326,9 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Post("/api/vault/rotate", dashH.HandleRotateVault)
 	r.Get("/api/models/custom", dashH.HandleGetCustomModels)
 	r.Get("/api/models/caps", dashH.HandleGetModelCaps)
+	r.Get("/api/share-links", dashH.HandleListShareLinks)
+	r.Post("/api/share-links", dashH.HandleCreateShareLink)
+	r.Delete("/api/share-links/{code}", dashH.HandleRevokeShareLink)
 	r.Get("/api/system/health", dashH.HandleSystemHealth)
 	r.Put("/api/models/limits", dashH.HandleSetModelLimits)
 	r.Post("/api/models/custom", dashH.HandleSaveCustomModel)
@@ -501,6 +504,15 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	r.Get("/callback", oauthH.HandleCallbackPage)
 	r.Get("/", webH.ServeHTTP)
 	r.Get("/login", webH.ServeHTTP)
+	// Public enrollment link: the recipient has no session, so the page and the
+	// endpoint that answers it sit outside the dashboard guard. The link itself
+	// carries the authorization (256-bit code + expiry + revocation).
+	r.Get("/share", webH.ServeHTTP)
+	r.Get("/share/*", webH.ServeHTTP)
+	// One handler instance for the public read; the dashboard group below builds
+	// its own, and this route must be mounted before that group's auth guard.
+	shareH := dashboard.NewDashboardHandler(repo)
+	r.Get("/api/share-links/public/{code}", shareH.HandlePublicShareLink)
 	// Dashboard pages require the login session when requireLogin is on; the
 	// guard redirects browsers to /login (upstream dashboardGuard).
 	r.Group(func(r chi.Router) {
