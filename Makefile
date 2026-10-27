@@ -42,6 +42,14 @@ AUTO_UPDATE ?= false
 # single-quoted form passed a quoted symbol name straight to the linker.
 LDFLAGS := -s -w -X "9router/proxy/internal/updater.CurrentVersion=$(VERSION)"
 
+# The profile is passed explicitly instead of relying on Go's -pgo=auto. Auto
+# mode is silent when it does not apply: a renamed profile, a stale cache or a
+# build flag that turns it off leaves a slower binary with no warning, and CI
+# asserts the metadata is there. An absent profile (a source tarball) falls back
+# to a normal build.
+PGO_PROFILE := $(wildcard cmd/9router-go/default.pgo)
+PGO_FLAG := $(if $(PGO_PROFILE),-pgo=$(PGO_PROFILE),)
+
 .PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross mitm-enable mitm-disable mitm-status docker docker-build clean help web-build web-dev changelog-merge upstream-sync
 
 ## web-build — build frontend static assets (Svelte/Vite) into web/dist
@@ -62,8 +70,8 @@ web-build:
 
 ## build — compile binary with version embedding
 build: web-build
-	go build -ldflags="$(LDFLAGS)" -o $(BINARY_NAME) ./cmd/9router-go/
-	go build -ldflags="$(LDFLAGS)" -o opencode-go$(BINARY_SUFFIX) ./cmd/9router-go/
+	go build $(PGO_FLAG) -ldflags="$(LDFLAGS)" -o $(BINARY_NAME) ./cmd/9router-go/
+	go build $(PGO_FLAG) -ldflags="$(LDFLAGS)" -o opencode-go$(BINARY_SUFFIX) ./cmd/9router-go/
 
 # `PORT=20130 ./9router-go` is POSIX env-assignment prefix syntax. cmd.exe does
 # not parse it: it tried to execute a program literally named "PORT" and failed
@@ -228,7 +236,7 @@ cross: web-build
 	@cat SHA256SUMS.txt
 .PHONY: cross-one $(CROSS_BUILD_TARGETS)
 cross-one:
-	go build -ldflags="$(LDFLAGS)" -o $(OUT) ./cmd/9router-go/
+	go build $(PGO_FLAG) -ldflags="$(LDFLAGS)" -o $(OUT) ./cmd/9router-go/
 ## mitm-enable — start MITM proxy
 mitm-enable: build
 	$(BINARY) mitm enable

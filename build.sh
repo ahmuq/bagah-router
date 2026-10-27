@@ -25,6 +25,6 @@ fi
 
 VERSION="$(cat VERSION)"
 echo "==> building 9router-go ${VERSION}"
-go build -ldflags="-s -w -X 9router/proxy/internal/updater.CurrentVersion=${VERSION}" \
+go build -pgo=cmd/9router-go/default.pgo -ldflags="-s -w -X 9router/proxy/internal/updater.CurrentVersion=${VERSION}" \
   -o ./9router-go ./cmd/9router-go/
 echo "==> ./9router-go"

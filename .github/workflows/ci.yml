@@ -277,7 +277,7 @@ jobs:
       # the build would fail — it would just quietly get slower, so the flag is
       # asserted here instead of trusted.
       - name: Build
-        run: go build -ldflags="-s -w" -o /tmp/9router-go ./cmd/9router-go/
+        run: go build -pgo=cmd/9router-go/default.pgo -ldflags="-s -w" -o /tmp/9router-go ./cmd/9router-go/
 
       - name: Assert PGO is applied
         run: |
@@ -297,7 +297,7 @@ jobs:
       # dropped the confirm() on delete and regenerate, and every gate stayed
       # green. This job drives the real binary in a real browser.
       - name: Build binary for E2E
-        run: go build -o 9router-go ./cmd/9router-go/
+        run: go build -pgo=cmd/9router-go/default.pgo -o 9router-go ./cmd/9router-go/
 
       - name: Install Chromium
         working-directory: web

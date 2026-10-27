@@ -176,14 +176,21 @@ export async function openRowMenu(page: Page, keyName: string): Promise<void> {
 }
 
 /**
- * Opens the Usage trend panel on the Overview section and waits for its chart.
+ * Waits for the Usage trend chart, opening the panel only if it is collapsed.
  *
- * The panel starts collapsed — a chevron row at the bottom of the page, the
- * way upstream draws it — so the chart, its keyboard stops and its data table
- * are not in the DOM at all until the disclosure is opened. Every assertion
- * about them has to open it first, the way a reader reaches it.
+ * The chart is the page's primary visual and starts expanded, so the old
+ * assumption — a chevron row that must be pressed first — is gone. The toggle
+ * still exists (a reader can fold the chart away), so this keeps working if a
+ * stored view or a future default collapses it again.
  */
 export async function openUsageTrend(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Toggle Usage trend' }).click()
-  await page.getByRole('img', { name: 'Usage trend chart' }).waitFor()
+  // Read aria-expanded rather than "is the chart visible yet": while the chart
+  // data is in flight the panel is open but the chart is not mounted, and a
+  // visibility check would press the toggle and close it.
+  const toggle = page.getByRole('button', { name: /Toggle (Traffic|Usage trend)/ })
+  if ((await toggle.count()) > 0) {
+    const expanded = await toggle.first().getAttribute('aria-expanded')
+    if (expanded === 'false') await toggle.first().click()
+  }
+  await page.getByRole('img', { name: 'Usage trend chart' }).waitFor({ timeout: 15_000 })
 }
