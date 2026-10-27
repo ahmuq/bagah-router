@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { fmtTokens, isCompactUnitsEnabled, setCompactUnits } from './compactNumber'
+import { fmtModelTokens, fmtTokens, isCompactUnitsEnabled, setCompactUnits } from './compactNumber'
 
 // Bun has no DOM storage; compactNumber guards on `typeof localStorage`, so a
 // stub is installed per test and the previous descriptor is restored after
@@ -76,5 +76,28 @@ describe('fmtTokens', () => {
     setCompactUnits(true)
     expect(fmtTokens(150_000_000, 'zh')).toBe('1.5亿')
     expect(fmtTokens(25_000, 'zh')).toBe('2.5万')
+  })
+})
+
+describe('fmtModelTokens', () => {
+  it('quotes a declared ceiling the way the catalog does', () => {
+    expect(fmtModelTokens(1_000_000)).toBe('1.0M')
+    expect(fmtModelTokens(1_048_576)).toBe('1.0M')
+    expect(fmtModelTokens(131_072)).toBe('131k')
+    expect(fmtModelTokens(8_192)).toBe('8k')
+    expect(fmtModelTokens(512)).toBe('512')
+  })
+
+  it('does not follow the usage-abbreviation switch', () => {
+    // A declared limit is a spec, not a measurement: turning compact units off
+    // must not turn "128k ctx" into "128,000 ctx" and widen every row.
+    setCompactUnits(false)
+    expect(fmtModelTokens(128_000)).toBe('128k')
+  })
+
+  it('reports an undeclared limit as an em dash', () => {
+    expect(fmtModelTokens(0)).toBe('—')
+    expect(fmtModelTokens(undefined)).toBe('—')
+    expect(fmtModelTokens(null)).toBe('—')
   })
 })

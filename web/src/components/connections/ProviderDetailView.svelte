@@ -29,6 +29,7 @@
   } from '../../lib/oauth-handoff'
   import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
   import { copyToClipboard } from '../../lib/clipboard'
+  import { fmtModelTokens } from '../../lib/compactNumber'
   import { parseModelIds } from '../../lib/bulk-models'
   import {
     importCustomModelsBestEffort,
@@ -4577,6 +4578,23 @@
                         Jailbreak — Uncensored / unrestricted
                       </div>
                     </div>
+                  {/if}
+                </span>
+                <!-- Context window and output ceiling: the two numbers a model
+                     is chosen on, so they sit on the row instead of behind a
+                     click. `n/a` means this catalog declares no limit — the
+                     gateway still enforces whatever the upstream reports. -->
+                <span class="shrink-0 whitespace-nowrap font-code text-[10px] tabular-nums text-text-subtle">
+                  {#if rowCaps?.contextWindow}
+                    <span title="Context window — maximum input tokens the model accepts">{fmtModelTokens(rowCaps.contextWindow)} ctx</span>
+                  {:else}
+                    <span class="text-text-subtle/70" title="No context window declared for this model">n/a ctx</span>
+                  {/if}
+                  <span class="px-0.5 text-text-subtle/50">·</span>
+                  {#if rowCaps?.maxOutput}
+                    <span title="Max output — maximum completion tokens">{fmtModelTokens(rowCaps.maxOutput)} out</span>
+                  {:else}
+                    <span class="text-text-subtle/70" title="No output limit declared for this model">n/a out</span>
                   {/if}
                 </span>
               </span>

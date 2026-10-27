@@ -45,3 +45,17 @@ export function fmtTokens(n?: number, locale = 'en', force = false): string {
   if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
   return v.toLocaleString();
 }
+
+/**
+ * A model's declared token limit, spelled the way a catalog quotes it:
+ * `1.0M`, `128k`, `8192`. Deliberately not `fmtTokens`: that one is for usage
+ * figures, where `128.0K` is a measurement and the decimal is information; a
+ * declared ceiling is a round number, and the `.0` only makes the row wider.
+ * The unit follows the reference dashboard (lowercase k, uppercase M).
+ */
+export function fmtModelTokens(value?: number | null): string {
+  if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) return '—';
+  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
+  if (value >= 1e3) return `${Math.round(value / 1e3)}k`;
+  return String(value);
+}
