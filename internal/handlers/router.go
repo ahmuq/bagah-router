@@ -224,6 +224,28 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// Compression Analytics
 	r.Get("/api/analytics/compression", dashH.HandleGetCompressionAnalytics)
 
+	// Jailbreak: agent prompt presets + per-model binding. Registered here and in
+	// dashboard.RegisterRoutes (a tests-only table); a route added there alone
+	// 404s on the real server — the same trap as the per-node limits pair.
+	r.Get("/api/jailbreak", dashH.HandleGetJailbreak)
+	r.Put("/api/jailbreak", dashH.HandlePutJailbreak)
+	r.Get("/api/jailbreak/presets", dashH.HandleListJailbreakPresets)
+	r.Put("/api/jailbreak/presets", dashH.HandlePutJailbreakPreset)
+	r.Delete("/api/jailbreak/presets/{id}", dashH.HandleDeleteJailbreakPreset)
+	r.Post("/api/jailbreak/presets/{id}/duplicate", dashH.HandleDuplicateJailbreakPreset)
+	r.Get("/api/jailbreak/models", dashH.HandleListJailbreakModels)
+	r.Get("/api/jailbreak/models/catalog", dashH.HandleJailbreakModelCatalog)
+	r.Put("/api/jailbreak/models", dashH.HandleSetJailbreakModel)
+	r.Delete("/api/jailbreak/models", dashH.HandleDeleteJailbreakModel)
+	r.Get("/api/jailbreak/excludes", dashH.HandleGetJailbreakExcludes)
+	r.Put("/api/jailbreak/excludes", dashH.HandlePutJailbreakExcludes)
+	r.Post("/api/jailbreak/import", dashH.HandleImportJailbreak)
+	r.Post("/api/jailbreak/resolve", dashH.HandleExplainJailbreak)
+	r.Get("/api/jailbreak/usage", dashH.HandleJailbreakUsage)
+	r.Post("/api/jailbreak/preview", dashH.HandlePreviewJailbreak)
+	r.Put("/api/jailbreak/presets/order", dashH.HandleReorderJailbreakPresets)
+	r.Post("/api/jailbreak/presets/upload", dashH.HandleUploadJailbreakPreset)
+
 	r.Get("/api/provider-nodes", dashH.HandleGetProviderNodes)
 	r.Post("/api/provider-nodes", dashH.HandleCreateProviderNode)
 	r.Put("/api/provider-nodes/{id}", dashH.HandleUpdateProviderNode)
@@ -314,6 +336,9 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/media-providers/tts/deepgram/voices", mediaH.HandleAudioVoices)
 	r.Get("/api/media-providers/tts/elevenlabs/voices", mediaH.HandleAudioVoices)
 	r.Put("/api/models/disabled/{provider}", dashH.HandleSaveDisabledModels)
+	r.Post("/api/models/auto-disable", dashH.HandleAutoDisableModels)
+	r.Get("/api/models/health", dashH.HandleGetModelHealth)
+	r.Put("/api/models/health", dashH.HandleSaveModelHealth)
 	r.Get("/api/models/alias", dashH.HandleGetModelAliases)
 	r.Get("/api/models/deprecations", dashH.HandleGetModelDeprecations)
 	r.Post("/api/models/sync", dashH.HandleSyncProviderModels)
@@ -334,6 +359,9 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Post("/api/settings/database/prune-usage", dashH.HandlePruneUsageHistory)
 	r.Post("/api/settings/database/vacuum", dashH.HandleVacuumDatabase)
 	r.Post("/api/settings/proxy-test", dashH.HandleProxyTest)
+	// White-label logo upload: the file lands under DATA_DIR/uploads and
+	// appLogoUrl is rewritten to the path this gateway serves it from.
+	r.Post("/api/settings/logo", dashH.HandleUploadLogo)
 
 	// Currency rates (profile page): reads live USD rates for the catalog codes
 	// and stores the subset the display uses.
@@ -507,6 +535,13 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	if versionH != nil {
 		dashH.SemanticCache = versionH.SemanticCache
 	}
+	// Operator-supplied dashboard assets (the white-label logo). Behind the
+	// same page gate as /dashboard/*, so an install that requires a login does
+	// not serve its branding to an anonymous caller.
+	r.Group(func(r chi.Router) {
+		r.Use(middleware.RequireDashboardPage(repo))
+		r.Get("/uploads/*", dashH.HandleServeUploads)
+	})
 	r.Get("/api/auth/status", dashH.HandleAuthStatus)
 	r.Post("/api/auth/login", dashH.HandleAuthLogin)
 	r.Post("/api/auth/logout", dashH.HandleAuthLogout)
