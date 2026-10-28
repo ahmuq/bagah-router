@@ -87,6 +87,11 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	ctx = h.beginCapture(ctx, body)
 	// The resolve clock: request arrival (from the logger) to first dispatch.
 	ctx = withDispatchClock(ctx)
+	// The caller's agent travels with the request so the usage row can show it
+	// under the API key. This entry handler builds from r.Context() directly,
+	// so it needs its own wire — the messages/responses handlers set the same
+	// value on their own contexts.
+	ctx = handlerutil.WithClientUserAgent(ctx, r.UserAgent())
 	// Provider-scope limit state travels with the request: what one attempt
 	// learns (this provider is full) must steer the next one, and must not
 	// outlive the request (docs/provider-limits-plan.md D7).
