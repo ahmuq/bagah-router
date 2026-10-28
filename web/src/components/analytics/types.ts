@@ -95,6 +95,8 @@ export interface RequestDetailItem {
   /** Capture bitmask carried by the list (1 request, 2 provider request,
    * 4 provider response, 8 client response) — the stage icons' source. */
   payloadStages?: number
+  /** Caller User-Agent as recorded with the row — the client label under the key. */
+  clientUserAgent?: string
   /** Payload capture summary: state, kept stage bitmask, expiry and signals. */
   payload?: {
     state?: string

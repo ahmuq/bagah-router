@@ -637,6 +637,9 @@ type detailListItem struct {
 	ReportedModel string `json:"reportedModel,omitempty"`
 	// PayloadStages is the capture bitmask the four stage icons render.
 	PayloadStages int64 `json:"payloadStages,omitempty"`
+	// ClientUserAgent is the caller's User-Agent; the API Key cell renders it
+	// as the client label under the key, matching the reference row.
+	ClientUserAgent string `json:"clientUserAgent,omitempty"`
 }
 
 // HandleRequestDetails returns paged request detail objects for the Details tab.
@@ -762,6 +765,7 @@ func newDetailListItem(row db.RequestDetailListRow) detailListItem {
 		ReasoningEffort: row.ReasoningEffort,
 		ReportedModel:   row.ReportedModel,
 		PayloadStages:   row.PayloadStages,
+		ClientUserAgent: row.ClientUserAgent,
 	}
 }
 

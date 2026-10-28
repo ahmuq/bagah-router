@@ -3,6 +3,7 @@ package dashboard
 import (
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/providers"
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -763,6 +764,41 @@ func TestShareLinks_HandoffModelsRestrictTheKey(t *testing.T) {
 		allowed, err := repo.GetAllowedModels("h-key")
 		if err != nil || len(allowed) != 1 {
 			t.Fatalf("key allowlist = %v (%v), want it untouched", allowed, err)
+		}
+	})
+}
+
+// TestShareModelInfoUsesDeclaredLimits pins the share card's numbers: the
+// capability chain keys operator declarations by provider, and shareModelInfo
+// used to pass "" — so a custom model declared 1M/384k rendered the catalog's
+// 124k output on the public page.
+func TestShareModelInfoUsesDeclaredLimits(t *testing.T) {
+	repo := setupTestRepoForCaps(t)
+	h := NewDashboardHandler(repo)
+
+	const provider = "sharecaps-test-provider"
+	const model = provider + "/DeepSeek-V4.1-Flash-1017"
+	providers.SetModelLimitsOverride(provider, model, 1_000_000, 384_000)
+
+	info := h.shareModelInfo([]string{model})[model]
+	if info == nil {
+		t.Fatalf("modelInfo missing for %s", model)
+	}
+	if info["contextLength"] != int64(1_000_000) {
+		t.Errorf("contextLength = %v, want the declared 1000000", info["contextLength"])
+	}
+	if info["maxOutputTokens"] != int64(384_000) {
+		t.Errorf("maxOutputTokens = %v, want the declared 384000 (not a catalog fallback)", info["maxOutputTokens"])
+	}
+
+	t.Run("alias resolves to the declared target limits", func(t *testing.T) {
+		value, _ := json.Marshal(model)
+		if err := repo.SetKV("modelAliases", "bansos/DeepSeek-V4.1-Flash-1017", string(value)); err != nil {
+			t.Fatalf("set alias: %v", err)
+		}
+		info := h.shareModelInfo([]string{"bansos/DeepSeek-V4.1-Flash-1017"})["bansos/DeepSeek-V4.1-Flash-1017"]
+		if info == nil || info["maxOutputTokens"] != int64(384_000) {
+			t.Fatalf("aliased modelInfo = %+v, want the target's declared limits", info)
 		}
 	})
 }

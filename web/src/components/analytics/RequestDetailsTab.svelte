@@ -198,6 +198,18 @@
 
   /** Whether the row's payload stages bitset (new `payload.stages`, falling
    * back to the legacy `capture` bits) kept the given stage. */
+  /** Short client label from a UA string: the product token when it is one the
+   * gateway knows, else the leading word, else empty. */
+  function agentLabel(ua: string | undefined): string {
+    if (!ua) return ''
+    const lower = ua.toLowerCase()
+    for (const known of ['codex', 'claude', 'opencode', 'kilo', 'cursor', 'droid', 'gemini', 'goose', 'cline', 'windsurf', 'roo', 'probe']) {
+      if (lower.includes(known)) return known
+    }
+    const first = ua.split(/[/ ]/)[0]?.trim() ?? ''
+    return first.length > 18 ? first.slice(0, 18) : first
+  }
+
   function hasStage(item: RequestDetailItem, bit: number): boolean {
     // The list carries the capture bitmask the writer recorded. The legacy
     // `capture` field used different meanings (1 request, 2 response, 4
@@ -634,8 +646,11 @@
                     <Icon name="person" size={9} class="shrink-0" />
                     {resolveAccount(item).name}
                   </span>
-                  <span class="truncate font-mono text-[9px] text-text-subtle" title={item.clientIp || ''}>
-                    {maskIpAddress(item.clientIp)}
+                  <span class="flex items-center gap-1 truncate font-mono text-[9px] text-text-subtle">
+                    <span title={item.clientIp || ''}>{maskIpAddress(item.clientIp)}</span>
+                    {#if item.clientUserAgent}
+                      <span class="truncate text-text-subtle" title={item.clientUserAgent}>· {agentLabel(item.clientUserAgent)}</span>
+                    {/if}
                   </span>
                 </div>
               </td>
@@ -1024,6 +1039,9 @@
               </p>
               <p class="truncate font-code text-[9px] text-text-muted" title={selectedDetail.clientKey || ''}>
                 {selectedDetail.clientKey || 'no client key'}
+              </p>
+              <p class="truncate font-code text-[9px] text-text-subtle" title={selectedDetail.clientUserAgent || ''}>
+                {agentLabel(selectedDetail.clientUserAgent) || 'agent unknown'}
               </p>
               <p class="truncate font-sans text-[9px] text-text-subtle">
                 {surfaceFamily(selectedDetail.protocol)} · {selectedDetail.stream ? 'streaming' : 'non-streaming'}
