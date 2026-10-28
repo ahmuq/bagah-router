@@ -1,6 +1,9 @@
 package dashboard
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestNormalizeAppName(t *testing.T) {
 	tests := []struct {
@@ -125,5 +128,33 @@ func TestSanitizeWhitelabelKeepsUsableStoredValues(t *testing.T) {
 	}
 	if settings[appLogoUrlSettingKey] != "/logo.png" {
 		t.Errorf("appLogoUrl = %v, want %q", settings[appLogoUrlSettingKey], "/logo.png")
+	}
+}
+
+// TestNormalizeBrowserTitle pins the tab-title field: a plain trimmed string
+// within the tab-sized cap, and anything a browser chrome cannot render (long
+// strings, control characters, non-strings) rejected so the setting falls back
+// to the default instead of shipping an unreadable title.
+func TestNormalizeBrowserTitle(t *testing.T) {
+	tests := []struct {
+		name  string
+		in    any
+		want  string
+		valid bool
+	}{
+		{"plain", "Bansos Gateway", "Bansos Gateway", true},
+		{"trimmed", "  Bansos  ", "Bansos", true},
+		{"empty", "   ", "", true},
+		{"non-string", 42, "", false},
+		{"control chars", "bad\x00title", "", false},
+		{"too long", strings.Repeat("x", maxBrowserTitleRunes+1), "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, valid := normalizeBrowserTitle(tt.in)
+			if valid != tt.valid || got != tt.want {
+				t.Fatalf("normalizeBrowserTitle(%v) = (%q, %v), want (%q, %v)", tt.in, got, valid, tt.want, tt.valid)
+			}
+		})
 	}
 }

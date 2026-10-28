@@ -105,6 +105,7 @@
   let systemPromptSuffix = $state('')
   let appName = $state('')
   let appLogoUrl = $state('')
+  let browserTitle = $state('')
   let isUploadingLogo = $state(false)
   let logoUploadError = $state('')
   let logoFileInput = $state<HTMLInputElement | null>(null)
@@ -358,6 +359,7 @@
         if (typeof s.systemPromptSuffix === 'string') systemPromptSuffix = s.systemPromptSuffix
         if (typeof s.appName === 'string') appName = s.appName
         if (typeof s.appLogoUrl === 'string') appLogoUrl = s.appLogoUrl
+        if (typeof s.browserTitle === 'string') browserTitle = s.browserTitle
 
         if (s.authMode === 'oidc' || s.authMode === 'saml') authMode = s.authMode
         if (s.oidcIssuerUrl) oidcIssuerUrl = String(s.oidcIssuerUrl)
@@ -564,6 +566,7 @@
         systemPromptSuffix,
         appName: appName.trim(),
         appLogoUrl: appLogoUrl.trim(),
+        browserTitle: browserTitle.trim(),
         authMode,
         oidcIssuerUrl,
         oidcClientId,
@@ -1405,11 +1408,17 @@
         <h2 class="text-sm font-bold text-text-main">White-label branding</h2>
       </div>
       <p class="text-xs text-text-muted">
-        Customize the name and logo shown in the dashboard sidebar. Leave blank to use the 9router-go defaults.
+        Customize the name and logo shown in the dashboard sidebar, the browser tab, and the PWA
+        manifest. Leave blank to use the 9router-go defaults.
       </p>
       <label class="block space-y-1">
         <span class="text-xs font-medium text-text-main">Application name</span>
         <Input bind:value={appName} placeholder="9router-go" />
+      </label>
+      <label class="block space-y-1">
+        <span class="text-xs font-medium text-text-main">Browser tab title</span>
+        <Input bind:value={browserTitle} placeholder="Leave blank: &quot;<name> - High-Throughput AI Gateway&quot;" />
+        <span class="text-[11px] text-text-subtle">Shown in the browser tab and installed app name. The logo below also becomes the tab icon.</span>
       </label>
       <label class="block space-y-1">
         <span class="text-xs font-medium text-text-main">Logo URL</span>
