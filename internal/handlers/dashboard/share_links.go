@@ -1147,7 +1147,16 @@ func (h *DashboardHandler) shareModelInfo(models []string) map[string]map[string
 			}
 			target = resolved
 		}
-		detail := providers.GetCapabilitiesDetailForModel("", target)
+		// The provider segment is what the capability chain keys every
+		// operator declaration on: custom-model rows, provider token limits
+		// and the dashboard's model-limits overrides all require it. Passing
+		// "" fell through to the catalog, so a hand-declared 384k output
+		// rendered as the catalog's 124k on the share page.
+		provider := ""
+		if i := strings.Index(target, "/"); i > 0 {
+			provider = target[:i]
+		}
+		detail := providers.GetCapabilitiesDetailForModel(provider, target)
 		capsInput := make([]string, 0, 2)
 		if detail.Vision {
 			capsInput = append(capsInput, "image")

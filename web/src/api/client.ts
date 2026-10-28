@@ -329,6 +329,8 @@ export interface ProviderStrategyConfig {
 export interface Settings {
   appName?: string
   appLogoUrl?: string
+  /** Overrides the browser tab title. Empty = the project default. */
+  browserTitle?: string
   requireApiKey?: boolean
   tunnelDashboardAccess?: boolean
   /** Usage-drawer payload capture: mode switch, combined body budget, TTL. */

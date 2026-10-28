@@ -143,3 +143,37 @@ func TestGetRequestDetailsPagedFiltersByHTTPCode(t *testing.T) {
 		}
 	})
 }
+
+// TestRequestDetailListCarriesClientUserAgent pins the row's client label: the
+// API Key cell shows the caller's agent under the key, sourced from the stored
+// detail payload.
+func TestRequestDetailListCarriesClientUserAgent(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+	if _, err := database.Exec(`CREATE TABLE requestDetails (
+		id TEXT PRIMARY KEY,
+		timestamp TEXT NOT NULL,
+		provider TEXT,
+		model TEXT,
+		connectionId TEXT,
+		status TEXT,
+		data TEXT
+	);`); err != nil {
+		t.Fatalf("create requestDetails: %v", err)
+	}
+	if _, err := database.Exec(`INSERT INTO requestDetails (id, timestamp, provider, model, status, data) VALUES
+		('r-agent', '2026-03-06T00:00:00Z', 'openai', 'm', 'success', '{"clientUserAgent":"codex-cli/1.2.3","clientIp":"203.0.113.7"}')`); err != nil {
+		t.Fatalf("seed requestDetails: %v", err)
+	}
+	rows, total, err := repo.GetRequestDetailsPaged(context.Background(), 10, 0, "", "", "", "")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if total != 1 || len(rows) != 1 {
+		t.Fatalf("rows = %d (total %d)", len(rows), total)
+	}
+	if rows[0].ClientUserAgent != "codex-cli/1.2.3" {
+		t.Fatalf("clientUserAgent = %q, want the stored UA", rows[0].ClientUserAgent)
+	}
+}

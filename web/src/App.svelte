@@ -67,6 +67,65 @@
   let combos = $state<Combo[]>([])
   let apiKeys = $state<APIKey[]>([])
   let settings = $state<Settings>({})
+
+  // Branding applies to the browser chrome, not just the sidebar: the static
+  // index.html title and favicon were unreachable from Settings, so changing
+  // the app name left the tab reading "9router-go - High-Throughput AI Gateway".
+  // The favicon links and manifest remember their built-in values in data
+  // attributes so clearing the fields restores the defaults.
+  $effect(() => {
+    if (typeof document === 'undefined') return
+    const name = (settings.appName || '').trim()
+    const logo = (settings.appLogoUrl || '').trim()
+    const customTitle = (settings.browserTitle || '').trim()
+    const title = customTitle || (name ? `${name} - High-Throughput AI Gateway` : '9router-go - High-Throughput AI Gateway')
+    document.title = title
+    const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]')
+    if (appleTitle) appleTitle.setAttribute('content', name || '9router-go')
+
+    document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"], link[rel="apple-touch-icon"]').forEach((link) => {
+      if (!link.dataset.defaultHref) {
+        link.dataset.defaultHref = link.href
+        link.dataset.defaultType = link.getAttribute('type') || ''
+      }
+      if (logo) {
+        link.href = logo
+        // A logo may be PNG or SVG; a stale type attribute would make the
+        // browser skip it.
+        link.removeAttribute('type')
+      } else {
+        if (link.dataset.defaultHref) link.href = link.dataset.defaultHref
+        if (link.dataset.defaultType) link.setAttribute('type', link.dataset.defaultType)
+      }
+    })
+
+    const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]')
+    if (!manifestLink) return
+    if (!manifestLink.dataset.defaultHref) manifestLink.dataset.defaultHref = manifestLink.href
+    if (!name && !logo && !customTitle) {
+      if (manifestLink.dataset.defaultHref) manifestLink.href = manifestLink.dataset.defaultHref
+      return
+    }
+    const manifest = {
+      name: title,
+      short_name: name || '9router-go',
+      start_url: '/',
+      display: 'standalone',
+      background_color: '#0b0e13',
+      theme_color: '#0b0e13',
+      icons: logo
+        ? [{ src: logo, sizes: 'any', type: logo.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : logo.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/png' }]
+        : [
+            { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+            { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          ],
+    }
+    const blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' })
+    if (manifestLink.dataset.blobUrl) URL.revokeObjectURL(manifestLink.dataset.blobUrl)
+    const url = URL.createObjectURL(blob)
+    manifestLink.dataset.blobUrl = url
+    manifestLink.href = url
+  })
   // True once the boot fetch has resolved, so the visibility guard can tell
   // "this deployment stores no hide list" from "the list has not arrived yet".
   let settingsLoaded = $state(false)

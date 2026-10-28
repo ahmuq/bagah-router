@@ -12,12 +12,17 @@ import (
 const (
 	appNameSettingKey    = "appName"
 	appLogoUrlSettingKey = "appLogoUrl"
+	// browserTitleSettingKey overrides the browser tab title outright. The
+	// static index.html title ("9router-go - High-Throughput AI Gateway") is
+	// part of the brand an operator re-skins, and there was no field for it.
+	browserTitleSettingKey = "browserTitle"
 )
 
 // maxAppNameRunes caps the stored product name. The sidebar renders it inside a
 // fixed-width brand block next to a 36px logo tile, so a longer string would
 // either wrap the header or push the version line out of the aside.
 const maxAppNameRunes = 60
+const maxBrowserTitleRunes = 120
 
 // maxAppLogoURLLen caps the stored logo URL. A logo is a URL, not an asset:
 // the sidebar points an <img> at it, so the value has to stay short enough to
@@ -121,4 +126,32 @@ func sanitizeWhitelabel(settings map[string]any) {
 			settings[appLogoUrlSettingKey] = logo
 		}
 	}
+	if value, ok := settings[browserTitleSettingKey]; ok {
+		title, valid := normalizeBrowserTitle(value)
+		if !valid || title == "" {
+			delete(settings, browserTitleSettingKey)
+		} else {
+			settings[browserTitleSettingKey] = title
+		}
+	}
+}
+
+// normalizeBrowserTitle accepts a plain string, trims it and caps it at a
+// length a tab can actually show. Control characters are rejected: a title is
+// rendered by the browser chrome, not by a rich-text surface.
+func normalizeBrowserTitle(value any) (string, bool) {
+	raw, ok := value.(string)
+	if !ok {
+		return "", false
+	}
+	title := strings.TrimSpace(raw)
+	if len([]rune(title)) > maxBrowserTitleRunes {
+		return "", false
+	}
+	for _, r := range title {
+		if r < 0x20 || r == 0x7f {
+			return "", false
+		}
+	}
+	return title, true
 }
