@@ -43,7 +43,10 @@
   $effect(() => {
     if (retryAfter <= 0) return
     const id = setInterval(() => {
-      retryAfter = retryAfter > 0 ? retryAfter - 1 : 0
+      retryAfter -= 1
+      // Stop at zero: the effect only tracked the initial value, so the timer
+      // used to keep firing every second for the life of the page.
+      if (retryAfter <= 0) clearInterval(id)
     }, 1000)
     return () => clearInterval(id)
   })
@@ -75,12 +78,19 @@
           return
         }
         const data = await res.json()
-        if (data.authenticated === true) {
-          if (onSuccess) {
-            onSuccess()
-          } else {
-            window.location.assign('/dashboard')
+        if (data.authenticated === true || data.requireLogin === false) {
+          // A logout verb (autoEnter=false) must not be undone by a still-valid
+          // cookie or by an install with login disabled: show the explicit
+          // entry card instead of re-entering silently.
+          if (autoEnter) {
+            if (onSuccess) {
+              onSuccess()
+            } else {
+              window.location.assign('/dashboard')
+            }
+            return
           }
+          loginOptional = true
           return
         }
         if (data.requireLogin === false) {
@@ -230,7 +240,9 @@
           <img src={brandLogo || '/favicon.svg'} alt={brandName || '9router-go'} class="w-full h-full object-contain" />
         </div>
         <h1 class="text-xl font-bold text-text-main">{brandName || '9router-go'}</h1>
-        <p class="mt-2 text-sm text-text-muted">You are signed out. Login is disabled on this gateway, so any visitor can open the dashboard.</p>
+        <p class="mt-2 text-sm text-text-muted">
+          You are signed out. {#if oidcAvailable || samlAvailable || hasPassword !== false}Log in again, or open the dashboard if this session is still valid.{:else}Login is disabled on this gateway, so any visitor can open the dashboard.{/if}
+        </p>
         <button
           type="button"
           class="mt-5 w-full h-9 px-4 text-sm rounded-[10px] font-medium bg-brand-500 hover:bg-brand-600 text-white transition-colors cursor-pointer"

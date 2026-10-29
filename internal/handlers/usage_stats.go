@@ -676,11 +676,17 @@ func HandleRequestDetails(repo *db.Repo) http.HandlerFunc {
 		}
 		sortKey := r.URL.Query().Get("sort")
 		direction := r.URL.Query().Get("dir")
-		rows, total, err := repo.GetRequestDetailsPaged(
-			r.Context(), limit, offset,
-			detailsSince(r.URL.Query().Get("period"), time.Now().In(usageLocation(repo))),
-			status, sortKey, direction,
-		)
+		since := detailsSince(r.URL.Query().Get("period"), time.Now().In(usageLocation(repo)))
+		var rows []db.RequestDetailListRow
+		var total int
+		var err error
+		if r.URL.Query().Get("count") == "0" {
+			// Silent live refresh: keep the total the caller already has and
+			// skip the unbounded COUNT(*).
+			rows, err = repo.GetRequestDetailsPageFast(r.Context(), limit, offset, since, status, sortKey, direction)
+		} else {
+			rows, total, err = repo.GetRequestDetailsPaged(r.Context(), limit, offset, since, status, sortKey, direction)
+		}
 		if err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return

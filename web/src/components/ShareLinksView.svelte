@@ -196,6 +196,9 @@
   }
 
   async function revokeShareLink(code: string) {
+    // Revoking deactivates every key the link minted — and, for a handoff, the
+    // revealed key itself. That is a credential going dark, not a label change.
+    if (!confirm('Revoke this link? Every key it issued (and the handoff key it reveals) will be deactivated.')) return
     shareError = ''
     try {
       await api.revokeShareLink(code)

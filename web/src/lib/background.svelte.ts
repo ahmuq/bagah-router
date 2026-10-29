@@ -97,7 +97,10 @@ function persist(next: AppBackground): void {
 }
 
 let state = $state<AppBackground>(read())
-let objectURL: string | null = null
+// $state, not a plain binding: backgroundMedia() is read through $derived in
+// the shell and the login screen, and a non-reactive objectURL left the video
+// wallpaper invisible until some other state happened to repaint.
+let objectURL = $state<string | null>(null)
 let mediaKind = $state<'image' | 'video'>('image')
 
 export function backgroundMedia(): { url: string; kind: 'image' | 'video' } | null {

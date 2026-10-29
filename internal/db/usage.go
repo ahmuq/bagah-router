@@ -707,7 +707,10 @@ func detailOrder(sortKey, direction string) string {
 	return column + " " + dir
 }
 
-func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, since, status, sortKey, direction string) ([]RequestDetailListRow, int, error) {
+// requestDetailsWhere builds the shared predicate for the request table. The
+// page and the fast (count-free) page must read the same rows, so the filter
+// lives in one place.
+func requestDetailsWhere(since, status string) (string, []any) {
 	conditions := make([]string, 0, 2)
 	var args []any
 	if since != "" {
@@ -716,21 +719,11 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 	}
 	switch {
 	case status == "ok":
-		// usageHistory stores the tracker's vocabulary, not HTTP codes: an empty
-		// status is a row written before the column did, and reads as success.
 		conditions = append(conditions, "COALESCE(status, '') IN ('', 'ok', 'success')")
 	case status == "error":
-		// The chip's "error" bucket is the legacy no-code one: StatusCounts
-		// folds coded failures under their code and only uncoded failures
-		// under "error", so the filter must agree or the chip's count and the
-		// page it opens describe different sets.
 		conditions = append(conditions, "COALESCE(status, '') NOT IN ('', 'ok', 'success')")
 		conditions = append(conditions, "COALESCE(CAST(json_extract(data, '$.httpStatus') AS INTEGER), 0) = 0")
 	case status != "":
-		// A numeric status filters by the code the client received. The 200
-		// chip also owns the rows written before codes were recorded — they
-		// count as 200 in StatusCounts, so they must appear when 200 is
-		// selected.
 		if code, err := strconv.Atoi(status); err == nil {
 			if code == http.StatusOK {
 				conditions = append(conditions, `(CAST(json_extract(data, '$.httpStatus') AS INTEGER) = ?
@@ -743,10 +736,15 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 			}
 		}
 	}
-	where := ""
 	if len(conditions) > 0 {
-		where = "WHERE " + strings.Join(conditions, " AND ")
+		return "WHERE " + strings.Join(conditions, " AND "), args
 	}
+	return "", args
+}
+
+func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, since, status, sortKey, direction string) ([]RequestDetailListRow, int, error) {
+	where, args := requestDetailsWhere(since, status)
+
 	var total int
 	if err := r.db.QueryRowContext(ctx, fmt.Sprintf(requestDetailCount, where), args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count requestDetails: %w", err)
@@ -784,6 +782,40 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 		return nil, total, fmt.Errorf("iterate requestDetails paged: %w", err)
 	}
 	return res, total, nil
+}
+
+// GetRequestDetailsPageFast returns one page without the COUNT(*) the pager
+// needs. A silent live refresh reuses the total already on screen; running an
+// unbounded count (period=all is a table scan) on every tick is what this
+// avoids.
+func (r *Repo) GetRequestDetailsPageFast(ctx context.Context, limit, offset int, since, status, sortKey, direction string) ([]RequestDetailListRow, error) {
+	where, args := requestDetailsWhere(since, status)
+	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(requestDetailListSelect, where, detailOrder(sortKey, direction)), append(args, limit, offset)...)
+	if err != nil {
+		return nil, fmt.Errorf("query requestDetails page: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	res := make([]RequestDetailListRow, 0, limit)
+	for rows.Next() {
+		var row RequestDetailListRow
+		var dataValid int
+		if err := rows.Scan(&row.ID, &row.Timestamp, &row.Provider, &row.Model,
+			&row.ConnectionID, &row.Status, &row.LatencyTTFT, &row.LatencyTotal, &row.TokensJSON,
+			&row.Account, &row.Cost, &row.Combo, &row.Protocol,
+			&row.ClientIP, &row.ClientKey, &row.HTTPStatus, &row.Stream, &row.Capture,
+			&row.ReasoningEffort, &row.ReportedModel, &row.PayloadStages, &row.ClientUserAgent,
+			&row.ErrorKind, &row.ErrorLayer, &dataValid); err != nil {
+			return nil, fmt.Errorf("scan requestDetails: %w", err)
+		}
+		if dataValid != 1 {
+			return nil, fmt.Errorf("requestDetails %s has an unreadable data column", row.ID)
+		}
+		res = append(res, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate requestDetails page: %w", err)
+	}
+	return res, nil
 }
 
 // GetRequestDetailByID returns the full stored payload for one request, which

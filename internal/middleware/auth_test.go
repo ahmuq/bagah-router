@@ -288,3 +288,53 @@ func TestExtractApiKey(t *testing.T) {
 		})
 	}
 }
+
+// TestRequireApiKeyRejectsShareKeysOnOperatorPaths pins the engine-group guard:
+// a share key still serves model turns, but usage analytics, OAuth imports and
+// headroom control are operator surfaces. A handoff key with no stamp yet is
+// caught through the stored link, not only through its column.
+func TestRequireApiKeyRejectsShareKeysOnOperatorPaths(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	if err := repo.CreateApiKey("shared-key", "sk-share-operator-1", "shared", "share"); err != nil {
+		t.Fatalf("create share key: %v", err)
+	}
+	if err := repo.CreateApiKey("plain-key", "sk-plain-operator-1", "plain", "machine"); err != nil {
+		t.Fatalf("create plain key: %v", err)
+	}
+	// A handoff link reveals a key that carries no stamp (pre-fix state).
+	if err := repo.SetKV(db.ShareLinksKVScope, "code-1", `{"kind":"handoff","keyId":"plain-key"}`); err != nil {
+		t.Fatalf("seed handoff link: %v", err)
+	}
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	gate := RequireApiKey(repo)(next)
+	serve := func(path, key string) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		rec := httptest.NewRecorder()
+		gate.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if code := serve("/v1/chat/completions", "sk-share-operator-1"); code != http.StatusOK {
+		t.Errorf("share key on chat path = %d, want 200", code)
+	}
+	if code := serve("/api/usage/stats", "sk-share-operator-1"); code != http.StatusForbidden {
+		t.Errorf("share key on usage stats = %d, want 403", code)
+	}
+	if code := serve("/api/oauth/openai/import", "sk-share-operator-1"); code != http.StatusForbidden {
+		t.Errorf("share key on oauth import = %d, want 403", code)
+	}
+	if code := serve("/headroom/start", "sk-share-operator-1"); code != http.StatusForbidden {
+		t.Errorf("share key on headroom = %d, want 403", code)
+	}
+	if code := serve("/api/usage/stats", "sk-plain-operator-1"); code != http.StatusForbidden {
+		t.Errorf("handoff-revealed key (unstamped) on usage stats = %d, want 403", code)
+	}
+	if code := serve("/v1/chat/completions", "sk-plain-operator-1"); code != http.StatusOK {
+		t.Errorf("handoff-revealed key on chat path = %d, want 200", code)
+	}
+}

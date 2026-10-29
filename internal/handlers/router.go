@@ -579,13 +579,11 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	if versionH != nil {
 		dashH.SemanticCache = versionH.SemanticCache
 	}
-	// Operator-supplied dashboard assets (the white-label logo). Behind the
-	// same page gate as /dashboard/*, so an install that requires a login does
-	// not serve its branding to an anonymous caller.
-	r.Group(func(r chi.Router) {
-		r.Use(middleware.RequireDashboardPage(repo))
-		r.Get("/uploads/*", dashH.HandleServeUploads)
-	})
+	// The uploaded white-label logo is public: the login screen renders it
+	// before a session exists, and /api/branding already hands its URL to
+	// anonymous callers. HandleServeUploads serves exactly one fixed filename
+	// with image extensions — it is not a general uploads reader.
+	r.Get("/uploads/*", dashH.HandleServeUploads)
 	r.Get("/api/auth/status", dashH.HandleAuthStatus)
 	r.Post("/api/auth/login", dashH.HandleAuthLogin)
 	r.Post("/api/auth/logout", dashH.HandleAuthLogout)

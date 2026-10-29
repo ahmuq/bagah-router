@@ -84,7 +84,7 @@
     [
       periodLabel(period),
       `${fmtTokens(requests)} calls`,
-      `${fmtTokens((stats.totalPromptTokens ?? 0) + (stats.totalCompletionTokens ?? 0))} tokens`,
+      `${fmtScaled((stats.totalPromptTokens ?? 0) + (stats.totalCompletionTokens ?? 0))} tokens`,
       stats.latency?.avgDurationMs ? `avg ${fmtDuration(stats.latency.avgDurationMs)}` : '',
       busy ? 'updating…' : '',
     ]

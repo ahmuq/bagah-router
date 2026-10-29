@@ -117,7 +117,7 @@
     { value: 'Asia/Singapore', label: 'Asia/Singapore (UTC+8)' },
     { value: 'Asia/Tokyo', label: 'Asia/Tokyo (UTC+9)' },
   ]
-  let timezone = $state('UTC')
+  let timezone = $state('')
   let isUploadingLogo = $state(false)
   let logoUploadError = $state('')
   let logoFileInput = $state<HTMLInputElement | null>(null)

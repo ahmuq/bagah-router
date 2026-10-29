@@ -160,7 +160,9 @@
   // Set by the logout verb: with login disabled the auth probe answers
   // "authenticated" immediately, so the login screen enters on an explicit
   // click instead of bouncing the visitor back into the dashboard.
-  let loggedOut = $state(false)
+  let loggedOut = $state(
+    typeof sessionStorage !== 'undefined' && sessionStorage.getItem('9router_logged_out') === '1'
+  )
   let requireLogin = $state(false)
   let isCreateComboOpen = $state(false)
   let isMobileMenuOpen = $state(false)
@@ -402,6 +404,11 @@
     autoEnter={!loggedOut}
     onSuccess={() => {
       loggedOut = false
+      try {
+        sessionStorage.removeItem('9router_logged_out')
+      } catch {
+        // storage unavailable
+      }
       isAuthenticatedState = true
       loadData()
       if (activeTab === 'login') {
@@ -467,6 +474,11 @@
         onLogout={() => {
           isAuthenticatedState = false
           loggedOut = true
+          try {
+            sessionStorage.setItem('9router_logged_out', '1')
+          } catch {
+            // storage unavailable: the in-memory flag still holds for this page
+          }
           navigate('login')
         }}
       />
@@ -503,7 +515,7 @@
                 {connections}
                 {providerNodes}
                 tab={activeTab}
-                timezone={settings.timezone || 'UTC'}
+                timezone={settings.timezone || ''}
                 onNavigate={(next) => navigate(next)}
               />
             {:else if activeTab === 'quota'}

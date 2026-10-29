@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"9router/proxy/internal/handlerutil"
 )
@@ -106,6 +107,25 @@ func applyWhitelabelUpdate(updates map[string]any) {
 			updates[appLogoUrlSettingKey] = logo
 		}
 	}
+	// Validate on write, not only on read: the public branding endpoint serves
+	// these strings to anonymous callers, and a hand-edited import must not
+	// smuggle a control character into a browser title.
+	if value, ok := updates[browserTitleSettingKey]; ok {
+		title, valid := normalizeBrowserTitle(value)
+		if !valid {
+			updates[browserTitleSettingKey] = nil
+		} else {
+			updates[browserTitleSettingKey] = title
+		}
+	}
+	if value, ok := updates["timezone"]; ok {
+		zone, _ := value.(string)
+		if zone != "" {
+			if _, err := time.LoadLocation(zone); err != nil {
+				updates["timezone"] = nil
+			}
+		}
+	}
 }
 
 // HandleGetPublicBranding serves the white-label identity to pages that render
@@ -115,9 +135,17 @@ func (h *DashboardHandler) HandleGetPublicBranding(w http.ResponseWriter, r *htt
 	out := map[string]any{"appName": "", "appLogoUrl": "", "browserTitle": ""}
 	if h != nil && h.Repo != nil {
 		if s, err := h.Repo.GetSettings(); err == nil && s != nil {
-			out["appName"] = s.AppName
-			out["appLogoUrl"] = s.AppLogoURL
-			out["browserTitle"] = s.BrowserTitle
+			// Serve only values that pass the same normalizers the dashboard
+			// uses; a hand-edited row must not reach an anonymous caller raw.
+			if name, valid := normalizeAppName(s.AppName); valid {
+				out["appName"] = name
+			}
+			if logo, valid := normalizeAppLogoUrl(s.AppLogoURL); valid {
+				out["appLogoUrl"] = logo
+			}
+			if title, valid := normalizeBrowserTitle(s.BrowserTitle); valid {
+				out["browserTitle"] = title
+			}
 		}
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, out)

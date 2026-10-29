@@ -38,7 +38,7 @@
     connections = [],
     providerNodes = [],
     tab = 'analytics',
-    timezone = 'UTC',
+    timezone = '',
     onNavigate = () => {},
   }: Props = $props()
 
@@ -177,7 +177,11 @@
   // silent skips the loading flag: the live poll refreshes in place instead
   // of flashing "Loading requests…" over a table the reader is studying. A
   // silent failure keeps the rows and only logs; the next tick retries.
+  // Monotonic generation: a silent poll that started before a page/filter
+  // change must not land last and pull the reader back to the old view.
+  let detailsGeneration = 0
   async function loadDetails(page = 1, window: Period = period, silent = false) {
+    const generation = ++detailsGeneration
     if (!silent) detailsLoading = true
     if (!silent) detailsError = ''
     try {
@@ -189,14 +193,19 @@
         window,
         detailsStatus === 'all' ? '' : detailsStatus,
         detailsSortKey,
-        detailsSortDir
+        detailsSortDir,
+        silent
       )
+      if (generation !== detailsGeneration) return
       if (res && Array.isArray(res.details)) {
         details = res.details
-        detailsTotal = res.total || 0
+        // A silent refresh omits the count and keeps the total on screen.
+        if (!silent) detailsTotal = res.total || 0
         detailsPage = page
+        detailsError = ''
       }
     } catch (err) {
+      if (generation !== detailsGeneration) return
       if (!silent) {
         detailsError = normalizeLastError(err) || 'Request details could not be loaded.'
       }
@@ -223,6 +232,26 @@
       (section === 'details' && isPanelVisible('details.requests')) ||
       (section === 'overview' && isPanelVisible('overview.recent'))
     if (wanted) loadDetails(detailsPage, period)
+  })
+
+  // Live request table, independent of the SSE effect: a Details-only
+  // arrangement (every Overview panel hidden) must still update. The refresh is
+  // silent, skips the COUNT(*) (count=0) and the loader's generation guard
+  // prevents a stale tick from pulling the reader back a page.
+  $effect(() => {
+    if (section !== 'details' || !isPanelVisible('details.requests')) return
+    let busy = false
+    const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      if (busy) return
+      busy = true
+      void loadDetails(detailsPage, period, true).finally(() => {
+        busy = false
+      })
+      // Counts and latency describe the same window as the table.
+      loadStats(period)
+    }, 5000)
+    return () => clearInterval(id)
   })
 
   // SSE real-time updates for activeRequests, recentRequests and error notifications
@@ -310,27 +339,11 @@
 
     connectStream()
 
-    // Live refresh: the KPI counters on Overview, and on Details the paged
-    // request table itself. Without this the table only changed when a filter
-    // or page changed — a new request needed a manual reload to appear, while
-    // every other live surface on the page updated on its own. The table read
-    // is silent (no spinner) and keeps the current page, sort and filters.
-    let detailsPollBusy = false
+    // Live refresh of the KPI counters on Overview. The request table has its
+    // own poll below, independent of whether the SSE effect runs at all.
     const pollTimer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
-      if (section === 'overview') {
-        loadStats(period)
-        return
-      }
-      if (section === 'details' && isPanelVisible('details.requests') && !detailsPollBusy) {
-        detailsPollBusy = true
-        void loadDetails(detailsPage, period, true).finally(() => {
-          detailsPollBusy = false
-        })
-        // Counts and the latency strip describe the same window; polling them
-        // here keeps the chips from lagging a row behind the table.
-        loadStats(period)
-      }
+      if (section === 'overview') loadStats(period)
     }, 5000)
 
     return () => {

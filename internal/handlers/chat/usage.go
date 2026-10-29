@@ -234,12 +234,25 @@ func reportedModelFor(info *UsageLogInfo, metrics *streamMetrics) string {
 // the reference's: a 499 is the client's doing, an upstream HTTP error is the
 // provider's, everything else on the failure path is the gateway's.
 func classifyFailure(err error, statusCode int) (kind, layer string) {
-	if statusCode == 499 || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return "client_aborted", "client"
-	}
+	// An upstream answer is classified by the status it returned: a provider
+	// 429 is rate limiting, not a generic upstream fault, and the layer is
+	// always upstream.
 	var ue *upstreamError
 	if errors.As(err, &ue) {
-		return "upstream_http", "upstream"
+		switch ue.StatusCode {
+		case http.StatusTooManyRequests:
+			return "rate_limited", "upstream"
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return "permission_denied", "upstream"
+		default:
+			return "upstream_http", "upstream"
+		}
+	}
+	if statusCode == 499 || errors.Is(err, context.Canceled) {
+		return "client_aborted", "client"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout", "gateway"
 	}
 	switch statusCode {
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:

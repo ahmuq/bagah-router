@@ -4,6 +4,7 @@ import (
 	"9router/proxy/internal/auth"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/keikey"
 	"context"
 	"net/http"
 )
@@ -200,6 +201,16 @@ func RequireDashboardAuth(repo *db.Repo) func(http.Handler) http.Handler {
 					// rotate someone else's secret, and read every share link's
 					// handoff token. Session or CLI only, for any dashboard path.
 					if (obj.MachineID != nil && *obj.MachineID == "share") || obj.ShareLinkCode != "" {
+						handlerutil.WriteJSONError(w, http.StatusForbidden, "share keys cannot access the dashboard")
+						return
+					}
+					// Key already in a recipient's hands, from a handoff created
+					// before stamping (or whose page was never reopened). The
+					// link record is the authority, not the stamp.
+					if code, revealed := repo.KeyRevealedByHandoff(obj.ID); revealed {
+						if err := repo.SetApiKeyShareLinkCode(obj.ID, code); err == nil {
+							keikey.DefaultAuthCache().InvalidateByID(obj.ID)
+						}
 						handlerutil.WriteJSONError(w, http.StatusForbidden, "share keys cannot access the dashboard")
 						return
 					}

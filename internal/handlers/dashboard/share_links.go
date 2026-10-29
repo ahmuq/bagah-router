@@ -37,7 +37,7 @@ disabled or deleted. The code carries 128 bits of randomness, which is what make
 a public endpoint that hands out a key defensible — there is nothing to guess.
 */
 const (
-	shareLinksScope    = "shareLinks"
+	shareLinksScope    = db.ShareLinksKVScope
 	shareDefaultHours  = 168
 	shareMaxHours      = 720
 	shareCodeBytes     = 16
@@ -218,13 +218,19 @@ func (h *DashboardHandler) HandleCreateShareLink(w http.ResponseWriter, r *http.
 		return
 	}
 	if kind == "handoff" {
-		key, ok := h.shareKey(strings.TrimSpace(payload.KeyID))
+		keyID := strings.TrimSpace(payload.KeyID)
+		key, ok := h.shareKey(keyID)
 		if !ok {
 			handlerutil.WriteJSONError(w, http.StatusBadRequest, "handoff links need an existing key")
 			return
 		}
 		if key.IsActive == 0 {
 			handlerutil.WriteJSONError(w, http.StatusBadRequest, "that key is disabled")
+			return
+		}
+		if other, found := h.otherHandoffFor(keyID, ""); found {
+			handlerutil.WriteJSONError(w, http.StatusConflict,
+				"that key is already revealed by handoff link "+other+" — revoke that link first")
 			return
 		}
 	}
@@ -305,6 +311,17 @@ func (h *DashboardHandler) HandleCreateShareLink(w http.ResponseWriter, r *http.
 	if err := h.Repo.SetKV(shareLinksScope, code, string(stored)); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// Stamp after the link exists: a failure here must not leave the operator's
+	// key barred from the dashboard with no link to release it.
+	if kind == "handoff" {
+		keyID := strings.TrimSpace(payload.KeyID)
+		if err := h.Repo.SetApiKeyShareLinkCode(keyID, code); err != nil {
+			_ = h.Repo.DeleteKV(shareLinksScope, code)
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		keikey.DefaultAuthCache().InvalidateByID(keyID)
 	}
 	h.recordAudit(r, "share_link.created", code, map[string]any{"kind": kind, "keyId": payload.KeyID, "expiresAt": link.ExpiresAt})
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -547,6 +564,14 @@ func (h *DashboardHandler) HandleUpdateShareLink(w http.ResponseWriter, r *http.
 		return
 	}
 
+	if linkKind(link) == "handoff" && link.KeyID != "" {
+		// Keep the family link current for links created before stamping
+		// existed, and for any client that edits through an older path.
+		if err := h.Repo.SetApiKeyShareLinkCode(link.KeyID, code); err != nil {
+			log.Warn("share", "handoff key stamp failed", "key", link.KeyID, "error", err)
+		}
+		keikey.DefaultAuthCache().InvalidateByID(link.KeyID)
+	}
 	// A handoff link edits the revealed key's allowlist when the form supplies
 	// one — same promise as create. An empty list keeps the key's own policy.
 	if linkKind(link) == "handoff" && payload.Models != nil && len(link.Models) > 0 && link.KeyID != "" {
@@ -645,6 +670,17 @@ func (h *DashboardHandler) HandlePurgeShareLink(w http.ResponseWriter, r *http.R
 		return
 	}
 	h.removeLinkAliases(link)
+	// The link is gone, so a remaining stamp would bar the key from the
+	// dashboard with nothing left to revoke. Release it unless another handoff
+	// still reveals the same key.
+	if linkKind(link) == "handoff" && link.KeyID != "" {
+		if _, stillShared := h.otherHandoffFor(link.KeyID, code); !stillShared {
+			if err := h.Repo.SetApiKeyShareLinkCode(link.KeyID, ""); err != nil {
+				log.Warn("share", "handoff key un-stamp failed", "key", link.KeyID, "error", err)
+			}
+			keikey.DefaultAuthCache().InvalidateByID(link.KeyID)
+		}
+	}
 	h.recordAudit(r, "share_link.purged", code, map[string]any{
 		"kind":       linkKind(link),
 		"label":      link.Label,
@@ -729,6 +765,16 @@ func (h *DashboardHandler) HandlePublicShareLink(w http.ResponseWriter, r *http.
 	case shareStatusExpired:
 		handlerutil.WriteJSONError(w, http.StatusGone, "link_expired")
 		return
+	}
+	// Links created before handoff keys were stamped: mark the revealed key the
+	// first time the page is opened, so the dashboard gate and family revoke
+	// cover it without requiring the operator to edit the link.
+	if linkKind(link) == "handoff" && link.KeyID != "" {
+		if err := h.Repo.SetApiKeyShareLinkCode(link.KeyID, code); err != nil {
+			log.Warn("share", "handoff lazy stamp failed", "key", link.KeyID, "error", err)
+		} else {
+			keikey.DefaultAuthCache().InvalidateByID(link.KeyID)
+		}
 	}
 	scheme := "http"
 	if r.TLS != nil {
@@ -998,6 +1044,30 @@ func (h *DashboardHandler) publicizeShareModels(prefix string, models []db.Share
 		out = append(out, row)
 	}
 	return out
+}
+
+// otherHandoffFor reports a stored handoff link (other than excludeCode) that
+// reveals keyID. A key holds one shareLinkCode, so two live handoffs of the
+// same key would fight over the stamp: editing or revoking one would break the
+// other.
+func (h *DashboardHandler) otherHandoffFor(keyID, excludeCode string) (string, bool) {
+	rows, err := h.Repo.GetKVScope(shareLinksScope)
+	if err != nil {
+		return "", false
+	}
+	for code, raw := range rows {
+		if code == excludeCode {
+			continue
+		}
+		var link shareLink
+		if json.Unmarshal([]byte(raw), &link) != nil {
+			continue
+		}
+		if linkKind(link) == "handoff" && link.KeyID == keyID {
+			return code, true
+		}
+	}
+	return "", false
 }
 
 // linkIDs is the key family a link speaks for: every minted key, or the handoff

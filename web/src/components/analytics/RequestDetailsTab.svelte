@@ -87,7 +87,7 @@
     embedded = false,
     latency,
     periodLabel = '',
-    timezone = 'UTC',
+    timezone = '',
     activeCount = 0,
     activeModels = [],
     inFlight,
@@ -198,7 +198,7 @@
     const d = new Date(ts)
     if (Number.isNaN(d.getTime())) return ts
     try {
-      return d.toLocaleTimeString([], { hour12: false, timeZone: timezone })
+      return d.toLocaleTimeString([], { hour12: false, timeZone: timezone || undefined })
     } catch {
       return d.toLocaleTimeString(undefined, { hour12: false })
     }

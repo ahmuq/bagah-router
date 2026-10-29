@@ -368,6 +368,54 @@ func (r *Repo) SetApiKeyShareProvenance(keyID, parentKeyID, shareLinkCode, issue
 	return nil
 }
 
+// ShareLinksKVScope is the KV scope holding share-link records. It lives in
+// db so the middleware can answer "is this key revealed by a handoff link"
+// without importing the dashboard package.
+const ShareLinksKVScope = "shareLinks"
+
+// KeyRevealedByHandoff reports the code of a stored handoff link that reveals
+// this key, if any. Used by the dashboard gate: a key already in a recipient's
+// hands may predate stamping, and the recipient has no reason to reopen the
+// page that would stamp it.
+func (r *Repo) KeyRevealedByHandoff(keyID string) (string, bool) {
+	if keyID == "" {
+		return "", false
+	}
+	rows, err := r.GetKVScope(ShareLinksKVScope)
+	if err != nil {
+		return "", false
+	}
+	for code, raw := range rows {
+		var link struct {
+			Kind  string `json:"kind"`
+			KeyID string `json:"keyId"`
+		}
+		if json.Unmarshal([]byte(raw), &link) != nil {
+			continue
+		}
+		if link.Kind == "handoff" && link.KeyID == keyID {
+			return code, true
+		}
+	}
+	return "", false
+}
+
+// SetApiKeyShareLinkCode marks a key as belonging to a share link without
+// touching its other provenance. Handoff links reveal a pre-existing key and
+// nothing stamped it before, so that key stayed admissible to the dashboard
+// gate as if it were an operator credential.
+func (r *Repo) SetApiKeyShareLinkCode(keyID, code string) error {
+	if keyID == "" {
+		return nil
+	}
+	_, err := r.db.ExecContext(context.Background(),
+		`UPDATE apiKeys SET shareLinkCode = ? WHERE id = ?`, code, keyID)
+	if err != nil {
+		return fmt.Errorf("stamp share link on key %s: %w", keyID, err)
+	}
+	return nil
+}
+
 // DeactivateShareKeys turns off every active key a link issued. Called when the
 // link is revoked: the reference revokes the parent and its children in one
 // transaction, so a revoked link cannot leave working credentials behind.

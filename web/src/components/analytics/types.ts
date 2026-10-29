@@ -286,14 +286,22 @@ export function formatLocalTimestamp(ts?: string | null, timeZone?: string): str
     // name throws, so the fallback is the browser default rather than an
     // unformatted string.
     const zone = timeZone || undefined
-    const dateStr = d.toLocaleDateString(undefined, zone ? { timeZone: zone } : undefined)
-    const timeStr = d.toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      ...(zone ? { timeZone: zone } : {}),
-    })
-    return `${dateStr} ${timeStr}`
+    try {
+      const dateStr = d.toLocaleDateString(undefined, zone ? { timeZone: zone } : undefined)
+      const timeStr = d.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        ...(zone ? { timeZone: zone } : {}),
+      })
+      return `${dateStr} ${timeStr}`
+    } catch {
+      // An invalid zone name throws: fall back to the browser's own zone
+      // rather than returning the raw ISO string.
+      const dateStr = d.toLocaleDateString()
+      const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      return `${dateStr} ${timeStr}`
+    }
   } catch {
     return ts
   }

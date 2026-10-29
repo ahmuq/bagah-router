@@ -53,7 +53,9 @@ func TestClassifyFailure(t *testing.T) {
 		layer string
 	}{
 		{"client abort status", context.Canceled, 499, "client_aborted", "client"},
-		{"upstream http", &upstreamError{StatusCode: 403}, 502, "upstream_http", "upstream"},
+		{"upstream forbidden", &upstreamError{StatusCode: 403}, 502, "permission_denied", "upstream"},
+		{"upstream rate limited", &upstreamError{StatusCode: 429}, 502, "rate_limited", "upstream"},
+		{"upstream generic", &upstreamError{StatusCode: 500}, 502, "upstream_http", "upstream"},
 		{"gateway 502", errors.New("parse failed"), 502, "gateway_error", "gateway"},
 		{"rate limited", errors.New("429"), 429, "rate_limited", "upstream"},
 		{"permission", errors.New("403"), 403, "permission_denied", "gateway"},

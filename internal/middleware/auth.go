@@ -82,6 +82,14 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 				}
 			}
 
+			// Share/handoff keys are data-plane: operator surfaces on the
+			// engine group (usage analytics, OAuth imports, headroom) are
+			// refused even though any active key passes this middleware.
+			if shareKeyBlocksOperator(repo, apiKeyObj, r.URL.Path) {
+				handlerutil.WriteJSONError(w, http.StatusForbidden, "share keys cannot access operator endpoints")
+				return
+			}
+
 			// Inject API Key info into the request context for downstream handlers/logging
 			ctx := context.WithValue(r.Context(), ApiKeyContextKey, apiKeyObj)
 			next.ServeHTTP(w, r.WithContext(ctx))

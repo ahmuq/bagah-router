@@ -2316,10 +2316,19 @@ export const api = {
   /** Details-section dashboard payload: heatmap days, lifetime cards, node health. */
   getUsageDashboard: () => request<UsageDashboardResponse>('/api/usage/dashboard'),
   /** Paged request rows; period windows the server query (?period=<preset|n>d|n>h). */
-  getRequestDetails: (limit = 50, offset = 0, period = '', status = '', sort = '', dir = '') =>
+  getRequestDetails: (
+    limit = 50,
+    offset = 0,
+    period = '',
+    status = '',
+    sort = '',
+    dir = '',
+    skipTotal = false
+  ) =>
     request<any>(
       `/api/usage/request-details?limit=${limit}&offset=${offset}${period ? `&period=${encodeURIComponent(period)}` : ''}` +
-        `${status ? `&status=${encodeURIComponent(status)}` : ''}${sort ? `&sort=${encodeURIComponent(sort)}&dir=${encodeURIComponent(dir)}` : ''}`
+        `${status ? `&status=${encodeURIComponent(status)}` : ''}${sort ? `&sort=${encodeURIComponent(sort)}&dir=${encodeURIComponent(dir)}` : ''}` +
+        `${skipTotal ? '&count=0' : ''}`
     ),
   /** Full stored payload for one request; the list omits request/response bodies. */
   getRequestDetail: (id: string) => request<any>(`/api/usage/request-details/${encodeURIComponent(id)}`),

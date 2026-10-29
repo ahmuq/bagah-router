@@ -216,10 +216,11 @@ func removeUploadedLogo(logoURL string) {
 
 // HandleServeUploads handles GET /uploads/*.
 //
-// It serves operator-supplied dashboard assets from DATA_DIR/uploads. The
-// route is mounted behind the same dashboard gate as /dashboard/*, so an
-// install that requires a login does not expose its branding assets to an
-// anonymous caller.
+// It serves the operator's white-label logo from DATA_DIR/uploads. The route
+// is public on purpose: the login screen renders the logo before any session
+// exists, and /api/branding hands the same URL to anonymous callers. The
+// handler is not a directory reader — only the one fixed logo filename with an
+// allowed image extension is ever opened.
 //
 // Only the fixed logo name is served. A request for any other path is answered
 // 404 rather than being resolved against the directory: the upload slot holds

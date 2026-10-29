@@ -41,6 +41,41 @@ func TestRequireDashboardAuth(t *testing.T) {
 		t.Errorf("expected valid API key to pass, got %d", rec.Code)
 	}
 
+	// A key a share link handed out is data-plane only: stamped with the
+	// link's code, the gate must refuse it even though it is active.
+	if err := repo.SetApiKeyShareLinkCode("1", "link-code-1"); err != nil {
+		t.Fatalf("stamp share link: %v", err)
+	}
+	shareKeyReq := httptest.NewRequest(http.MethodGet, "/api/connections", nil)
+	shareKeyReq.Header.Set("Authorization", "Bearer valid-token")
+	if rec := serve(shareKeyReq); rec.Code != http.StatusForbidden {
+		t.Errorf("expected share-stamped key to be forbidden, got %d", rec.Code)
+	}
+	if err := repo.SetApiKeyShareLinkCode("1", ""); err != nil {
+		t.Fatalf("un-stamp share link: %v", err)
+	}
+
+	// A handoff key already in a recipient's hands (pre-stamping) never
+	// reopens the page: the stored link must block the gate on its own, and
+	// the gate then writes the stamp so the engine guard sees it too.
+	if err := repo.SetKV(db.ShareLinksKVScope, "legacy-code", `{"kind":"handoff","keyId":"1"}`); err != nil {
+		t.Fatalf("seed legacy handoff: %v", err)
+	}
+	legacyReq := httptest.NewRequest(http.MethodGet, "/api/connections", nil)
+	legacyReq.Header.Set("Authorization", "Bearer valid-token")
+	if rec := serve(legacyReq); rec.Code != http.StatusForbidden {
+		t.Errorf("expected unstamped handoff key to be forbidden, got %d", rec.Code)
+	}
+	if stamped, _ := repo.GetApiKeyByID("1"); stamped == nil || stamped.ShareLinkCode != "legacy-code" {
+		t.Errorf("gate did not stamp the revealed key")
+	}
+	if err := repo.DeleteKV(db.ShareLinksKVScope, "legacy-code"); err != nil {
+		t.Fatalf("cleanup legacy handoff: %v", err)
+	}
+	if err := repo.SetApiKeyShareLinkCode("1", ""); err != nil {
+		t.Fatalf("un-stamp after legacy case: %v", err)
+	}
+
 	// The derived CLI token bypasses the gate; an arbitrary value must not.
 	cliReq := httptest.NewRequest(http.MethodGet, "/api/connections", nil)
 	cliReq.Header.Set(auth.CLITokenHeader, auth.CLIToken())

@@ -730,6 +730,45 @@ func TestShareLinks_HandoffModelsRestrictTheKey(t *testing.T) {
 		t.Fatalf("key allowlist = %v, want the two handoff models", allowed)
 	}
 
+	t.Run("the revealed key is stamped as data-plane", func(t *testing.T) {
+		key, err := repo.GetApiKeyByID("h-key")
+		if err != nil || key == nil {
+			t.Fatalf("read key: %v", err)
+		}
+		if key.ShareLinkCode != created.Code {
+			t.Fatalf("shareLinkCode = %q, want %q — an unstamped handoff key reaches the dashboard gate as an operator credential", key.ShareLinkCode, created.Code)
+		}
+
+		// Pre-fix links carry no stamp; opening the page retrofits it.
+		if err := repo.SetApiKeyShareLinkCode("h-key", ""); err != nil {
+			t.Fatalf("clear stamp: %v", err)
+		}
+		rec = httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/share-links/public/"+created.Code, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("public read = %d", rec.Code)
+		}
+		key, _ = repo.GetApiKeyByID("h-key")
+		if key.ShareLinkCode != created.Code {
+			t.Fatalf("lazy stamp missing after public read: %q", key.ShareLinkCode)
+		}
+	})
+
+	t.Run("revoking the link deactivates the revealed key", func(t *testing.T) {
+		rec = httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/share-links/"+created.Code, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("revoke = %d: %s", rec.Code, rec.Body.String())
+		}
+		key, err := repo.GetApiKeyByID("h-key")
+		if err != nil || key == nil {
+			t.Fatalf("reread key: %v", err)
+		}
+		if key.IsActive != 0 {
+			t.Fatalf("key isActive = %d, want 0 after the handoff link was revoked", key.IsActive)
+		}
+	})
+
 	t.Run("edit narrows the key again", func(t *testing.T) {
 		update := httptest.NewRequest(http.MethodPut, "/api/share-links/"+created.Code,
 			strings.NewReader(`{"models":["deepseek/deepseek-chat"]}`))
@@ -799,6 +838,57 @@ func TestShareModelInfoUsesDeclaredLimits(t *testing.T) {
 		info := h.shareModelInfo([]string{"bansos/DeepSeek-V4.1-Flash-1017"})["bansos/DeepSeek-V4.1-Flash-1017"]
 		if info == nil || info["maxOutputTokens"] != int64(384_000) {
 			t.Fatalf("aliased modelInfo = %+v, want the target's declared limits", info)
+		}
+	})
+}
+
+// TestShareLinks_HandoffSingleOwnerAndPurgeRelease pins the family bookkeeping:
+// one key cannot be revealed by two handoff links (the single stamp would be
+// fought over), and purging the only handoff releases the stamp so the key is
+// not barred from the dashboard with no link left to explain it.
+func TestShareLinks_HandoffSingleOwnerAndPurgeRelease(t *testing.T) {
+	repo := setupTestRepoForCaps(t)
+	router := setupTestRouter(repo)
+
+	if err := repo.CreateApiKey("solo-key", "sk-handoff-solo-abcdef", "solo", "m"); err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+	create := func(label string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/share-links",
+			strings.NewReader(`{"kind":"handoff","keyId":"solo-key","expiresInHours":24,"label":"`+label+`"}`))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	first := create("first")
+	if first.Code != http.StatusOK {
+		t.Fatalf("first handoff = %d: %s", first.Code, first.Body.String())
+	}
+	var created struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(first.Body.Bytes(), &created)
+
+	t.Run("a second handoff for the same key is refused", func(t *testing.T) {
+		rec := create("second")
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("second handoff = %d, want 409 (body: %s)", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("purging the only handoff releases the key stamp", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/share-links/"+created.Code+"/purge", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("purge = %d: %s", rec.Code, rec.Body.String())
+		}
+		key, err := repo.GetApiKeyByID("solo-key")
+		if err != nil || key == nil {
+			t.Fatalf("read key: %v", err)
+		}
+		if key.ShareLinkCode != "" {
+			t.Fatalf("shareLinkCode = %q after purge, want the stamp released", key.ShareLinkCode)
 		}
 	})
 }
