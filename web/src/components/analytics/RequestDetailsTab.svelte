@@ -53,6 +53,8 @@
     }
     /** The window's display name, quoted in the latency tiles' tooltips. */
     periodLabel?: string
+    /** IANA zone for the clock and the drawer timestamps. */
+    timezone?: string
     /** Requests being served right now, from the live stream. */
     activeCount?: number
     /** Their models, shown in the pill's title. */
@@ -85,6 +87,7 @@
     embedded = false,
     latency,
     periodLabel = '',
+    timezone = 'UTC',
     activeCount = 0,
     activeModels = [],
     inFlight,
@@ -194,7 +197,11 @@
     if (!ts) return ''
     const d = new Date(ts)
     if (Number.isNaN(d.getTime())) return ts
-    return d.toLocaleTimeString(undefined, { hour12: false })
+    try {
+      return d.toLocaleTimeString([], { hour12: false, timeZone: timezone })
+    } catch {
+      return d.toLocaleTimeString(undefined, { hour12: false })
+    }
   }
 
   let selectedDetail = $state<RequestDetailItem | null>(null)
@@ -959,13 +966,13 @@
           <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Started At</div>
             <div class="font-code text-xs text-text-main font-medium">
-              {formatLocalTimestamp(selectedDetail.startedAt || selectedDetail.timestamp)}
+              {formatLocalTimestamp(selectedDetail.startedAt || selectedDetail.timestamp, timezone)}
             </div>
           </div>
           <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Ended At</div>
             <div class="font-code text-xs text-text-main font-medium">
-              {formatLocalTimestamp(selectedDetail.endedAt)}
+              {formatLocalTimestamp(selectedDetail.endedAt, timezone)}
             </div>
           </div>
           <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">

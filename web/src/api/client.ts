@@ -331,6 +331,8 @@ export interface Settings {
   appLogoUrl?: string
   /** Overrides the browser tab title. Empty = the project default. */
   browserTitle?: string
+  /** IANA zone for Usage windows and labels ("UTC", "Asia/Jakarta", …). */
+  timezone?: string
   requireApiKey?: boolean
   tunnelDashboardAccess?: boolean
   /** Usage-drawer payload capture: mode switch, combined body budget, TTL. */

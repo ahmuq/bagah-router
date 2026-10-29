@@ -207,7 +207,9 @@ func parseChartPeriod(raw string) (kind string, count int) {
 func HandleUsageChart(repo *db.Repo) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		kind, count := parseChartPeriod(r.URL.Query().Get("period"))
-		now := time.Now()
+		// Windows and hour labels follow the operator's zone: a WIB install
+		// expecting "today" to start at 00:00 local saw a 07:00 boundary.
+		now := time.Now().In(usageLocation(repo))
 
 		var buckets []chartBucket
 		switch kind {
@@ -217,7 +219,10 @@ func HandleUsageChart(repo *db.Repo) http.HandlerFunc {
 		case "24h", "hourly":
 			buckets = hourlyChartBuckets(repo, now.Add(-time.Duration(count)*time.Hour), count)
 		default:
-			buckets = dailyChartBuckets(repo, now, count)
+			// usageDaily rows are keyed by UTC date; bucket the daily chart on
+			// the same clock so a WIB label does not point at a neighbouring
+			// rollup row.
+			buckets = dailyChartBuckets(repo, now.UTC(), count)
 		}
 
 		finalizeChartBuckets(buckets, 7)
@@ -229,7 +234,7 @@ func HandleUsageChart(repo *db.Repo) http.HandlerFunc {
 func hourlyChartBuckets(repo *db.Repo, start time.Time, count int) []chartBucket {
 	buckets := make([]chartBucket, count)
 	for i := range buckets {
-		buckets[i] = chartBucket{Label: start.Add(time.Duration(i) * time.Hour).Format("15:04"), ByModel: map[string]int64{}}
+		buckets[i] = chartBucket{Label: start.In(start.Location()).Add(time.Duration(i) * time.Hour).Format("15:04"), ByModel: map[string]int64{}}
 	}
 	rows, err := repo.GetUsageHistoryChartSince(start.UTC().Format(time.RFC3339Nano))
 	if err != nil {

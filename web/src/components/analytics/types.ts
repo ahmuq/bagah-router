@@ -277,13 +277,22 @@ export function calculateTPS(
   return `${tps} tps`
 }
 
-export function formatLocalTimestamp(ts?: string | null): string {
+export function formatLocalTimestamp(ts?: string | null, timeZone?: string): string {
   if (!ts) return '—'
   try {
     const d = new Date(ts)
     if (isNaN(d.getTime())) return ts
-    const dateStr = d.toLocaleDateString()
-    const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    // The operator's Usage timezone wins over the viewer's; an invalid zone
+    // name throws, so the fallback is the browser default rather than an
+    // unformatted string.
+    const zone = timeZone || undefined
+    const dateStr = d.toLocaleDateString(undefined, zone ? { timeZone: zone } : undefined)
+    const timeStr = d.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      ...(zone ? { timeZone: zone } : {}),
+    })
     return `${dateStr} ${timeStr}`
   } catch {
     return ts

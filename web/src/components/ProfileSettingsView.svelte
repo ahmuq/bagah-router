@@ -106,6 +106,18 @@
   let appName = $state('')
   let appLogoUrl = $state('')
   let browserTitle = $state('')
+  // Usage reporting zone ("UTC" or an IANA city). Quota enforcement keeps its
+  // own UTC clock; this setting is about what the dashboard shows.
+  const USAGE_TIMEZONES = [
+    { value: '', label: 'Server local (default)' },
+    { value: 'UTC', label: 'UTC' },
+    { value: 'Asia/Jakarta', label: 'WIB — Asia/Jakarta (UTC+7)' },
+    { value: 'Asia/Makassar', label: 'WITA — Asia/Makassar (UTC+8)' },
+    { value: 'Asia/Jayapura', label: 'WIT — Asia/Jayapura (UTC+9)' },
+    { value: 'Asia/Singapore', label: 'Asia/Singapore (UTC+8)' },
+    { value: 'Asia/Tokyo', label: 'Asia/Tokyo (UTC+9)' },
+  ]
+  let timezone = $state('UTC')
   let isUploadingLogo = $state(false)
   let logoUploadError = $state('')
   let logoFileInput = $state<HTMLInputElement | null>(null)
@@ -360,6 +372,7 @@
         if (typeof s.appName === 'string') appName = s.appName
         if (typeof s.appLogoUrl === 'string') appLogoUrl = s.appLogoUrl
         if (typeof s.browserTitle === 'string') browserTitle = s.browserTitle
+        if (typeof s.timezone === 'string') timezone = s.timezone
 
         if (s.authMode === 'oidc' || s.authMode === 'saml') authMode = s.authMode
         if (s.oidcIssuerUrl) oidcIssuerUrl = String(s.oidcIssuerUrl)
@@ -567,6 +580,7 @@
         appName: appName.trim(),
         appLogoUrl: appLogoUrl.trim(),
         browserTitle: browserTitle.trim(),
+        timezone,
         authMode,
         oidcIssuerUrl,
         oidcClientId,
@@ -1560,6 +1574,23 @@
                 <option value={option.code}>{option.code} — {option.label}</option>
               {/each}
             </select>
+          </div>
+          <div class="space-y-1">
+            <label for="usage-timezone" class="text-xs font-semibold text-text-main">Usage timezone</label>
+            <select
+              id="usage-timezone"
+              bind:value={timezone}
+              onchange={markUnsaved}
+              class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
+            >
+              {#each USAGE_TIMEZONES as zone (zone.value)}
+                <option value={zone.value}>{zone.label}</option>
+              {/each}
+            </select>
+            <p class="text-[11px] text-text-subtle">
+              "Today", the chart's hour labels and request clocks follow this zone. Token-quota
+              windows stay on UTC, matching the limiter.
+            </p>
           </div>
           <div class="flex items-center justify-between gap-3">
             <span class="text-xs text-text-main">Show USD next to the converted amount</span>

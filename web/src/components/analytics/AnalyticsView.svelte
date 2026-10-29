@@ -29,10 +29,18 @@
     connections?: ProviderConnection[]
     providerNodes?: ProviderNode[]
     tab?: ActiveTab
+    /** IANA zone the operator set for usage windows and labels. */
+    timezone?: string
     onNavigate?: (tab: ActiveTab) => void
   }
 
-  let { connections = [], providerNodes = [], tab = 'analytics', onNavigate = () => {} }: Props = $props()
+  let {
+    connections = [],
+    providerNodes = [],
+    tab = 'analytics',
+    timezone = 'UTC',
+    onNavigate = () => {},
+  }: Props = $props()
 
   // Cache and Compression Analytics became sections of this page (issue #200),
   // each with a tab of its own, so a reload on /dashboard/usage/cache restores
@@ -166,9 +174,12 @@
     }
   }
 
-  async function loadDetails(page = 1, window: Period = period) {
-    detailsLoading = true
-    detailsError = ''
+  // silent skips the loading flag: the live poll refreshes in place instead
+  // of flashing "Loading requests…" over a table the reader is studying. A
+  // silent failure keeps the rows and only logs; the next tick retries.
+  async function loadDetails(page = 1, window: Period = period, silent = false) {
+    if (!silent) detailsLoading = true
+    if (!silent) detailsError = ''
     try {
       const limit = 20
       const offset = (page - 1) * limit
@@ -186,10 +197,12 @@
         detailsPage = page
       }
     } catch (err) {
-      detailsError = normalizeLastError(err) || 'Request details could not be loaded.'
+      if (!silent) {
+        detailsError = normalizeLastError(err) || 'Request details could not be loaded.'
+      }
       console.error('Failed to load request details:', err)
     } finally {
-      detailsLoading = false
+      if (!silent) detailsLoading = false
     }
   }
 
@@ -297,9 +310,25 @@
 
     connectStream()
 
-    // Auto-poll stats every 5s so KPI counters smoothly increment in real time
+    // Live refresh: the KPI counters on Overview, and on Details the paged
+    // request table itself. Without this the table only changed when a filter
+    // or page changed — a new request needed a manual reload to appear, while
+    // every other live surface on the page updated on its own. The table read
+    // is silent (no spinner) and keeps the current page, sort and filters.
+    let detailsPollBusy = false
     const pollTimer = setInterval(() => {
-      if (section === 'overview' && (typeof document === 'undefined' || !document.hidden)) {
+      if (typeof document !== 'undefined' && document.hidden) return
+      if (section === 'overview') {
+        loadStats(period)
+        return
+      }
+      if (section === 'details' && isPanelVisible('details.requests') && !detailsPollBusy) {
+        detailsPollBusy = true
+        void loadDetails(detailsPage, period, true).finally(() => {
+          detailsPollBusy = false
+        })
+        // Counts and the latency strip describe the same window; polling them
+        // here keeps the chips from lagging a row behind the table.
         loadStats(period)
       }
     }, 5000)
@@ -474,6 +503,7 @@
     inFlight={inFlight ?? undefined}
     streamLive={usageStreamLive}
     periodLabel={periodLabel(period)}
+    {timezone}
     sortKey={detailsSortKey}
     sortDir={detailsSortDir}
     onSortChange={setDetailsSort}

@@ -499,7 +499,13 @@
             {:else if activeTab === 'analytics' || activeTab === 'usage-cache' || activeTab === 'usage-compression'}
               <!-- Cache and Compression Analytics are Usage sections (#200);
                    AnalyticsView renders all four sections under one header. -->
-              <AnalyticsView {connections} {providerNodes} tab={activeTab} onNavigate={(next) => navigate(next)} />
+              <AnalyticsView
+                {connections}
+                {providerNodes}
+                tab={activeTab}
+                timezone={settings.timezone || 'UTC'}
+                onNavigate={(next) => navigate(next)}
+              />
             {:else if activeTab === 'quota'}
               <QuotaTrackerView {connections} />
             {:else if activeTab === 'token-saver'}

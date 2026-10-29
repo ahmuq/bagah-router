@@ -228,7 +228,7 @@ func maskAPIKeyForStats(key string) string {
 
 func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		window := resolveUsagePeriod(r.URL.Query().Get("period"), time.Now())
+		window := resolveUsagePeriod(r.URL.Query().Get("period"), time.Now().In(usageLocation(repo)))
 
 		tracker := usagetracker.GetTracker()
 		activeState := tracker.GetActiveState(repo)
@@ -678,7 +678,7 @@ func HandleRequestDetails(repo *db.Repo) http.HandlerFunc {
 		direction := r.URL.Query().Get("dir")
 		rows, total, err := repo.GetRequestDetailsPaged(
 			r.Context(), limit, offset,
-			detailsSince(r.URL.Query().Get("period"), time.Now()),
+			detailsSince(r.URL.Query().Get("period"), time.Now().In(usageLocation(repo))),
 			status, sortKey, direction,
 		)
 		if err != nil {

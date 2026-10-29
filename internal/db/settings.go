@@ -140,6 +140,9 @@ type SettingsData struct {
 	// these rather than re-parsing the raw blob per page.
 	AppName    string `json:"appName,omitempty"`
 	AppLogoURL string `json:"appLogoUrl,omitempty"`
+	// Timezone is the IANA zone the Usage windows and labels use ("UTC",
+	// "Asia/Jakarta", …). Empty or unparseable falls back to UTC.
+	Timezone string `json:"timezone,omitempty"`
 	// BrowserTitle overrides the browser tab title; empty keeps the project
 	// default (or "<appName> - High-Throughput AI Gateway").
 	BrowserTitle                   string `json:"browserTitle,omitempty"`
@@ -342,6 +345,7 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 	// payloadcapture package re-checks; the parse here only copies strings
 	// and a bounded integer.
 	s.AppName = handlerutil.GetString(raw, "appName")
+	s.Timezone = handlerutil.GetString(raw, "timezone")
 	s.AppLogoURL = handlerutil.GetString(raw, "appLogoUrl")
 	s.BrowserTitle = handlerutil.GetString(raw, "browserTitle")
 	s.PayloadCaptureMode = handlerutil.GetString(raw, "payloadCaptureMode")
