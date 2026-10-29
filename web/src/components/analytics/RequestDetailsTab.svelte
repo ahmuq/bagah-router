@@ -150,7 +150,13 @@
 
   /** The status cell's chip: short reason word next to the code, tone by
    * family, full phrase + explainer in the title. */
-  function statusChip(item: RequestDetailItem): { label: string; cls: string; title: string } {
+  function statusChip(item: RequestDetailItem): {
+    label: string
+    cls: string
+    title: string
+    fullLabel: string
+    explain: string
+  } {
     const meta = httpStatusMeta(item.httpStatus, item.status)
     const code = item.httpStatus && item.httpStatus > 0 ? item.httpStatus : undefined
     const cls =
@@ -162,10 +168,13 @@
             ? 'text-red-600 dark:text-red-400'
             : 'text-text-muted'
     const codePart = code ? `${code} ` : ''
+    const kindSuffix = item.errorKind ? ` · ${item.errorLayer ?? ''} ${item.errorKind}`.trimEnd() : ''
     return {
       label: `${codePart}${meta.short}`,
       cls: `font-mono font-semibold ${cls}`,
-      title: `${codePart}${meta.label} — ${meta.explain}`,
+      title: `${codePart}${meta.label} — ${meta.explain}${kindSuffix}`,
+      fullLabel: `${codePart}${meta.label}`,
+      explain: meta.explain,
     }
   }
 
@@ -198,6 +207,20 @@
 
   /** Whether the row's payload stages bitset (new `payload.stages`, falling
    * back to the legacy `capture` bits) kept the given stage. */
+  /** Which layer a failed row names, in the drawer banner's wording. */
+  function errorLayerName(layer: string | undefined): string {
+    switch (layer) {
+      case 'client':
+        return 'Client'
+      case 'upstream':
+        return 'Upstream'
+      case 'gateway':
+        return 'Gateway'
+      default:
+        return ''
+    }
+  }
+
   /** Short client label from a UA string: the product token when it is one the
    * gateway knows, else the leading word, else empty. */
   function agentLabel(ua: string | undefined): string {
@@ -658,7 +681,18 @@
               <td class="py-2.5 px-4">
                 <div class="flex flex-col gap-0.5">
                   <span class="font-sans text-[9px] text-text-subtle">{item.stream ? 'streaming' : 'non-streaming'}</span>
-                  <span class={statusChip(item).cls} title={statusChip(item).title}>{statusChip(item).label}</span>
+                  <span class="group relative inline-flex w-fit">
+                    <span tabindex="0" class={statusChip(item).cls} title={statusChip(item).title}>{statusChip(item).label}</span>
+                    <span
+                      class="pointer-events-none absolute left-0 top-full z-30 mt-1 hidden w-60 rounded-[9px] border border-border bg-popover p-2 text-left text-[10px] leading-relaxed text-text-muted shadow-[var(--shadow-popout)] group-hover:block group-focus-within:block"
+                    >
+                      <span class="block font-semibold text-text-main">{statusChip(item).fullLabel}</span>
+                      <span class="block">{statusChip(item).explain}</span>
+                      {#if item.errorKind}
+                        <span class="mt-1 block font-code text-text-subtle">{item.errorLayer} · {item.errorKind}</span>
+                      {/if}
+                    </span>
+                  </span>
                   {#if item.reasoningEffort && item.reasoningEffort !== 'none'}
                     <span
                       class="inline-flex w-fit items-center gap-0.5 rounded-full border border-purple-500/25 bg-purple-500/10 px-1.5 py-px text-[9px] font-semibold text-purple-500"
@@ -826,6 +860,16 @@
           </div>
         {:else if detailLoading}
           <div class="text-[10px] text-text-subtle">Loading the full detail…</div>
+        {/if}
+        {#if selectedDetail.httpStatus && selectedDetail.httpStatus >= 400}
+          <!-- The failing layer, named. A bare 502 says nothing about whether to
+               look at the client, the provider or this gateway. -->
+          <div role="alert" class="rounded-[9px] border border-red-500/25 bg-red-500/10 px-3 py-2 text-[11px]">
+            <p class="font-semibold text-red-600 dark:text-red-400">
+              {errorLayerName(selectedDetail.errorLayer) || 'Request'} · {selectedDetail.errorKind || statusChip(selectedDetail).fullLabel}
+            </p>
+            <p class="mt-0.5 leading-relaxed text-text-muted">{statusChip(selectedDetail).explain}</p>
+          </div>
         {/if}
         <!-- Top Metrics / Execution Summary (OmniRoute style) -->
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">

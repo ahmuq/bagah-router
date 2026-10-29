@@ -1,6 +1,10 @@
 package chat
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+)
 
 // TestReasoningEffortFromRequest pins the dialect map the usage table's
 // thinking chip depends on: every client shape the gateway accepts is read
@@ -33,6 +37,33 @@ func TestReasoningEffortFromRequest(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := reasoningEffortFromRequest([]byte(tt.body)); got != tt.want {
 				t.Errorf("reasoningEffortFromRequest(%s) = %q, want %q", tt.body, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestClassifyFailure pins the drawer banner's vocabulary: the layer names the
+// thing to investigate, so a client abort must not read as a gateway fault.
+func TestClassifyFailure(t *testing.T) {
+	tests := []struct {
+		name  string
+		err   error
+		code  int
+		kind  string
+		layer string
+	}{
+		{"client abort status", context.Canceled, 499, "client_aborted", "client"},
+		{"upstream http", &upstreamError{StatusCode: 403}, 502, "upstream_http", "upstream"},
+		{"gateway 502", errors.New("parse failed"), 502, "gateway_error", "gateway"},
+		{"rate limited", errors.New("429"), 429, "rate_limited", "upstream"},
+		{"permission", errors.New("403"), 403, "permission_denied", "gateway"},
+		{"generic", errors.New("boom"), 500, "request_failed", "gateway"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			kind, layer := classifyFailure(tt.err, tt.code)
+			if kind != tt.kind || layer != tt.layer {
+				t.Fatalf("classifyFailure = (%s, %s), want (%s, %s)", kind, layer, tt.kind, tt.layer)
 			}
 		})
 	}

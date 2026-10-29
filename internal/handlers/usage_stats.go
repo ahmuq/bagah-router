@@ -640,6 +640,9 @@ type detailListItem struct {
 	// ClientUserAgent is the caller's User-Agent; the API Key cell renders it
 	// as the client label under the key, matching the reference row.
 	ClientUserAgent string `json:"clientUserAgent,omitempty"`
+	// ErrorKind/ErrorLayer name the failing layer for a failed row.
+	ErrorKind  string `json:"errorKind,omitempty"`
+	ErrorLayer string `json:"errorLayer,omitempty"`
 }
 
 // HandleRequestDetails returns paged request detail objects for the Details tab.
@@ -766,6 +769,8 @@ func newDetailListItem(row db.RequestDetailListRow) detailListItem {
 		ReportedModel:   row.ReportedModel,
 		PayloadStages:   row.PayloadStages,
 		ClientUserAgent: row.ClientUserAgent,
+		ErrorKind:       row.ErrorKind,
+		ErrorLayer:      row.ErrorLayer,
 	}
 }
 

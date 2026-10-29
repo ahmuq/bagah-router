@@ -2,12 +2,26 @@
   import Icon from '../lib/ui/Icon.svelte'
   import { onMount, tick } from 'svelte'
   import { api } from '../api/client'
+  import { backgroundMedia } from '../lib/background.svelte'
 
   let {
     onSuccess,
+    autoEnter = true,
   }: {
     onSuccess?: () => void
+    /** When login is not required, entering the dashboard is an explicit
+     * click after a logout instead of an automatic bounce back in. */
+    autoEnter?: boolean
   } = $props()
+
+  // White-label identity for the pre-auth screen; the dashboard loads the same
+  // values from the authenticated settings payload.
+  let brandName = $state('')
+  let brandLogo = $state('')
+  let brandTitle = $state('')
+  // Set when login is disabled and this visit follows a logout.
+  let loginOptional = $state(false)
+  const bgMedia = $derived(backgroundMedia())
 
   let password = $state('')
   let newPassword = $state('')
@@ -35,6 +49,16 @@
   })
 
   onMount(() => {
+    void api
+      .getPublicBranding()
+      .then((branding) => {
+        brandName = branding?.appName || ''
+        brandLogo = branding?.appLogoUrl || ''
+        brandTitle = branding?.browserTitle || ''
+        const title = brandTitle || (brandName ? `${brandName} - High-Throughput AI Gateway` : '9router-go - High-Throughput AI Gateway')
+        if (typeof document !== 'undefined') document.title = title
+      })
+      .catch(() => undefined)
     // Surface SSO callback failures (?error=...) like upstream /login.
     const queryError = new URLSearchParams(window.location.search).get('error')
     if (queryError) errorMessage = queryError
@@ -51,12 +75,26 @@
           return
         }
         const data = await res.json()
-        if (data.authenticated === true || data.requireLogin === false) {
+        if (data.authenticated === true) {
           if (onSuccess) {
             onSuccess()
           } else {
             window.location.assign('/dashboard')
           }
+          return
+        }
+        if (data.requireLogin === false) {
+          // No login is configured: an explicit enter, except when the visitor
+          // was auto-bounced here (first load) — then continue silently.
+          if (autoEnter) {
+            if (onSuccess) {
+              onSuccess()
+            } else {
+              window.location.assign('/dashboard')
+            }
+            return
+          }
+          loginOptional = true
           return
         }
         hasPassword = !!data.hasPassword
@@ -176,20 +214,42 @@
 </script>
 
 <div class="min-h-screen flex items-center justify-center bg-bg p-4 relative overflow-hidden">
+  <!-- Same backdrop layer the dashboard shell draws: the operator's wallpaper
+       applies to the login screen too, before any authenticated payload loads. -->
+  <div class="app-bg" aria-hidden="true">
+    {#if bgMedia?.kind === 'video'}
+      <video class="app-bg-media" src={bgMedia.url} autoplay muted loop playsinline></video>
+    {/if}
+  </div>
   <div class="landing-grid absolute inset-0 pointer-events-none" aria-hidden="true"></div>
 
   <div class="relative z-10 w-full max-w-md">
-    {#if hasPassword === null}
+    {#if loginOptional}
+      <div class="rounded-[12px] border border-border-subtle bg-surface p-6 text-center shadow-[var(--shadow-card)]">
+        <div class="mx-auto size-14 rounded-[12px] bg-surface-2 border border-border-subtle flex items-center justify-center p-2.5 mb-4">
+          <img src={brandLogo || '/favicon.svg'} alt={brandName || '9router-go'} class="w-full h-full object-contain" />
+        </div>
+        <h1 class="text-xl font-bold text-text-main">{brandName || '9router-go'}</h1>
+        <p class="mt-2 text-sm text-text-muted">You are signed out. Login is disabled on this gateway, so any visitor can open the dashboard.</p>
+        <button
+          type="button"
+          class="mt-5 w-full h-9 px-4 text-sm rounded-[10px] font-medium bg-brand-500 hover:bg-brand-600 text-white transition-colors cursor-pointer"
+          onclick={() => onSuccess?.()}
+        >
+          Open dashboard
+        </button>
+      </div>
+    {:else if hasPassword === null}
       <div class="text-center">
         <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
         <p class="text-text-muted mt-4">Loading...</p>
       </div>
     {:else}
       <div class="text-center mb-8 flex flex-col items-center">
-        <div class="size-14 rounded-2xl bg-surface border border-border-subtle shadow-[var(--shadow-warm)] flex items-center justify-center p-2.5 mb-4">
-          <img src="/favicon.svg" alt="9router-go" class="w-full h-full object-contain" />
+        <div class="size-14 rounded-[12px] bg-surface border border-border-subtle shadow-[var(--shadow-warm)] flex items-center justify-center p-2.5 mb-4 overflow-hidden">
+          <img src={brandLogo || '/favicon.svg'} alt={brandName || '9router-go'} class="w-full h-full object-contain" />
         </div>
-        <h1 class="text-3xl font-bold text-primary mb-2">9router-go</h1>
+        <h1 class="text-3xl font-bold text-primary mb-2">{brandName || '9router-go'}</h1>
         <p class="text-text-muted">
           {#if samlAvailable}
             Sign in with SAML 2.0 Single Sign-On

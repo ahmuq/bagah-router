@@ -620,6 +620,10 @@ type RequestDetailListRow struct {
 	// requests table shows it under the API key, like the reference's client
 	// label.
 	ClientUserAgent string
+	// ErrorKind/ErrorLayer classify a failed row (client_aborted, upstream_http,
+	// …) so the drawer can name the failing layer; empty on success rows.
+	ErrorKind  string
+	ErrorLayer string
 }
 
 // requestDetailListSelect pulls the renderable values straight out of the
@@ -646,6 +650,8 @@ const requestDetailListSelect = `
 	       COALESCE(json_extract(data, '$.reportedModel'), ''),
 	       COALESCE(json_extract(data, '$.payload.stages'), 0),
 	       COALESCE(json_extract(data, '$.clientUserAgent'), ''),
+	       COALESCE(json_extract(data, '$.errorKind'), ''),
+	       COALESCE(json_extract(data, '$.errorLayer'), ''),
 	       json_valid(data)
 	FROM requestDetails
 	%s
@@ -760,7 +766,8 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 			&row.ConnectionID, &row.Status, &row.LatencyTTFT, &row.LatencyTotal, &row.TokensJSON,
 			&row.Account, &row.Cost, &row.Combo, &row.Protocol,
 			&row.ClientIP, &row.ClientKey, &row.HTTPStatus, &row.Stream, &row.Capture,
-			&row.ReasoningEffort, &row.ReportedModel, &row.PayloadStages, &row.ClientUserAgent, &dataValid); err != nil {
+			&row.ReasoningEffort, &row.ReportedModel, &row.PayloadStages, &row.ClientUserAgent,
+			&row.ErrorKind, &row.ErrorLayer, &dataValid); err != nil {
 			return nil, total, fmt.Errorf("scan requestDetails: %w", err)
 		}
 		// A stored `data` that is NULL or not JSON is a broken read, not an

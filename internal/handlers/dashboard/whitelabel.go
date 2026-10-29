@@ -1,8 +1,11 @@
 package dashboard
 
 import (
+	"net/http"
 	"net/url"
 	"strings"
+
+	"9router/proxy/internal/handlerutil"
 )
 
 // appNameSettingKey and appLogoUrlSettingKey are the white-label keys the
@@ -103,6 +106,21 @@ func applyWhitelabelUpdate(updates map[string]any) {
 			updates[appLogoUrlSettingKey] = logo
 		}
 	}
+}
+
+// HandleGetPublicBranding serves the white-label identity to pages that render
+// before authentication (the login screen and its tab title). It exposes three
+// display strings and nothing else: no secrets, no policy.
+func (h *DashboardHandler) HandleGetPublicBranding(w http.ResponseWriter, r *http.Request) {
+	out := map[string]any{"appName": "", "appLogoUrl": "", "browserTitle": ""}
+	if h != nil && h.Repo != nil {
+		if s, err := h.Repo.GetSettings(); err == nil && s != nil {
+			out["appName"] = s.AppName
+			out["appLogoUrl"] = s.AppLogoURL
+			out["browserTitle"] = s.BrowserTitle
+		}
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, out)
 }
 
 // sanitizeWhitelabel re-reads the stored values through the same normalizers, so

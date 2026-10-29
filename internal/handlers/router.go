@@ -590,6 +590,8 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	r.Post("/api/auth/login", dashH.HandleAuthLogin)
 	r.Post("/api/auth/logout", dashH.HandleAuthLogout)
 	r.Get("/api/settings/require-login", dashH.HandleRequireLogin)
+	// Pre-auth branding for the login screen: three display strings only.
+	r.Get("/api/branding", dashH.HandleGetPublicBranding)
 	r.Get("/api/tunnel/status", dashH.HandleTunnelStatus)
 
 	// Admin-only operations (health reset, shutdown, update) - strictly requires session cookie or CLI token.

@@ -136,6 +136,10 @@ type SettingsData struct {
 	// interpretation lives in internal/payloadcapture, which owns the
 	// bounds; here they are stored strings — an unknown value must fail
 	// closed, never widen capture.
+	// White-label identity: the sidebar, login screen and browser chrome read
+	// these rather than re-parsing the raw blob per page.
+	AppName    string `json:"appName,omitempty"`
+	AppLogoURL string `json:"appLogoUrl,omitempty"`
 	// BrowserTitle overrides the browser tab title; empty keeps the project
 	// default (or "<appName> - High-Throughput AI Gateway").
 	BrowserTitle                   string `json:"browserTitle,omitempty"`
@@ -337,6 +341,8 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 	// Payload capture. Absent keys fall through to the defaults the
 	// payloadcapture package re-checks; the parse here only copies strings
 	// and a bounded integer.
+	s.AppName = handlerutil.GetString(raw, "appName")
+	s.AppLogoURL = handlerutil.GetString(raw, "appLogoUrl")
 	s.BrowserTitle = handlerutil.GetString(raw, "browserTitle")
 	s.PayloadCaptureMode = handlerutil.GetString(raw, "payloadCaptureMode")
 	s.PayloadCaptureDepth = handlerutil.GetString(raw, "payloadCaptureDepth")

@@ -157,6 +157,10 @@
   let isLoading = $state(true)
   let isAuthChecking = $state(true)
   let isAuthenticatedState = $state(false)
+  // Set by the logout verb: with login disabled the auth probe answers
+  // "authenticated" immediately, so the login screen enters on an explicit
+  // click instead of bouncing the visitor back into the dashboard.
+  let loggedOut = $state(false)
   let requireLogin = $state(false)
   let isCreateComboOpen = $state(false)
   let isMobileMenuOpen = $state(false)
@@ -395,7 +399,9 @@
   </div>
 {:else if (requireLogin && !isAuthenticatedState) || activeTab === 'login'}
   <LoginView
+    autoEnter={!loggedOut}
     onSuccess={() => {
+      loggedOut = false
       isAuthenticatedState = true
       loadData()
       if (activeTab === 'login') {
@@ -460,6 +466,7 @@
         onMenuClick={() => (isMobileMenuOpen = !isMobileMenuOpen)}
         onLogout={() => {
           isAuthenticatedState = false
+          loggedOut = true
           navigate('login')
         }}
       />

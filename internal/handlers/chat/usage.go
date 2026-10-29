@@ -124,6 +124,7 @@ func (h *ChatHandler) LogFailure(
 	// drawer can explain an empty panel.
 	failureUpstreamBody, _ := upstreamBodyFromError(err)
 	failurePayload, failurePayloadState := h.finalizeCapture(ctx, reqID, []byte(responseContent), failureUpstreamBody)
+	failureKind, failureLayer := classifyFailure(err, statusCode)
 	// Upstream refusals sometimes still name the model they rejected for.
 	if len(failureUpstreamBody) > 0 {
 		var probe struct {
@@ -152,6 +153,8 @@ func (h *ChatHandler) LogFailure(
 		"capture":         failureCapture,
 		"payload":         failurePayload,
 		"payloadState":    failurePayloadState,
+		"errorKind":       failureKind,
+		"errorLayer":      failureLayer,
 		"reasoningEffort": reasoningEffortFromRequest(requestBody),
 		"clientKey":       failureClientKey,
 		"clientIp":        middleware.ClientIPFromContext(ctx),
@@ -224,6 +227,30 @@ func reportedModelFor(info *UsageLogInfo, metrics *streamMetrics) string {
 		return info.ReportedModel
 	}
 	return ""
+}
+
+// classifyFailure names the failing layer and a short kind so the drawer can
+// say "Gateway · client_aborted" instead of a bare status code. The terms are
+// the reference's: a 499 is the client's doing, an upstream HTTP error is the
+// provider's, everything else on the failure path is the gateway's.
+func classifyFailure(err error, statusCode int) (kind, layer string) {
+	if statusCode == 499 || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "client_aborted", "client"
+	}
+	var ue *upstreamError
+	if errors.As(err, &ue) {
+		return "upstream_http", "upstream"
+	}
+	switch statusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return "gateway_error", "gateway"
+	case http.StatusTooManyRequests:
+		return "rate_limited", "upstream"
+	case http.StatusForbidden, http.StatusUnauthorized:
+		return "permission_denied", "gateway"
+	default:
+		return "request_failed", "gateway"
+	}
 }
 
 // upstreamBodyFromError extracts the upstream's own body from an upstreamError

@@ -20,6 +20,45 @@
     inFlight?: { count?: number; ips?: string[] }
   } = $props()
 
+  // Token scale for the three token tiles: the reference's cycle
+  // exact → K → M → B → default, shared by every tile and mirrored into
+  // ?scale= so a shared URL shows the same unit.
+  type TokenScale = 'auto' | 'k' | 'm' | 'b' | 'raw'
+  const SCALE_ORDER: TokenScale[] = ['auto', 'k', 'm', 'b', 'raw']
+  const SCALE_LABEL: Record<TokenScale, string> = { auto: 'Auto', k: 'K', m: 'M', b: 'B', raw: 'Exact' }
+  function initialScale(): TokenScale {
+    if (typeof window === 'undefined') return 'auto'
+    const value = new URLSearchParams(window.location.search).get('scale')
+    return value && (SCALE_ORDER as string[]).includes(value) ? (value as TokenScale) : 'auto'
+  }
+  let tokenScale = $state<TokenScale>(initialScale())
+
+  function cycleScale() {
+    const next = SCALE_ORDER[(SCALE_ORDER.indexOf(tokenScale) + 1) % SCALE_ORDER.length]
+    tokenScale = next
+    if (typeof window === 'undefined') return
+    const url = new URL(window.location.href)
+    if (next === 'auto') url.searchParams.delete('scale')
+    else url.searchParams.set('scale', next)
+    window.history.replaceState(window.history.state, '', url.toString())
+  }
+
+  function fmtScaled(value: number | undefined): string {
+    const v = value ?? 0
+    switch (tokenScale) {
+      case 'raw':
+        return v.toLocaleString()
+      case 'k':
+        return `${(v / 1_000).toFixed(1)}K`
+      case 'm':
+        return `${(v / 1_000_000).toFixed(2)}M`
+      case 'b':
+        return `${(v / 1_000_000_000).toFixed(2)}B`
+      default:
+        return fmtTokens(v)
+    }
+  }
+
   const requests = $derived(stats.totalRequests ?? 0)
   const promptTokens = $derived(stats.totalPromptTokens ?? 0)
   const cachedTokens = $derived(stats.totalCachedTokens ?? 0)
@@ -75,25 +114,52 @@
     />
     <StatCard
       label="Input tokens"
-      value={fmtTokens(promptTokens)}
+      value={fmtScaled(promptTokens)}
       detail="Prompt tokens"
       tone="info"
       title={String(promptTokens)}
-    />
+    >
+      {#snippet action()}
+        <button
+          type="button"
+          onclick={cycleScale}
+          class="cursor-pointer rounded-[4px] border border-border-subtle bg-surface px-1 font-code text-[9px] font-bold text-text-muted transition-colors hover:text-text-main"
+          title="Token unit — click to cycle Auto → K → M → B → Exact (shared by all token tiles, kept in ?scale=)"
+        >{SCALE_LABEL[tokenScale]}</button>
+      {/snippet}
+    </StatCard>
     <StatCard
       label="Cached tokens"
-      value={fmtTokens(cachedTokens)}
+      value={fmtScaled(cachedTokens)}
       detail={cacheHitRate === null ? 'Cache hit rate' : `${cacheHitRate}% cache hit rate`}
       tone="info"
       title={String(cachedTokens)}
-    />
+    >
+      {#snippet action()}
+        <button
+          type="button"
+          onclick={cycleScale}
+          class="cursor-pointer rounded-[4px] border border-border-subtle bg-surface px-1 font-code text-[9px] font-bold text-text-muted transition-colors hover:text-text-main"
+          title="Token unit — click to cycle Auto → K → M → B → Exact (shared by all token tiles, kept in ?scale=)"
+        >{SCALE_LABEL[tokenScale]}</button>
+      {/snippet}
+    </StatCard>
     <StatCard
       label="Output tokens"
-      value={fmtTokens(stats.totalCompletionTokens)}
+      value={fmtScaled(stats.totalCompletionTokens)}
       detail="Completion tokens"
       tone="success"
       title={String(stats.totalCompletionTokens ?? 0)}
-    />
+    >
+      {#snippet action()}
+        <button
+          type="button"
+          onclick={cycleScale}
+          class="cursor-pointer rounded-[4px] border border-border-subtle bg-surface px-1 font-code text-[9px] font-bold text-text-muted transition-colors hover:text-text-main"
+          title="Token unit — click to cycle Auto → K → M → B → Exact (shared by all token tiles, kept in ?scale=)"
+        >{SCALE_LABEL[tokenScale]}</button>
+      {/snippet}
+    </StatCard>
     <StatCard
       label="Est. cost"
       value={`~${costIn(stats.totalCost ?? 0)}`}

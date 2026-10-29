@@ -2246,6 +2246,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ code, codeVerifier }),
     }),
+  /** Pre-auth white-label identity for the login screen (display strings only). */
+  getPublicBranding: () =>
+    request<{ appName?: string; appLogoUrl?: string; browserTitle?: string }>('/api/branding'),
   getSystemVersion: () => request<SystemVersionInfo>('/api/version'),
   /**
    * Uploads the white-label logo as multipart/form-data. The body is a

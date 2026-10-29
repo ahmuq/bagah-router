@@ -279,7 +279,7 @@
 
   {#if apiKeys.length === 0}
     <div class="text-center py-12 space-y-3">
-      <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-brand-500/10 text-brand-500">
+      <div class="inline-flex items-center justify-center w-14 h-14 rounded-[12px] bg-brand-500/10 text-brand-500">
         <Key class="w-7 h-7" />
       </div>
       <div class="space-y-1">

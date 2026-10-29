@@ -97,6 +97,10 @@ export interface RequestDetailItem {
   payloadStages?: number
   /** Caller User-Agent as recorded with the row — the client label under the key. */
   clientUserAgent?: string
+  /** Failure classification (client_aborted, upstream_http, gateway_error, …). */
+  errorKind?: string
+  /** Which layer failed: client, upstream or gateway. */
+  errorLayer?: string
   /** Payload capture summary: state, kept stage bitmask, expiry and signals. */
   payload?: {
     state?: string
