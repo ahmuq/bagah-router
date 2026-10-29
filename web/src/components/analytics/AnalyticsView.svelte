@@ -180,7 +180,7 @@
   // Monotonic generation: a silent poll that started before a page/filter
   // change must not land last and pull the reader back to the old view.
   let detailsGeneration = 0
-  async function loadDetails(page = 1, window: Period = period, silent = false) {
+  async function loadDetails(page = 1, window: Period = period, silent = false, withTotal = false) {
     const generation = ++detailsGeneration
     if (!silent) detailsLoading = true
     if (!silent) detailsError = ''
@@ -194,13 +194,14 @@
         detailsStatus === 'all' ? '' : detailsStatus,
         detailsSortKey,
         detailsSortDir,
-        silent
+        silent && !withTotal
       )
       if (generation !== detailsGeneration) return
       if (res && Array.isArray(res.details)) {
         details = res.details
-        // A silent refresh omits the count and keeps the total on screen.
-        if (!silent) detailsTotal = res.total || 0
+        // A silent refresh omits the count and keeps the total on screen; the
+        // slower counted tick (withTotal) refreshes it.
+        if (!silent || withTotal) detailsTotal = res.total || 0
         detailsPage = page
         detailsError = ''
       }
@@ -239,17 +240,28 @@
   // silent, skips the COUNT(*) (count=0) and the loader's generation guard
   // prevents a stale tick from pulling the reader back a page.
   $effect(() => {
-    if (section !== 'details' || !isPanelVisible('details.requests')) return
+    // The same table renders under Overview (overview.recent) and Details
+    // (details.requests); the earlier effect only covered Details, so the
+    // Overview landing page — the default view — still needed a manual reload.
+    const tableVisible = (sec: UsageSection) =>
+      (sec === 'overview' && isPanelVisible('overview.recent')) ||
+      (sec === 'details' && isPanelVisible('details.requests'))
+    if (!tableVisible(section)) return
     let busy = false
+    let tick = 0
     const id = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
-      if (busy) return
+      if (!tableVisible(section) || busy) return
       busy = true
-      void loadDetails(detailsPage, period, true).finally(() => {
+      tick += 1
+      // Every sixth tick (30s) refreshes the total too; the 5s ticks skip the
+      // unbounded COUNT(*) a large window would otherwise run every time.
+      void loadDetails(detailsPage, period, true, tick % 6 === 0).finally(() => {
         busy = false
       })
-      // Counts and latency describe the same window as the table.
-      loadStats(period)
+      // Counts and latency describe the same window as the table. Overview
+      // already polls stats on its own SSE timer.
+      if (section === 'details') loadStats(period)
     }, 5000)
     return () => clearInterval(id)
   })
