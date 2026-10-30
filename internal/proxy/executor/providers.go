@@ -594,6 +594,9 @@ func ForwardCommandcode(w http.ResponseWriter, req *Request) error {
 		return &proxy.UpstreamError{StatusCode: resp.StatusCode, Body: errBody}
 	}
 
+	if !req.IsStream {
+		return handleCommandcodeNonStream(w, req, resp.Body, oreq.Model)
+	}
 	return handleCommandcodeStream(w, req, resp.Body, oreq.Model)
 }
 
