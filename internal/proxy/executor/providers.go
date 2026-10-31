@@ -554,7 +554,8 @@ func ForwardCommandcode(w http.ResponseWriter, req *Request) error {
 		log.Warn("executor", "commandcode unmarshal body", "error", err)
 	}
 
-	reqBody, err := buildCommandcodeBody(req.Body, oreq.Model)
+	body := InjectReasoningContent(req.Body, "commandcode")
+	reqBody, err := buildCommandcodeBody(body, oreq.Model)
 	if err != nil {
 		return fmt.Errorf("marshal commandcode body: %w", err)
 	}
