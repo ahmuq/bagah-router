@@ -32,6 +32,8 @@
   import { copyToClipboard } from '../../lib/clipboard'
   import { fmtModelTokens } from '../../lib/compactNumber'
   import { parseModelIds } from '../../lib/bulk-models'
+  import { notifications } from '../../lib/notifications'
+  import { formatProbeDuration, probeFailureToast, probeSuccessToast } from '../../lib/probeToast'
   import {
     importCustomModelsBestEffort,
     notifyCustomModelsChanged,
@@ -772,6 +774,7 @@
       // numbers again, and only the server knows what those are.
       const fresh = await api.getModelCaps(storageAlias).catch(() => null)
       if (fresh?.caps) modelCaps = { ...modelCaps, ...fresh.caps }
+      notifications.success(`${storageAlias}/${target.id}`, 'Limits saved')
       limitsTarget = null
     } finally {
       limitsSaving = false
@@ -2362,11 +2365,16 @@
     // Probes take seconds; if the panel switches provider mid-flight the
     // verdict belongs to the old provider and must not be written here.
     const pid = providerId
+    // Probe the same id the Copy button hands out: the section's thinking
+    // level is part of it (`model(high)`), so testing the bare id would test
+    // a request shape the operator never sends.
+    const level = resolveThinkingSuffix(modelId)
+    const qualifiedId = `${modelId}${level ? `(${level})` : ''}`
     modelTestStatuses[modelId] = 'testing'
     modelTestErrors[modelId] = null
     if (!silent) activeModelTestError = null
     try {
-      const res = await api.testModel(`${storageAlias}/${modelId}`)
+      const res = await api.testModel(`${storageAlias}/${qualifiedId}`)
       if (pid !== providerId) return
       const verdict = parseModelTestVerdict(res)
       modelTestStatuses[modelId] = verdict.status
@@ -2380,14 +2388,46 @@
       if (!silent && verdict.error) {
         activeModelTestError = `${modelId}: ${verdict.error}`
       }
+      if (!silent) {
+        notifyProbeResult(qualifiedId, res, verdict.status, verdict.error)
+      }
     } catch (err) {
       if (pid !== providerId) return
       modelTestStatuses[modelId] = 'error'
       modelTestLatency[modelId] = undefined
       const msg = err instanceof Error ? err.message : 'Model test failed'
       modelTestErrors[modelId] = msg
-      if (!silent) activeModelTestError = `${modelId}: ${msg}`
+      if (!silent) {
+        activeModelTestError = `${modelId}: ${msg}`
+        const toast = probeFailureToast(storageAlias, qualifiedId, msg)
+        notifications.error(toast.detail, toast.title, toast.copyText)
+      }
     }
+  }
+
+  /**
+   * A finished probe always says something out loud. The row keeps the inline
+   * verdict — status icon, error text, latency — but a list of dozens of models
+   * hides that row's answer, and a failure whose only witness is a tiny red
+   * icon is a failure nobody reads.
+   */
+  function notifyProbeResult(
+    qualifiedId: string,
+    res: { latencyMs?: number; sample?: string; reportedModel?: string },
+    status: ModelTestStatus,
+    error: string | null | undefined
+  ) {
+    if (status === 'ok') {
+      const toast = probeSuccessToast(storageAlias, qualifiedId, res.latencyMs, res.sample, res.reportedModel)
+      notifications.success(toast.detail, toast.title, toast.copyText)
+      return
+    }
+    const toast = probeFailureToast(storageAlias, qualifiedId, error)
+    if (status === 'blocked') {
+      notifications.warning(toast.detail, toast.title, toast.copyText)
+      return
+    }
+    notifications.error(toast.detail, toast.title, toast.copyText)
   }
 
   async function handleDisableModel(modelId: string) {
@@ -2395,8 +2435,11 @@
     disabledModelIds = updated
     try {
       await api.saveDisabledModels(storageAlias, updated)
+      notifications.success(modelId, 'Model disabled')
     } catch (err) {
       console.error('Failed to disable model:', err)
+      const msg = err instanceof Error ? err.message : 'Unable to update model'
+      notifications.error(msg, 'Failed to disable model')
     }
   }
 
@@ -2405,8 +2448,11 @@
     disabledModelIds = updated
     try {
       await api.saveDisabledModels(storageAlias, updated)
+      notifications.success(modelId, 'Model enabled')
     } catch (err) {
       console.error('Failed to enable model:', err)
+      const msg = err instanceof Error ? err.message : 'Unable to update model'
+      notifications.error(msg, 'Failed to enable model')
     }
   }
 
@@ -2655,9 +2701,12 @@
       const verdict = parseModelTestVerdict(res)
       compatibleTestResults[modelId] = verdict.status
       compatibleTestErrors[modelId] = verdict.error
+      notifyProbeResult(modelId, res, verdict.status, verdict.error)
     } catch (err) {
       compatibleTestResults[modelId] = 'error'
       compatibleTestErrors[modelId] = err instanceof Error ? err.message : 'Model test failed'
+      const toast = probeFailureToast(storageAlias, modelId, compatibleTestErrors[modelId])
+      notifications.error(toast.detail, toast.title, toast.copyText)
     } finally {
       compatibleTesting[modelId] = false
     }
@@ -3264,8 +3313,10 @@
         const modelsData = await fetchProviderModelsData(providerId, storageAlias)
         customModels = modelsData.customModels
         notifyCustomModelsChanged()
+        notifications.success(`${storageAlias}/${modelId}`, 'Model deleted')
       } catch (err) {
-        alert(`Failed to delete model: ${err instanceof Error ? err.message : String(err)}`)
+        const msg = err instanceof Error ? err.message : String(err)
+        notifications.error(msg, 'Failed to delete model')
       }
       return
     }
@@ -4421,22 +4472,34 @@
                     </span>
                   </div>
                   {#if providerConnections.length > 0}
-                    <div class="relative group/btn">
-                      <button
-                        type="button"
-                        onclick={() => handleTestCompatibleModel(row.id)}
-                        disabled={isTestingRow}
-                        class="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary transition-colors cursor-pointer"
-                      >
-                        <Icon name={isTestingRow ? 'progress_activity' : 'science'} size={13} style={isTestingRow ? 'animation: spin 1s linear infinite' : undefined} />
-                      </button>
-                      <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
-                        {isTestingRow ? 'Testing...' : 'Test'}
-                      </span>
-                    </div>
-                  {/if}
-                  {#if tStatus && compatibleTestLatency[row.id] !== undefined}
-                    <span class="text-xs text-text-muted font-mono">{compatibleTestLatency[row.id]} ms</span>
+                    <button
+                      type="button"
+                      onclick={() => handleTestCompatibleModel(row.id)}
+                      disabled={isTestingRow}
+                      class="flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-text-muted transition-colors hover:border-border hover:text-text-main disabled:opacity-60"
+                      title={compatibleTestErrors[row.id] ||
+                        (tStatus === 'ok'
+                          ? `Last probe OK in ${formatProbeDuration(compatibleTestLatency[row.id])} — click to re-test`
+                          : 'Test this model through the gateway')}
+                      aria-label="Test {displayAlias()}/{row.id}"
+                    >
+                      {#if isTestingRow}
+                        <Icon name="progress_activity" size={11} class="animate-spin text-primary" />
+                        <span>Testing…</span>
+                      {:else if tStatus === 'ok'}
+                        <Icon name="check" size={11} class="text-green-500" />
+                        <span class="tabular-nums">{formatProbeDuration(compatibleTestLatency[row.id])}</span>
+                      {:else if tStatus === 'blocked'}
+                        <Icon name="schedule" size={11} class="text-amber-500" />
+                        <span>Blocked</span>
+                      {:else if tStatus === 'error'}
+                        <Icon name="error" size={11} class="text-red-500" />
+                        <span>Fail</span>
+                      {:else}
+                        <Icon name="science" size={11} />
+                        <span>Test</span>
+                      {/if}
+                    </button>
                   {/if}
                   <!-- Enable/disable this one row. A disabled row stops being
                        published by /v1/models and disappears from the pickers,
@@ -4703,41 +4766,36 @@
                 </span>
               {/if}
 
-            <!-- Test button -->
-            <div class="relative shrink-0 group/btn">
-              <button
-                type="button"
-                onclick={() => testModel(model.id)}
-                disabled={isTestingThis}
-                class="rounded p-0.5 text-text-muted transition-opacity hover:bg-sidebar hover:text-primary opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-                title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test Passed' : 'Test')}
-              >
-                {#if isTestingThis}
-                  <Icon name="progress_activity" size={13} class="animate-spin text-primary" />
-                {:else if testStatus === 'ok'}
-                  <Icon name="check" size={13} class="text-green-500" />
-                {:else if testStatus === 'blocked'}
-                  <Icon name="schedule" size={13} class="text-amber-500" />
-                {:else if testStatus === 'error'}
-                  <Icon name="error" size={13} class="text-red-500" />
-                {:else}
-                  <Icon name="science" size={13} />
-                {/if}
-              </button>
-              <span class="pointer-events-none absolute mt-1 top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity z-20 bg-surface-2 px-1 rounded shadow border border-border">
-                {#if isTestingThis}
-                  Testing...
-                {:else if testStatus === 'ok'}
-                  Passed
-                {:else if testStatus === 'blocked'}
-                  {modelTestErrors[model.id] || 'Blocked — account in cooldown'}
-                {:else if testStatus === 'error'}
-                  {modelTestErrors[model.id] || 'Failed'}
-                {:else}
-                  Test
-                {/if}
-              </span>
-            </div>
+            <!-- Test: the verdict stays on the row, and the same verdict is
+                 spoken as a toast — a list of dozens hides one red icon. -->
+            <button
+              type="button"
+              onclick={() => testModel(model.id)}
+              disabled={isTestingThis}
+              class="flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-text-muted transition-colors hover:border-border hover:text-text-main disabled:opacity-60"
+              title={modelTestErrors[model.id] ||
+                (testStatus === 'ok'
+                  ? `Last probe OK in ${formatProbeDuration(modelTestLatency[model.id])} — click to re-test`
+                  : 'Test this model through the gateway')}
+              aria-label="Test {fullModelId}"
+            >
+              {#if isTestingThis}
+                <Icon name="progress_activity" size={11} class="animate-spin text-primary" />
+                <span>Testing…</span>
+              {:else if testStatus === 'ok'}
+                <Icon name="check" size={11} class="text-green-500" />
+                <span class="tabular-nums">{formatProbeDuration(modelTestLatency[model.id])}</span>
+              {:else if testStatus === 'blocked'}
+                <Icon name="schedule" size={11} class="text-amber-500" />
+                <span>Blocked</span>
+              {:else if testStatus === 'error'}
+                <Icon name="error" size={11} class="text-red-500" />
+                <span>Fail</span>
+              {:else}
+                <Icon name="science" size={11} />
+                <span>Test</span>
+              {/if}
+            </button>
             <!-- Copy button -->
             <div class="relative shrink-0 group/btn">
               <button

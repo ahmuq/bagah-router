@@ -1902,7 +1902,19 @@ export const api = {
    * for a plain LLM model.
    */
   testModel: (model: string, kind?: string) =>
-    request<{ ok: boolean; error?: string; note?: string; latencyMs?: number; status?: number; blocked?: boolean; resetAt?: string }>('/api/models/test', {
+    request<{
+      ok: boolean
+      error?: string
+      note?: string
+      latencyMs?: number
+      status?: number
+      blocked?: boolean
+      resetAt?: string
+      /** Text a passing probe answered with; absent for media probes. */
+      sample?: string
+      /** The model id the upstream named in its own response, verbatim. */
+      reportedModel?: string
+    }>('/api/models/test', {
       method: 'POST',
       body: JSON.stringify({ model, kind }),
     }),

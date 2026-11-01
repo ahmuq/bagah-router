@@ -160,3 +160,65 @@ func TestReadProbeResult_ReviewerFindingsAndRequirements(t *testing.T) {
 		}
 	})
 }
+
+// A passing chat probe reports what it actually saw: the upstream's own model
+// id and the first text it answered with. The reported id is not the requested
+// one when the upstream names something else — that mismatch is the finding.
+func TestReadProbeResult_ReportsSampleAndUpstreamModel(t *testing.T) {
+	tests := []struct {
+		name         string
+		body         string
+		wantSample   string
+		wantReported string
+		wantOK       bool
+	}{
+		{
+			name:         "upstream names a different model",
+			body:         `{"model":"deepseek-v4.1-flash","choices":[{"message":{"content":"Hello there"},"finish_reason":"stop"}]}`,
+			wantSample:   "Hello there",
+			wantReported: "deepseek-v4.1-flash",
+			wantOK:       true,
+		},
+		{
+			name:         "reasoning fills a starved budget",
+			body:         `{"model":"kimi-k3","choices":[{"message":{"content":"","reasoning_content":"The answer is 42"},"finish_reason":"length"}]}`,
+			wantSample:   "The answer is 42",
+			wantReported: "kimi-k3",
+			wantOK:       true,
+		},
+		{
+			name:       "no model field means no reported id",
+			body:       `{"choices":[{"message":{"content":"ok"}}]}`,
+			wantSample: "ok",
+			wantOK:     true,
+		},
+		{
+			name:   "embedding carries neither",
+			body:   `{"data":[{"embedding":[0.1,0.2]}]}`,
+			wantOK: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			rec.WriteHeader(http.StatusOK)
+			rec.Write([]byte(tt.body))
+
+			kind := ""
+			if strings.Contains(tt.body, "embedding") {
+				kind = "embedding"
+			}
+			res := readProbeResult(rec, kind)
+			if res.OK != tt.wantOK {
+				t.Fatalf("OK = %v, want %v (error %q)", res.OK, tt.wantOK, res.Error)
+			}
+			if res.Sample != tt.wantSample {
+				t.Errorf("Sample = %q, want %q", res.Sample, tt.wantSample)
+			}
+			if res.ReportedModel != tt.wantReported {
+				t.Errorf("ReportedModel = %q, want %q", res.ReportedModel, tt.wantReported)
+			}
+		})
+	}
+}

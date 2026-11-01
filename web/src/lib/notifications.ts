@@ -11,6 +11,8 @@ export interface Notification {
   title?: string | null
   duration: number
   dismissible: boolean
+  /** When set, the toast offers a Copy action for exactly this text. */
+  copyText?: string
 }
 
 let idCounter = 0
@@ -28,6 +30,7 @@ function createNotificationStore() {
     title?: string | null
     duration?: number
     dismissible?: boolean
+    copyText?: string
   }): number {
     const id = ++idCounter
     const entry: Notification = {
@@ -37,6 +40,7 @@ function createNotificationStore() {
       title: opts.title || null,
       duration: opts.duration ?? 5000,
       dismissible: opts.dismissible ?? true,
+      ...(opts.copyText ? { copyText: opts.copyText } : {}),
     }
     update((list) => [...list, entry])
     if (entry.duration > 0) {
@@ -50,14 +54,14 @@ function createNotificationStore() {
     addNotification,
     removeNotification,
     clearAll: () => update(() => []),
-    success: (message: string, title?: string | null) =>
-      addNotification({ type: 'success', message, title }),
-    error: (message: string, title?: string | null) =>
-      addNotification({ type: 'error', message, title, duration: 8000 }),
-    warning: (message: string, title?: string | null) =>
-      addNotification({ type: 'warning', message, title }),
-    info: (message: string, title?: string | null) =>
-      addNotification({ type: 'info', message, title }),
+    success: (message: string, title?: string | null, copyText?: string) =>
+      addNotification({ type: 'success', message, title, copyText }),
+    error: (message: string, title?: string | null, copyText?: string) =>
+      addNotification({ type: 'error', message, title, duration: 8000, copyText }),
+    warning: (message: string, title?: string | null, copyText?: string) =>
+      addNotification({ type: 'warning', message, title, copyText }),
+    info: (message: string, title?: string | null, copyText?: string) =>
+      addNotification({ type: 'info', message, title, copyText }),
   }
 }
 

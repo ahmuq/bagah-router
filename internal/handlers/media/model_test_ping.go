@@ -268,6 +268,14 @@ type testModelResult struct {
 	Error     string `json:"error,omitempty"`
 	Blocked   bool   `json:"blocked,omitempty"`
 	ResetAt   string `json:"resetAt,omitempty"`
+	// Sample and ReportedModel are what a passing probe actually saw: the
+	// first slice of text the model answered with, and the id the upstream
+	// named in its own response. ReportedModel is deliberately verbatim and
+	// never falls back to the requested id — a probe answered by a different
+	// model than it asked for is the finding, and filling in the ask would
+	// report it as if it were the answer.
+	Sample        string `json:"sample,omitempty"`
+	ReportedModel string `json:"reportedModel,omitempty"`
 }
 
 // readProbeResult decides pass or fail from the probe response.
@@ -278,7 +286,9 @@ func readProbeResult(rec *httptest.ResponseRecorder, kind string) testModelResul
 
 	// Check for inconclusive mid-stream timeout / abort (e.g. status 499/504 with valid first token stream data)
 	if (status == 499 || status == 504) && hasReceivedFirstToken(body) {
-		return testModelResult{OK: true, Status: status, Note: "inconclusive (first token received)"}
+		res := testModelResult{OK: true, Status: status, Note: "inconclusive (first token received)"}
+		res.Sample, res.ReportedModel = parsed.probeSample()
+		return res
 	}
 	if (status == 499 || status == 504) && len(bytes.TrimSpace(body)) == 0 {
 		return testModelResult{Status: status, Error: ""}
@@ -297,7 +307,31 @@ func readProbeResult(rec *httptest.ResponseRecorder, kind string) testModelResul
 		return res
 	}
 
-	return verdictForKind(kind, parsed, status)
+	res := verdictForKind(kind, parsed, status)
+	if res.OK {
+		res.Sample, res.ReportedModel = parsed.probeSample()
+	}
+	return res
+}
+
+// probeSample reports what a passing probe saw: the first slice of text the
+// model answered with, and the model id the upstream named in its own
+// response. Both are empty when the response carried neither — an embedding or
+// an image probe has no text and no `model` field, and a chat reply that names
+// nothing must not be reported as having named the requested id.
+func (b probeBody) probeSample() (sample, reported string) {
+	reported = b.fieldString("model")
+	choice, ok := b.firstChoice()
+	if !ok {
+		return "", reported
+	}
+	sample = choice.content
+	if sample == "" {
+		// A reasoning model that spent its budget thinking still answered; the
+		// reasoning text is the only evidence of that and is worth showing.
+		sample = choice.reasoning
+	}
+	return truncateDetail(sample, probeTextLimit), reported
 }
 
 func hasReceivedFirstToken(body []byte) bool {

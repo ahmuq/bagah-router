@@ -2,6 +2,7 @@
   import Icon from './Icon.svelte'
   // Port of the toast stack in upstream DashboardLayout.js.
   import { notifications, type NotificationType } from '../notifications'
+  import { copyToClipboard } from '../clipboard'
 
   function toastStyle(type: NotificationType): { wrapper: string; icon: string } {
     if (type === 'success') {
@@ -41,6 +42,15 @@
           {#if n.title}<p class="text-[12px] font-semibold text-text-main mb-0.5">{n.title}</p>{/if}
           <p class="text-[12px] text-text-muted whitespace-pre-wrap break-words">{n.message}</p>
         </div>
+        {#if n.copyText}
+          <button
+            type="button"
+            onclick={() => copyToClipboard(n.copyText ?? '')}
+            class="shrink-0 rounded-[5px] border border-current/25 px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer hover:bg-current/10"
+          >
+            Copy
+          </button>
+        {/if}
         {#if n.dismissible}
           <button
             type="button"
