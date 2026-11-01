@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from '../lib/ui/Icon.svelte'
   // Port of upstream src/app/(dashboard)/dashboard/proxy-pools/page.js
-  import { onMount } from 'svelte'
+  import { onMount, onDestroy } from 'svelte'
   import Badge from '../lib/ui/Badge.svelte'
   import Button from '../lib/ui/Button.svelte'
   import Card from '../lib/ui/Card.svelte'
@@ -11,7 +11,9 @@
   import Menu from '../lib/ui/Menu.svelte'
   import MenuItem from '../lib/ui/MenuItem.svelte'
   import CountedSelect from '../lib/ui/CountedSelect.svelte'
-  import { api, getAuthHeaders, type ProxyPool } from '../api/client'
+  import { api, getAuthHeaders, type ProviderConnection, type ProxyPool } from '../api/client'
+  import { PROVIDER_ID_TO_ALIAS } from '../lib/models'
+  import { poolInFlightFrom, type ProviderStrategies } from '../lib/poolInFlight'
   import { notifications } from '../lib/notifications'
   import { parseProxyLine } from '../lib/proxy-import'
   import {
@@ -114,9 +116,85 @@
     }
   }
 
+  // Live in-flight per pool.
+  //
+  // The tracker counts in-flight requests per ACCOUNT (connection id), and a
+  // connection records the pool it egresses through, so a pool's live number is
+  // the sum of its bound connections' counts. No new endpoint is needed: the
+  // usage stream already carries `pending.byAccount`, and the dashboard already
+  // loads the connections.
+  let poolInFlight = $state<Record<string, number>>({})
+  let streamLive = $state(false)
+  let stream: AbortController | null = null
+  let reconnect: ReturnType<typeof setTimeout> | null = null
+
+  async function connectStream() {
+    if (typeof window === 'undefined') return
+    stream?.abort()
+    stream = new AbortController()
+    try {
+      const res = await fetch('/api/usage/stream', { headers: getAuthHeaders(), signal: stream.signal })
+      if (!res.ok || !res.body) throw new Error(`stream ${res.status}`)
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith('data: ')) continue
+          try {
+            const data = JSON.parse(trimmed.slice(6))
+            const byAccount = data?.pending?.byAccount
+            if (!byAccount || typeof byAccount !== 'object') continue
+            poolInFlight = poolInFlightFrom(
+              byAccount as Record<string, Record<string, number>>,
+              connections,
+              settings?.providerStrategies,
+              (provider) => PROVIDER_ID_TO_ALIAS[provider],
+            )
+            streamLive = true
+          } catch {
+            // A frame that fails to parse must not drop the feed.
+          }
+        }
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') streamLive = false
+    } finally {
+      if (!stream?.signal.aborted) {
+        streamLive = false
+        reconnect = setTimeout(() => void connectStream(), 3000)
+      }
+    }
+  }
+
   onMount(() => {
-    fetchProxyPools()
+    void fetchProxyPools()
+    void loadConnections()
+    void connectStream()
   })
+  onDestroy(() => {
+    if (reconnect) clearTimeout(reconnect)
+    stream?.abort()
+  })
+
+  let connections = $state<ProviderConnection[]>([])
+  let settings = $state<{ providerStrategies?: ProviderStrategies } | null>(null)
+
+  async function loadConnections() {
+    const [rows, settingsResult] = await Promise.allSettled([api.getConnections(), api.getSettings()])
+    if (rows.status === 'fulfilled') connections = Array.isArray(rows.value) ? rows.value : []
+    // The pool gauge is additive: a failed read leaves it empty rather than
+    // breaking the page.
+    if (settingsResult.status === 'fulfilled') {
+      settings = settingsResult.value as { providerStrategies?: ProviderStrategies }
+    }
+  }
 
   // Close the Deploy Relay menu on outside click (upstream parity).
   $effect(() => {
@@ -1055,6 +1133,16 @@
                     <Badge size="sm">
                       {pool.boundConnectionCount || 0} bound
                     </Badge>
+                    <!-- Live, from the usage stream: requests this pool is
+                         carrying right now. A pool with traffic is the one fact
+                         a probe cannot tell you. -->
+                    {#if (poolInFlight[pool.id] ?? 0) > 0}
+                      <Badge variant="success" size="sm" dot>
+                        {poolInFlight[pool.id]} in flight
+                      </Badge>
+                    {:else if streamLive}
+                      <Badge variant="default" size="sm">idle</Badge>
+                    {/if}
                   </div>
                   <p class="text-xs text-text-muted truncate mt-1">{pool.proxyUrl}</p>
                   {#if pool.noProxy}

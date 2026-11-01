@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"9router/proxy/internal/models"
 )
@@ -34,7 +35,8 @@ const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 	COALESCE(parentKeyId, ''), COALESCE(shareLinkCode, ''),
 	COALESCE(issuedClientIp, ''), COALESCE(issuedClientIpKey, ''),
 	keyHash, lookupHash, keyDisplay,
-	expiresAt, lastUsedAt, usedCount, metadata, planId`
+	expiresAt, lastUsedAt, usedCount, metadata, planId,
+	COALESCE(banReason, ''), COALESCE(bannedUntil, '')`
 
 // apiKeyScan returns the Scan destinations for apiKeyColumns plus an applier
 // that must run after Scan has filled the nullable columns.
@@ -46,16 +48,20 @@ func apiKeyScan(k *models.APIKey) (dest []any, apply func()) {
 	var expiresAt, lastUsedAt, metadata sql.NullString
 	var usedCount sql.NullInt64
 	var planID sql.NullString
+	var banReason, bannedUntil sql.NullString
 	dest = []any{&k.ID, &k.Key, &nameVal, &machineVal, &k.IsActive, &k.CreatedAt,
 		&rateRPM, &rateTPM, &rateConc, &tokenQuota, &queueTimeout, &dailyQuota, &monthlyQuota,
 		&k.ParentKeyID, &k.ShareLinkCode, &k.IssuedClientIP, &k.IssuedClientIPKey,
 		&keyHash, &lookupHash, &keyDisplay,
-		&expiresAt, &lastUsedAt, &usedCount, &metadata, &planID}
+		&expiresAt, &lastUsedAt, &usedCount, &metadata, &planID,
+		&banReason, &bannedUntil}
 	apply = func() {
 		applyApiKeyNulls(k, nameVal, machineVal, rateRPM, rateTPM, rateConc, tokenQuota, queueTimeout, usedCount,
 			keyHash, lookupHash, keyDisplay, expiresAt, lastUsedAt, metadata, planID)
 		k.DailyQuota = intFromNull(dailyQuota)
 		k.MonthlyQuota = intFromNull(monthlyQuota)
+		k.BanReason = banReason.String
+		k.BannedUntil = bannedUntil.String
 	}
 	return dest, apply
 }
@@ -239,4 +245,56 @@ func (r *Repo) SetApiKeyDisplay(id, keyDisplay string) error {
 		return fmt.Errorf("set api key display %s: %w", id, errNoSuchApiKey)
 	}
 	return nil
+}
+
+// BanApiKey marks a key as banned, optionally until a deadline. An empty
+// bannedUntil is permanent. isActive is deliberately untouched: a ban is a
+// refusal at the door with a reason, while isActive is the operator's own
+// switch, and conflating them meant an unban could silently re-enable a key the
+// operator had turned off.
+func (r *Repo) BanApiKey(id, reason, bannedUntil string) error {
+	if _, err := r.db.Exec(
+		`UPDATE apiKeys SET banReason = ?, bannedUntil = ? WHERE id = ?`,
+		strings.TrimSpace(reason), strings.TrimSpace(bannedUntil), id,
+	); err != nil {
+		return fmt.Errorf("ban api key: %w", err)
+	}
+	return nil
+}
+
+// UnbanApiKey clears both ban columns. The reason is cleared with the deadline
+// so a later ban cannot inherit the previous one's explanation; the audit row
+// written by the handler is what preserves the history.
+func (r *Repo) UnbanApiKey(id string) error {
+	if _, err := r.db.Exec(
+		`UPDATE apiKeys SET banReason = '', bannedUntil = '' WHERE id = ?`, id,
+	); err != nil {
+		return fmt.Errorf("unban api key: %w", err)
+	}
+	return nil
+}
+
+// IsApiKeyBanned reports whether a key is currently banned and, for a temporary
+// ban, when it lapses. An empty bannedUntil with a non-empty reason is
+// permanent: a row that says why but names no deadline has no deadline.
+//
+// A past deadline is not a ban — the row is left as written so the operator can
+// still see what happened, but the door opens on schedule without SQL.
+func IsApiKeyBanned(k *models.APIKey, now time.Time) (banned bool, until string) {
+	if k == nil || strings.TrimSpace(k.BanReason) == "" {
+		return false, ""
+	}
+	if strings.TrimSpace(k.BannedUntil) == "" {
+		return true, ""
+	}
+	expires, err := time.Parse(time.RFC3339, k.BannedUntil)
+	if err != nil {
+		// An unparseable deadline must not read as "expired": the operator asked
+		// for a ban and losing that is worse than a ban that outlives its text.
+		return true, k.BannedUntil
+	}
+	if now.Before(expires) {
+		return true, k.BannedUntil
+	}
+	return false, ""
 }

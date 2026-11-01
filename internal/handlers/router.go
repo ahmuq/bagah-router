@@ -308,11 +308,16 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Post("/api/proxy-pools/netlify-deploy", relayH.HandleNetlifyDeploy)
 
 	r.Get("/api/keys", dashH.HandleGetApiKeys)
+	r.Get("/api/keys/banned", dashH.HandleListBannedKeys)
 	r.Post("/api/keys", dashH.HandleCreateApiKey)
 	r.Delete("/api/keys/{id}", dashH.HandleDeleteApiKey)
 	r.Put("/api/keys/{id}/toggle", dashH.HandleToggleApiKey)
 	r.Post("/api/keys/{id}/rotate", dashH.HandleRotateApiKey)
 	r.Post("/api/keys/{id}/reset-quota", dashH.HandleResetApiKeyQuota)
+	// A ban keeps the row, records why and refuses at the door; see
+	// apikey_bans.go for how it differs from disable and revoke.
+	r.Post("/api/keys/{id}/ban", dashH.HandleBanApiKey)
+	r.Delete("/api/keys/{id}/ban", dashH.HandleUnbanApiKey)
 	r.Get("/api/keys/{id}/models", dashH.HandleGetApiKeyModels)
 	r.Put("/api/keys/{id}/models", dashH.HandleSetApiKeyModels)
 	r.Put("/api/keys/{id}", dashH.HandleUpdateApiKey)

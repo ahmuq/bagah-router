@@ -103,6 +103,11 @@ func (h *DashboardHandler) HandleGetApiKeys(w http.ResponseWriter, r *http.Reque
 			// Share provenance (the list's "shared · …" line): which link minted
 			// the key, the parent it belongs to and the claiming address.
 			// Address and link are operator-visible only.
+			// Ban state travels with the row: the table marks a banned key and
+			// the Banned Users dialog reads reason + deadline from here rather
+			// than issuing a second fetch per row.
+			"banReason":         k.BanReason,
+			"bannedUntil":       k.BannedUntil,
 			"shareLinkCode":     k.ShareLinkCode,
 			"parentKeyId":       k.ParentKeyID,
 			"issuedClientIp":    ternary(privileged, k.IssuedClientIP, ""),

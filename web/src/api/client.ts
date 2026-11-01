@@ -122,7 +122,9 @@ export interface ProviderConnection {
   lastErrorSource?: 'chat' | null
   displayName?: string | null
   assignedModel?: string | null
-  providerSpecificData?: { assignedModel?: string | null; [key: string]: unknown }
+  /** The proxy pool this connection egresses through, when one is bound. */
+  proxyPoolId?: string | null
+  providerSpecificData?: { assignedModel?: string | null; proxyPoolId?: string; [key: string]: unknown }
 }
 
 export interface Combo {
@@ -231,6 +233,10 @@ export interface APIKey {
   usedTokens?: number
   /** How long a request waits for a free concurrency slot, in ms. 0 uses the server default. */
   queueTimeoutMs?: number
+  /** Operator-facing reason this key is banned. Empty means not banned. */
+  banReason?: string
+  /** RFC3339 UTC deadline of the ban; empty with a reason means permanent. */
+  bannedUntil?: string
   /** RFC3339 UTC. Empty means the key never expires. */
   expiresAt?: string
   lastUsedAt?: string
@@ -1603,6 +1609,25 @@ export const api = {
 
   // API Keys
   getApiKeys: () => request<APIKey[]>('/api/keys'),
+  /** Bans a key: the row stays, the reason is recorded, the door refuses. */
+  banApiKey: (id: string, reason: string, durationMinutes: number) =>
+    request<{ status: string; id: string; reason: string; bannedUntil: string }>(
+      `/api/keys/${encodeURIComponent(id)}/ban`,
+      { method: 'POST', body: JSON.stringify({ reason, durationMinutes }) },
+    ),
+  unbanApiKey: (id: string) =>
+    request<{ status: string; id: string }>(`/api/keys/${encodeURIComponent(id)}/ban`, { method: 'DELETE' }),
+  getBannedKeys: () =>
+    request<{
+      banned: Array<{
+        id: string
+        name: string
+        keyDisplay: string
+        reason: string
+        bannedUntil: string
+        permanent: boolean
+      }>
+    }>('/api/keys/banned'),
   createApiKey: (payload: { name?: string; machineId?: string; key?: string }) =>
     request<{ success: boolean; id: string; key: string }>('/api/keys', {
       method: 'POST',

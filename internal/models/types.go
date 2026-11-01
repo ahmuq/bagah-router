@@ -93,6 +93,11 @@ type APIKey struct {
 	LastUsedAt *string `json:"lastUsedAt,omitempty"`
 	UsedCount  *int    `json:"usedCount,omitempty"`
 	Metadata   *string `json:"metadata,omitempty"`
+	// Ban: while BannedUntil is in the future (or empty, meaning permanent) the
+	// key is refused at the door. BanReason is operator-facing and survives an
+	// unban long enough for the audit row to name it.
+	BanReason   string `json:"banReason,omitempty"`
+	BannedUntil string `json:"bannedUntil,omitempty"`
 	// F-3 Plans: id of the reusable policy template this key inherits from.
 	// Empty means no plan; plan values are defaults the key can override.
 	PlanID *string `json:"planId,omitempty"`

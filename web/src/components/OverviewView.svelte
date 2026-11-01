@@ -9,7 +9,7 @@
    * down with the component), because this box may be a 1 vCPU router.
    */
   import { onDestroy, onMount } from 'svelte'
-  import { api, type Combo, type DatabaseStats, type ProviderConnection, type ProviderNode, type SystemVersionInfo } from '../api/client'
+  import { api, getAuthHeaders, type Combo, type DatabaseStats, type ProviderConnection, type ProviderNode, type SystemVersionInfo } from '../api/client'
   import Card from '../lib/ui/Card.svelte'
   import StatCard from '../lib/ui/StatCard.svelte'
   import Toggle from '../lib/ui/Toggle.svelte'
@@ -33,6 +33,7 @@
     totalCachedTokens?: number
     totalCost?: number
     activeRequests?: unknown[]
+    pending?: { count?: number; ips?: string[] }
     statusCounts?: Record<string, number>
     latency?: { avgTtftMs?: number; p50Ms?: number; p95Ms?: number; p99Ms?: number; samples?: number }
     byProvider?: Record<string, { requests?: number; cost?: number }>
@@ -62,7 +63,12 @@
 
   const connected = $derived(connections.filter((c) => c.isActive !== 0).length)
   const providerCount = $derived(new Set(connections.map((c) => c.provider)).size + providerNodes.length)
-  const inFlight = $derived(usage.activeRequests?.length ?? 0)
+  // The stream carries the admission gauge directly — a request that has been
+  // admitted but has not reached the tracker's active ring yet still counts as
+  // in flight. Falling back to the ring length keeps the number honest on an
+  // install whose stream is disconnected.
+  const inFlight = $derived(usage.pending?.count ?? usage.activeRequests?.length ?? 0)
+  const inFlightIPs = $derived(usage.pending?.ips?.length ?? 0)
   const requests = $derived(usage.totalRequests ?? 0)
   const errors = $derived(usage.statusCounts?.error ?? 0)
   const errorRate = $derived(requests > 0 ? Math.round((errors / requests) * 1000) / 10 : 0)
@@ -91,14 +97,78 @@
   }
 
   let timer: ReturnType<typeof setInterval> | null = null
+  let stream: AbortController | null = null
+  let reconnect: ReturnType<typeof setTimeout> | null = null
+  let streamLive = $state(false)
+
+  /**
+   * The in-flight gauge is the one number on this page that is wrong the moment
+   * it is printed. Polling it every five seconds meant a burst that finished in
+   * two never showed up at all, so the gateway's own SSE stream feeds it: the
+   * same `/api/usage/stream` the Usage page subscribes to, which pushes a
+   * snapshot whenever the tracker changes.
+   *
+   * The slower poll stays for everything else (usage totals, version, storage),
+   * because those change on a scale a stream would only add traffic for.
+   */
+  async function connectStream() {
+    if (typeof window === 'undefined') return
+    stream?.abort()
+    stream = new AbortController()
+    try {
+      const res = await fetch('/api/usage/stream', {
+        headers: getAuthHeaders(),
+        signal: stream.signal,
+      })
+      if (!res.ok || !res.body) throw new Error(`stream ${res.status}`)
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith('data: ')) continue
+          try {
+            const data = JSON.parse(trimmed.slice(6))
+            if (data.pending || Array.isArray(data.activeRequests)) {
+              usage = {
+                ...usage,
+                pending: data.pending ?? usage.pending,
+                activeRequests: Array.isArray(data.activeRequests) ? data.activeRequests : usage.activeRequests,
+              }
+              streamLive = true
+            }
+          } catch {
+            // A frame that fails to parse is not a reason to drop the feed.
+          }
+        }
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') streamLive = false
+    } finally {
+      if (!stream?.signal.aborted) {
+        streamLive = false
+        // The stream ends when the gateway restarts; reconnect rather than
+        // leaving the gauge frozen at its last value.
+        reconnect = setTimeout(() => void connectStream(), 3000)
+      }
+    }
+  }
+
   onMount(() => {
     void load()
-    // In-flight counts only move while something is moving; five seconds is the
-    // cadence the Usage page already polls at, so the two views agree.
-    timer = setInterval(() => void load(), 5000)
+    void connectStream()
+    timer = setInterval(() => void load(), 30000)
   })
   onDestroy(() => {
     if (timer) clearInterval(timer)
+    if (reconnect) clearTimeout(reconnect)
+    stream?.abort()
   })
 
   function fmtMs(ms?: number): string {
@@ -139,7 +209,11 @@
       <StatCard
         label="In flight"
         value={String(inFlight)}
-        detail="Requests being served right now"
+        detail={inFlight > 0
+          ? `${inFlightIPs} client${inFlightIPs === 1 ? '' : 's'}${streamLive ? ' · live' : ''}`
+          : streamLive
+            ? 'Nothing in flight · live'
+            : 'Requests being served right now'}
         tone={inFlight > 0 ? 'success' : 'accent'}
       />
     </div>

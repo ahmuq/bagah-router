@@ -20,9 +20,12 @@
   import { notifications } from '../../lib/notifications'
   import { copyToClipboard } from '../../lib/clipboard'
   import Card from '../../lib/ui/Card.svelte'
+  import Modal from '../../lib/ui/Modal.svelte'
+  import Button from '../../lib/ui/Button.svelte'
   import Menu from '../../lib/ui/Menu.svelte'
   import MenuItem from '../../lib/ui/MenuItem.svelte'
   import ApiKeyPolicyModal from './ApiKeyPolicyModal.svelte'
+  import BanKeyModal from './BanKeyModal.svelte'
   import {
     batchSummary,
     isBatchBusy,
@@ -118,6 +121,86 @@
     setTimeout(() => {
       if (copiedId === id) copiedId = null
     }, 2000)
+  }
+
+  let banTarget = $state<APIKey | null>(null)
+  let banning = $state(false)
+  let showBanned = $state(false)
+  let bannedRows = $state<
+    Array<{ id: string; name: string; keyDisplay: string; reason: string; bannedUntil: string; permanent: boolean }>
+  >([])
+  let loadingBanned = $state(false)
+
+  async function openBanned() {
+    showBanned = true
+    loadingBanned = true
+    try {
+      const res = await api.getBannedKeys()
+      bannedRows = res.banned ?? []
+    } catch (err) {
+      notifications.error(err instanceof Error ? err.message : String(err), 'Could not load banned keys')
+      bannedRows = []
+    } finally {
+      loadingBanned = false
+    }
+  }
+
+  async function unbanFromDialog(id: string) {
+    try {
+      await api.unbanApiKey(id)
+      bannedRows = bannedRows.filter((row) => row.id !== id)
+      notifications.success('Key unbanned')
+      onRefresh?.()
+    } catch (err) {
+      notifications.error(err instanceof Error ? err.message : String(err), 'Could not unban key')
+    }
+  }
+
+  /** A ban that is still in force. An expired one is not a block. */
+  function isBanned(k: APIKey): boolean {
+    if (!k.banReason) return false
+    if (!k.bannedUntil) return true
+    const until = new Date(k.bannedUntil).getTime()
+    return Number.isNaN(until) || until > Date.now()
+  }
+
+  function banSummary(k: APIKey): string {
+    if (!k.banReason) return ''
+    if (!k.bannedUntil) return `${k.banReason} · permanent`
+    const until = new Date(k.bannedUntil)
+    if (Number.isNaN(until.getTime())) return k.banReason
+    return `${k.banReason} · until ${until.toLocaleString()}`
+  }
+
+  async function handleBan(reason: string, durationMinutes: number) {
+    const target = banTarget
+    if (!target) return
+    banning = true
+    try {
+      await api.banApiKey(target.id, reason, durationMinutes)
+      notifications.success(
+        durationMinutes > 0
+          ? `Banned for ${durationMinutes >= 1440 ? `${Math.round(durationMinutes / 1440)}d` : `${Math.round(durationMinutes / 60)}h`}`
+          : 'Banned permanently',
+        target.name || target.keyDisplay || target.id,
+      )
+      banTarget = null
+      onRefresh?.()
+    } catch (err) {
+      notifications.error(err instanceof Error ? err.message : String(err), 'Could not ban key')
+    } finally {
+      banning = false
+    }
+  }
+
+  async function handleUnban(k: APIKey) {
+    try {
+      await api.unbanApiKey(k.id)
+      notifications.success(k.name || k.keyDisplay || k.id, 'Key unbanned')
+      onRefresh?.()
+    } catch (err) {
+      notifications.error(err instanceof Error ? err.message : String(err), 'Could not unban key')
+    }
   }
 
   function isActive(k: APIKey): boolean {
@@ -267,14 +350,24 @@
       </div>
     </div>
 
-    <button
-      type="button"
-      onclick={() => onCreate?.()}
-      class="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs shadow-md shadow-brand-500/20 transition cursor-pointer"
-    >
-      <Plus class="w-4 h-4" />
-      <span>Create Key</span>
-    </button>
+    <div class="flex items-center gap-2">
+      <button
+        type="button"
+        onclick={openBanned}
+        class="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border-subtle text-text-muted hover:text-text-main hover:border-border font-semibold text-xs transition cursor-pointer"
+      >
+        <Icon name="block" size={14} />
+        <span>Banned</span>
+      </button>
+      <button
+        type="button"
+        onclick={() => onCreate?.()}
+        class="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs shadow-md shadow-brand-500/20 transition cursor-pointer"
+      >
+        <Plus class="w-4 h-4" />
+        <span>Create Key</span>
+      </button>
+    </div>
   </div>
 
   {#if apiKeys.length === 0}
@@ -417,6 +510,23 @@
 
         <div class="my-1 border-t border-border-subtle" role="separator"></div>
 
+        {#if isBanned(k)}
+          <MenuItem
+            label="Unban key"
+            icon="lock_open"
+            note={k.banReason}
+            disabled={busyId !== null}
+            onSelect={() => handleUnban(k)}
+          />
+        {:else}
+          <MenuItem
+            label="Ban key…"
+            icon="block"
+            disabled={busyId !== null}
+            onSelect={() => (banTarget = k)}
+          />
+        {/if}
+
         <MenuItem
           label={active ? 'Pause key' : 'Resume key'}
           icon={active ? 'pause' : 'play_arrow'}
@@ -444,7 +554,14 @@
     {#snippet policyCell(k: APIKey)}
       {@const badges = policyBadges(k)}
       <div class="flex flex-wrap items-center gap-1">
-        {#if badges.length === 0}
+        {#if isBanned(k)}
+          <span
+            class="rounded border border-danger/30 bg-danger/10 px-1.5 py-0.5 text-[10px] text-danger"
+            title={banSummary(k)}
+          >
+            banned{ k.bannedUntil ? '' : ' · permanent' }
+          </span>
+        {:else if badges.length === 0}
           <span class="text-text-subtle text-[11px]">unrestricted</span>
         {:else}
           {#each badges as badge (badge.label)}
@@ -582,6 +699,44 @@
     </div>
   {/if}
 </Card>
+
+<!-- The banned list is its own surface, not part of the edit dialog: it must open
+     with no key selected, which is exactly when an operator needs it. -->
+<Modal isOpen={showBanned} onClose={() => (showBanned = false)} title="Banned keys" icon="block" size="lg">
+  <div class="flex flex-col gap-2">
+    {#if loadingBanned}
+      <p class="py-6 text-center text-[12px] text-text-muted">Loading…</p>
+    {:else if bannedRows.length === 0}
+      <p class="py-6 text-center text-[12px] text-text-muted">No key is banned right now.</p>
+    {:else}
+      <div class="flex flex-col gap-1.5">
+        {#each bannedRows as row (row.id)}
+          <div class="flex items-start gap-2 rounded-[9px] border border-border-subtle bg-surface-2 px-2.5 py-2">
+            <Icon name="block" size={14} class="mt-0.5 shrink-0 text-danger" />
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-[12px] font-semibold text-text-main">
+                {row.name || row.keyDisplay || row.id}
+              </p>
+              <p class="truncate text-[11px] text-text-muted">{row.reason}</p>
+              <p class="text-[10px] text-text-subtle">
+                {row.permanent ? 'Permanent — only an unban lifts it' : `Lapses ${new Date(row.bannedUntil).toLocaleString()}`}
+              </p>
+            </div>
+            <Button variant="secondary" size="sm" onclick={() => unbanFromDialog(row.id)}>Unban</Button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </div>
+</Modal>
+
+<BanKeyModal
+  isOpen={banTarget !== null}
+  apiKey={banTarget}
+  busy={banning}
+  onClose={() => (banTarget = null)}
+  onConfirm={handleBan}
+/>
 
 {#if policyKey}
   <ApiKeyPolicyModal

@@ -126,10 +126,13 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 
 		// API Keys
 		r.Get("/keys", h.HandleGetApiKeys)
+		r.Get("/keys/banned", h.HandleListBannedKeys)
 		r.Post("/keys", h.HandleCreateApiKey)
 		r.Delete("/keys/{id}", h.HandleDeleteApiKey)
 		r.Put("/keys/{id}/toggle", h.HandleToggleApiKey)
 		r.Post("/keys/{id}/rotate", h.HandleRotateApiKey)
+		r.Post("/keys/{id}/ban", h.HandleBanApiKey)
+		r.Delete("/keys/{id}/ban", h.HandleUnbanApiKey)
 		r.Get("/keys/{id}/models", h.HandleGetApiKeyModels)
 		r.Put("/keys/{id}/models", h.HandleSetApiKeyModels)
 		r.Put("/keys/{id}", h.HandleUpdateApiKey)

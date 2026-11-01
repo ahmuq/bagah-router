@@ -394,6 +394,13 @@ var goOnlyColumns = [][3]string{
 	{"usageHistory", "clientKey", "TEXT DEFAULT ''"},
 	// F-3 Plans: reusable policy template
 	{"apiKeys", "planId", "TEXT DEFAULT ''"},
+	// A ban is not a disable: it records WHY and for how long. `isActive` is the
+	// operator's own switch and revoke deletes the row; a ban leaves both alone
+	// and refuses the key at the door until bannedUntil passes (empty = forever).
+	// The auth path checks it after the key resolves, so a banned key answers the
+	// same 401 a revoked one does while its row stays readable for the audit.
+	{"apiKeys", "banReason", "TEXT DEFAULT ''"},
+	{"apiKeys", "bannedUntil", "TEXT DEFAULT ''"},
 	// Per-custom-provider capacity limits (docs/provider-limits-plan.md). These
 	// bound what one upstream endpoint tolerates, which is a different axis from
 	// the apiKeys limits above (what one caller may spend): a custom provider is

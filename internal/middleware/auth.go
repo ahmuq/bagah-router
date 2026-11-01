@@ -60,6 +60,20 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 				return
 			}
 
+			// A ban refuses after the key resolves, so a banned caller learns the
+			// key is real but blocked (401, the same answer a revoked key gets)
+			// while the row stays readable for the audit. It sits before expiry so
+			// a key that is both banned and lapsed reports the ban, which is the
+			// fact the operator acted on.
+			if banned, until := db.IsApiKeyBanned(apiKeyObj, time.Now()); banned {
+				msg := "This API key is banned."
+				if until != "" {
+					msg = "This API key is banned until " + until + "."
+				}
+				handlerutil.WriteJSONError(w, http.StatusUnauthorized, msg)
+				return
+			}
+
 			// F-14: Check key expiry
 			if apiKeyObj.ExpiresAt != nil && *apiKeyObj.ExpiresAt != "" {
 				expires, err := time.Parse(time.RFC3339, *apiKeyObj.ExpiresAt)
