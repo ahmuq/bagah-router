@@ -73,13 +73,9 @@ func (h *DashboardHandler) HandleGetModelMeta(w http.ResponseWriter, r *http.Req
 
 	// 1. The latency ring, keyed by the provider the gateway recorded.
 	for _, a := range aggs {
-		provider := a.Provider
-		if prefix, ok := prefixMap[provider]; ok && prefix != "" {
-			provider = prefix
-		}
-		key := provider + "|" + a.Model
+		key := a.Provider + "|" + a.Model
 		entry := out[key]
-		entry.Provider, entry.Model = provider, a.Model
+		entry.Provider, entry.Model = a.Provider, a.Model
 		entry.TTFTMs, entry.TotalMs, entry.Samples = a.TTFTMs, a.TotalMs, a.Samples
 		out[key] = entry
 	}
@@ -139,19 +135,30 @@ func (h *DashboardHandler) HandleGetModelMeta(w http.ResponseWriter, r *http.Req
 		out[key] = entry
 	}
 
-	// 4. Publish each entry under the spelling a client actually writes — the
-	//    node's display prefix — and under the recorded provider id only when
-	//    that id is not a node's storage id. A combo member is spelled
-	//    "sako/model", so a map keyed by "openai-compatible-chat-sako|model"
-	//    would never be looked up and the editor would show every custom-node
-	//    member as unmeasured; publishing the storage id as well put the ugly
-	//    form in the payload for no benefit, since nothing writes it.
-	prefixed := make(map[string]ModelMeta, len(out))
+	// 4. Publish each entry under both spellings a caller may hold.
+	//
+	// A combo member is written as "cutad/model" (the display prefix), while the
+	// latency ring and the custom-model rows are keyed by the node id — so a
+	// lookup by the member's own spelling must hit, and so must one by the id the
+	// gateway recorded. Publishing one half left the editor unable to match the
+	// other, which is the contract TestModelMetaPublishesBothSpellings pins.
+	//
+	// The storage-id key is only added for a node that still exists: an entry
+	// left behind by a deleted node is unroutable, and its id is the
+	// `openai-compatible-chat-<uuid>` string an operator should never see.
+	prefixed := make(map[string]ModelMeta, len(out)*2)
 	for _, entry := range out {
 		provider := entry.Provider
 		if prefix, ok := prefixMap[provider]; ok && prefix != "" {
 			entry.Provider = prefix
 			prefixed[prefix+"|"+entry.Model] = entry
+			// The same numbers, addressed the way the sources recorded them.
+			idEntry := entry
+			idEntry.Provider = provider
+			prefixed[provider+"|"+entry.Model] = idEntry
+			continue
+		}
+		if isOrphanedNodeAlias(provider, prefixMap) {
 			continue
 		}
 		prefixed[provider+"|"+entry.Model] = entry

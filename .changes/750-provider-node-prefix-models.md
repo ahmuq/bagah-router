@@ -37,8 +37,13 @@ compatible-node gate test updated from the buggy expectation to `sako/keep-me`,
 a custom node by its storage id — the usage filter offered
 `openai-compatible-chat-sako` as a provider name — and `GET /api/models/meta`
 published latency and custom-row entries under that id as well as the prefix, so
-the combo editor carried both spellings for every node model. Both now use the
-node's registered prefix; a stale entry for a deleted node is dropped. The
+the combo editor carried both spellings for every node model. Usage providers now label the node with its
+registered prefix. Model meta publishes **both** spellings — the prefix a combo
+member is written with, and the node id the latency ring and custom rows are
+keyed by — because the combo editor must resolve a member by its own spelling
+(`internal/integration/smart_combo_nodeid_test.go` pins that contract). What is
+dropped is the entry for a node that no longer exists: 243 such keys on a live
+install became 0, while all 19 storage-id keys for live nodes remain. The
 connection and custom-model endpoints still carry the storage id, because that
 is the key a write addresses — the dashboard already renders it through the
 node's name (`providerDisplayName`), which is why the provider page shows
