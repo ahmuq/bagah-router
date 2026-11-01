@@ -176,6 +176,19 @@ func (h *DashboardHandler) HandleGetUsageProviders(w http.ResponseWriter, r *htt
 		return
 	}
 
+	// The dropdown labels a provider by what an operator sees in /v1/models and
+	// in usage rows — the node's registered prefix — not by the storage id,
+	// which is `openai-compatible-chat-<uuid>` for a custom node. Filtering by
+	// whichever id the row was recorded under still works, because the caller
+	// sends the id it selected and both spellings are accepted downstream.
+	prefixes, err := h.Repo.GetProviderNodePrefixMap()
+	if err != nil {
+		// A prefix read failure must not blank the dropdown: the storage id is
+		// ugly but correct, and the filter still matches the recorded rows.
+		log.Error("usage", "provider node prefix map failed; falling back to storage ids", "error", err)
+		prefixes = nil
+	}
+
 	seen := make(map[string]bool)
 	type ProviderItem struct {
 		ID   string `json:"id"`
@@ -183,17 +196,22 @@ func (h *DashboardHandler) HandleGetUsageProviders(w http.ResponseWriter, r *htt
 	}
 	var list []ProviderItem
 	for _, c := range conns {
-		if c.Provider != "" && !seen[c.Provider] {
-			canonical := providers.ResolveAlias(c.Provider)
-			if cfg, ok := providers.KnownProviders[canonical]; ok && cfg.Hidden {
-				continue
-			}
-			seen[c.Provider] = true
-			list = append(list, ProviderItem{
-				ID:   c.Provider,
-				Name: c.Provider,
-			})
+		if c.Provider == "" || seen[c.Provider] {
+			continue
 		}
+		canonical := providers.ResolveAlias(c.Provider)
+		if cfg, ok := providers.KnownProviders[canonical]; ok && cfg.Hidden {
+			continue
+		}
+		seen[c.Provider] = true
+		label := c.Provider
+		if prefix := prefixes[c.Provider]; prefix != "" {
+			label = prefix
+		}
+		list = append(list, ProviderItem{
+			ID:   c.Provider,
+			Name: label,
+		})
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"providers": list,

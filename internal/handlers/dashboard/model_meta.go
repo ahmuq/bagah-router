@@ -73,18 +73,27 @@ func (h *DashboardHandler) HandleGetModelMeta(w http.ResponseWriter, r *http.Req
 
 	// 1. The latency ring, keyed by the provider the gateway recorded.
 	for _, a := range aggs {
-		key := a.Provider + "|" + a.Model
+		provider := a.Provider
+		if prefix, ok := prefixMap[provider]; ok && prefix != "" {
+			provider = prefix
+		}
+		key := provider + "|" + a.Model
 		entry := out[key]
-		entry.Provider, entry.Model = a.Provider, a.Model
+		entry.Provider, entry.Model = provider, a.Model
 		entry.TTFTMs, entry.TotalMs, entry.Samples = a.TTFTMs, a.TotalMs, a.Samples
 		out[key] = entry
 	}
 
 	// 2. Custom-model rows, which carry the operator's own declarations of
 	//    kind, capabilities and window. These are keyed by the storage alias,
-	//    which for a node is the node id.
+	//    which for a node is the node id — so a row whose node was deleted is
+	//    an orphan: it cannot be routed, and publishing it here would put the
+	//    storage id in a payload the combo editor renders.
 	for _, cm := range customs {
 		if cm == nil || cm.ID == "" || cm.ProviderAlias == "" {
+			continue
+		}
+		if isOrphanedNodeAlias(cm.ProviderAlias, prefixMap) {
 			continue
 		}
 		key := cm.ProviderAlias + "|" + cm.ID
@@ -130,16 +139,36 @@ func (h *DashboardHandler) HandleGetModelMeta(w http.ResponseWriter, r *http.Req
 		out[key] = entry
 	}
 
-	// 4. Every entry is republished under the node's display prefix, so a
-	//    member spelled "cutad/model" finds the numbers recorded under the
-	//    node id. The prefix spelling is what a combo stores.
-	prefixed := make(map[string]ModelMeta, len(out)*2)
-	for key, entry := range out {
-		prefixed[key] = entry
-		if prefix, ok := prefixMap[entry.Provider]; ok && prefix != "" && prefix != entry.Provider {
+	// 4. Publish each entry under the spelling a client actually writes — the
+	//    node's display prefix — and under the recorded provider id only when
+	//    that id is not a node's storage id. A combo member is spelled
+	//    "sako/model", so a map keyed by "openai-compatible-chat-sako|model"
+	//    would never be looked up and the editor would show every custom-node
+	//    member as unmeasured; publishing the storage id as well put the ugly
+	//    form in the payload for no benefit, since nothing writes it.
+	prefixed := make(map[string]ModelMeta, len(out))
+	for _, entry := range out {
+		provider := entry.Provider
+		if prefix, ok := prefixMap[provider]; ok && prefix != "" {
+			entry.Provider = prefix
 			prefixed[prefix+"|"+entry.Model] = entry
+			continue
 		}
+		prefixed[provider+"|"+entry.Model] = entry
 	}
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"meta": prefixed})
+}
+
+// isOrphanedNodeAlias reports a custom row keyed by a provider-node storage id
+// whose node no longer exists. A prefix in prefixMap means the node is live;
+// an alias that is not node-shaped is a registry or user-defined provider and
+// is never an orphan.
+func isOrphanedNodeAlias(alias string, livePrefixes map[string]string) bool {
+	if _, live := livePrefixes[alias]; live {
+		return false
+	}
+	return strings.HasPrefix(alias, "openai-compatible-") ||
+		strings.HasPrefix(alias, "anthropic-compatible-") ||
+		strings.HasPrefix(alias, "custom-embedding-")
 }

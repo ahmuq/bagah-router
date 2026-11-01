@@ -32,3 +32,19 @@ exclusion, live node still publishing under its prefix), the existing
 compatible-node gate test updated from the buggy expectation to `sako/keep-me`,
 `go test ./...` and `bun test src` green, and the live gateway re-queried after
 `make build`.
+
+**Dashboard surfaces follow the same rule.** `GET /api/usage/providers` labelled
+a custom node by its storage id — the usage filter offered
+`openai-compatible-chat-sako` as a provider name — and `GET /api/models/meta`
+published latency and custom-row entries under that id as well as the prefix, so
+the combo editor carried both spellings for every node model. Both now use the
+node's registered prefix; a stale entry for a deleted node is dropped. The
+connection and custom-model endpoints still carry the storage id, because that
+is the key a write addresses — the dashboard already renders it through the
+node's name (`providerDisplayName`), which is why the provider page shows
+"Sako" and `sako/bansos/…` and no storage id at all.
+
+Verified live: `/api/usage/providers` names `ahmuq`, `sako`, `bd`;
+`/api/models/meta` has 0 storage-id keys (243 before); the provider detail page
+for a custom node shows `sako/bansos/deepseek-v4.1-flash` with no
+`openai-compatible-*` string anywhere in its text.
