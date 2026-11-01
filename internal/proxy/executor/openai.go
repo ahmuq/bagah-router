@@ -90,7 +90,7 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 			// buffer so a streaming client still gets its stream.
 			streamBody = io.NopCloser(bytes.NewReader(data))
 		}
-		stallReader := proxy.NewStallReaderWithContext(req.Ctx, streamBody, 0, "openai")
+		stallReader := proxy.NewStallReaderWithContext(req.Ctx, streamBody, req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "openai")
 		bodyCloser = stallReader
 		if req.UpstreamClaude {
 			// Upstream is Claude Messages, client is OpenAI (/v1/chat/completions):
