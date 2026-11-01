@@ -80,15 +80,20 @@ func TestHandleModels_CompatibleNodeDisabledModels(t *testing.T) {
 	}
 
 	body := w.Body.String()
-	// A node with no prefix on its connection publishes under the node id
-	// itself — GetProviderAlias returns the id unchanged for a node, because a
-	// node id is not in RegistryAliases. That is the spelling the disabled
-	// list has to match, and the one the dashboard's storageAlias writes.
-	if !strings.Contains(body, `"id":"`+nodeID+`/keep-me"`) {
-		t.Errorf("%s/keep-me must stay listed, got: %s", nodeID, body)
+	// The node's registered prefix is what a client sees, even when the
+	// connection row carries no prefix of its own: the dashboard's node form
+	// writes it to providerNodes, and a connection created from that node
+	// stores only its credential. Publishing the storage id here was the bug
+	// that put `openai-compatible-chat-<uuid>/…` in front of every model of a
+	// node the operator had already named.
+	if !strings.Contains(body, `"id":"`+prefix+`/keep-me"`) {
+		t.Errorf("%s/keep-me must stay listed, got: %s", prefix, body)
 	}
-	if strings.Contains(body, `"id":"`+nodeID+`/hide-me"`) {
-		t.Errorf("%s/hide-me must be excluded after being disabled, got: %s", nodeID, body)
+	if strings.Contains(body, `"id":"`+prefix+`/hide-me"`) {
+		t.Errorf("%s/hide-me must be excluded after being disabled, got: %s", prefix, body)
+	}
+	if strings.Contains(body, nodeID+"/") {
+		t.Errorf("node storage id leaked into the listing: %s", body)
 	}
 }
 

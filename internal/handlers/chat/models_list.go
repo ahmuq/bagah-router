@@ -492,9 +492,10 @@ func (h *ChatHandler) buildModelsListForMode(
 	customs := h.customModelsByProvider()
 	aliases := h.modelAliasTargets()
 
+	nodePrefixes := h.providerNodePrefixMap()
 	for _, provID := range order {
 		conn := firstPerProvider[provID]
-		data = h.appendConnectionModels(ctx, data, seen, conn, provID, customs, aliases, isDisabled)
+		data = h.appendConnectionModels(ctx, data, seen, conn, provID, nodePrefixes[provID], customs, aliases, isDisabled)
 	}
 	// 4. Connected mode additionally publishes the noAuth registry providers
 	// that have no connection row, mirroring the dashboard picker, which keeps
@@ -518,6 +519,7 @@ func (h *ChatHandler) appendConnectionModels(
 	seen map[string]bool,
 	conn *models.ProviderConnection,
 	providerID string,
+	nodePrefix string,
 	customs map[string][]*db.CustomModel,
 	aliases map[string]string,
 	isDisabled func(provider, modelID string) bool,
@@ -528,12 +530,23 @@ func (h *ChatHandler) appendConnectionModels(
 	if staticAlias == "" {
 		staticAlias = providerID
 	}
+	// The display prefix can live in three places, and a custom node keeps it
+	// on the node row rather than on every connection: the dashboard's node
+	// form writes `data.prefix` to providerNodes, and a connection created from
+	// that node stores only its credential. Reading the connection alone
+	// therefore published `openai-compatible-chat-sako/<model>` — the storage
+	// id — for a node the operator had explicitly named `sako`, while a node
+	// whose connection happened to carry the prefix published correctly. The
+	// node wins over the storage id, the connection still wins over the node
+	// (an operator may override it per connection).
 	outputAlias := staticAlias
 	switch {
 	case connData.ProviderSpecificData.Prefix != "":
 		outputAlias = connData.ProviderSpecificData.Prefix
 	case connData.Prefix != "":
 		outputAlias = connData.Prefix
+	case nodePrefix != "":
+		outputAlias = nodePrefix
 	}
 
 	ids := connData.EnabledModels()
@@ -780,8 +793,25 @@ func (h *ChatHandler) appendLooseCustomModels(
 ) []ModelInfoObject {
 	prefixMap := h.providerNodePrefixMap()
 	customs := h.customModelsByProvider()
+	// A custom row whose provider is a node id and whose node no longer exists
+	// is an orphan: nothing can route it (resolution needs the node row for its
+	// base URL and credential) and its alias is the storage id, so publishing it
+	// advertised `openai-compatible-chat-<uuid>/<model>` for a provider the
+	// operator had deleted. The rows are left in the table — a node is sometimes
+	// re-created, and rewriting the operator's data to make a listing look tidy
+	// is not this function's job — but they are not offered as models.
+	liveNodes := h.providerNodeIDs()
 	for providerID, list := range customs {
 		if filterConnected && !isUsableProvider(providerID, usable) {
+			continue
+		}
+		if _, isNode := liveNodes[providerID]; !isNode && strings.HasPrefix(providerID, "openai-compatible-") {
+			continue
+		}
+		if _, isNode := liveNodes[providerID]; !isNode && strings.HasPrefix(providerID, "anthropic-compatible-") {
+			continue
+		}
+		if _, isNode := liveNodes[providerID]; !isNode && strings.HasPrefix(providerID, "custom-embedding-") {
 			continue
 		}
 		// Custom rows are keyed by provider, so this loop is the second way a
@@ -1186,6 +1216,26 @@ func (h *ChatHandler) providerNodePrefixMap() map[string]string {
 		return nil
 	}
 	return prefixMap
+}
+
+// providerNodeIDs returns the set of provider-node ids that still exist.
+// Custom rows are keyed by this id, so it is the cheap way to tell a live node
+// from a deleted one without parsing every row's data.
+func (h *ChatHandler) providerNodeIDs() map[string]struct{} {
+	out := make(map[string]struct{})
+	if h.Repo == nil {
+		return out
+	}
+	nodes, err := h.Repo.GetProviderNodes()
+	if err != nil {
+		return out
+	}
+	for _, node := range nodes {
+		if node != nil && node.ID != "" {
+			out[node.ID] = struct{}{}
+		}
+	}
+	return out
 }
 
 // customModelsByProvider indexes kv.customModels rows by their stored
