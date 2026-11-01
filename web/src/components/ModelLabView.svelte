@@ -14,6 +14,7 @@
   import Icon from '../lib/ui/Icon.svelte'
   import { fmtTokens } from '../lib/compactNumber'
   import type { ActiveTab } from '../lib/router'
+  import ModelPicker from './lab/ModelPicker.svelte'
 
   interface Props {
     onNavigate?: (tab: ActiveTab) => void
@@ -45,6 +46,14 @@
   let modelsError = $state('')
   let loadingModels = $state(false)
   let creatingKey = $state(false)
+  // The catalog is hundreds of ids, so the picker is a dialog with a filter
+  // rather than a <select> the operator has to scroll.
+  let pickerOpen = $state(false)
+  // True only when /v1 itself refused the stored key. A dashboard 401 no
+  // longer clears it (see handleUnauthorized), so this is the one signal that
+  // means "this key is dead, mint another".
+  let keyRejected = $state(false)
+  const modelIds = $derived(models.map((m) => m.id))
 
   let selectedModel = $state('')
   let temperature = $state('0.7')
@@ -153,6 +162,8 @@
       if (!res.key) throw new Error('The gateway did not return the new key')
       localStorage.setItem('9router_key', res.key)
       apiKey = res.key
+      keyRejected = false
+      error = ''
       await loadModels()
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
@@ -166,13 +177,31 @@
     modelsError = ''
     try {
       const res = await fetch('/v1/models', { headers: { Authorization: `Bearer ${apiKey}` } })
-      if (!res.ok) throw new Error((await res.text().catch(() => '')) || `HTTP ${res.status}`)
+      if (!res.ok) {
+        const detail = await res.text().catch(() => '')
+        // A key the gateway no longer accepts is a different problem from a
+        // gateway that cannot list models, and only one of them is fixed by
+        // minting another key. Saying so here is what keeps the lab from
+        // asking for a new key when the real fault is upstream.
+        if (res.status === 401 || res.status === 403) {
+          keyRejected = true
+          throw new Error(detail || `The gateway rejected this key (HTTP ${res.status}).`)
+        }
+        throw new Error(detail || `HTTP ${res.status}`)
+      }
+      keyRejected = false
       const body = (await res.json()) as { data?: Array<{ id?: string }> }
       models = (body.data ?? [])
         .filter((m): m is { id: string } => typeof m.id === 'string')
         .map((m) => ({ id: m.id }))
         .sort((a, b) => a.id.localeCompare(b.id))
-      if (!selectedModel && models.length > 0) selectedModel = models[0].id
+      // A session remembers the model it was started with. If the catalog no
+      // longer publishes it — a provider dropped, a node removed — leaving it
+      // selected makes every later send fail with a model-not-found the
+      // operator cannot explain, so re-point at a model that exists.
+      if (models.length > 0 && (!selectedModel || !models.some((m) => m.id === selectedModel))) {
+        selectedModel = models[0].id
+      }
     } catch (err) {
       modelsError = err instanceof Error ? err.message : String(err)
     } finally {
@@ -336,32 +365,44 @@
         <Icon name="science" size={17} />
       {/snippet}
 
-      {#if !apiKey}
+      {#if !apiKey || keyRejected}
         <div class="flex flex-col gap-2 rounded-[10px] border border-warning/30 bg-warning/10 px-3 py-2.5 text-[12px] text-text-main">
-          <p>The lab calls the gateway with one of your own API keys, and this browser has none stored.</p>
+          <p>
+            {#if keyRejected}
+              The gateway refused the stored key ({apiKey.slice(0, 8)}…) — it was revoked, expired, or never existed.
+            {:else}
+              The lab calls the gateway with one of your own API keys, and this browser has none stored.
+            {/if}
+          </p>
           <div class="flex flex-wrap gap-2">
-            <Button variant="primary" size="sm" onclick={createLabKey} loading={creatingKey}>Create a Model Lab key</Button>
+            <Button variant="primary" size="sm" onclick={createLabKey} loading={creatingKey}>
+              {keyRejected ? 'Replace with a new key' : 'Create a Model Lab key'}
+            </Button>
             <Button variant="secondary" size="sm" onclick={() => onNavigate('endpoint')}>Open Endpoint</Button>
           </div>
-          {#if error}<p class="text-[11px] text-danger" role="alert">{error}</p>{/if}
+          {#if error || modelsError}
+            <p class="text-[11px] text-danger" role="alert">{error || modelsError}</p>
+          {/if}
         </div>
       {:else}
         <div class="flex flex-wrap items-end gap-2">
-          <label class="flex min-w-[220px] flex-1 flex-col gap-1">
+          <div class="flex min-w-[220px] flex-1 flex-col gap-1">
             <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Model</span>
-            <select
-              bind:value={selectedModel}
-              class="h-8 w-full cursor-pointer rounded-[9px] border border-border-subtle bg-surface-2 px-2 font-code text-[12px] text-text-main focus:border-brand-500/60 focus:outline-none"
-              aria-label="Model"
+            <button
+              type="button"
+              onclick={() => (pickerOpen = true)}
+              disabled={models.length === 0}
+              class="flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-[9px] border border-border-subtle bg-surface-2 px-2 text-left transition-colors hover:border-border focus:border-brand-500/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
+              aria-label="Choose a model"
             >
-              {#if models.length === 0}
-                <option value="">{loadingModels ? 'Loading models…' : 'No models published'}</option>
-              {/if}
-              {#each models as model (model.id)}
-                <option value={model.id}>{model.id}</option>
-              {/each}
-            </select>
-          </label>
+              <Icon name="search" size={12} class="shrink-0 text-text-subtle" />
+              <span class="min-w-0 flex-1 truncate font-code text-[12px] text-text-main">
+                {selectedModel || (loadingModels ? 'Loading models…' : 'No models published')}
+              </span>
+              <span class="shrink-0 font-code text-[10px] tabular-nums text-text-subtle">{modelIds.length}</span>
+              <Icon name="expand_more" size={13} class="shrink-0 text-text-subtle" />
+            </button>
+          </div>
           <label class="flex w-[80px] flex-col gap-1">
             <span class="text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">Temp</span>
             <input type="text" inputmode="decimal" bind:value={temperature} class="h-8 w-full rounded-[9px] border border-border-subtle bg-surface-2 px-2 font-code text-[12px] tabular-nums text-text-main focus:border-brand-500/60 focus:outline-none" aria-label="Temperature" />
@@ -432,3 +473,11 @@
     </Card>
   </div>
 </div>
+
+<ModelPicker
+  isOpen={pickerOpen}
+  onClose={() => (pickerOpen = false)}
+  models={modelIds}
+  selected={selectedModel}
+  onSelect={(id) => (selectedModel = id)}
+/>

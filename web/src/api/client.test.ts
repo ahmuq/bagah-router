@@ -5,6 +5,7 @@ import {
   getAuthHeaders,
   getStoredAPIKey,
   isUsableAPIKey,
+  handleUnauthorized,
   normalizeConnection,
   onUnauthorized,
   responseErrorMessage,
@@ -312,5 +313,20 @@ describe('dashboard API authentication and errors', () => {
       const normalized = normalizeConnection(raw)
       expect(normalized.providerSpecificData).toEqual({})
     })
+  })
+})
+
+describe('handleUnauthorized', () => {
+  it('keeps the operator-stored engine key when a dashboard call answers 401', () => {
+    // The lab's key is a credential the operator picked, not a session. A
+    // settings probe answering 401 used to delete it, so the lab demanded a
+    // new key after every such call.
+    localStorage.setItem('9router_key', 'sk-lab-key')
+    try {
+      handleUnauthorized('/api/usage/dashboard')
+      expect(localStorage.getItem('9router_key')).toBe('sk-lab-key')
+    } finally {
+      localStorage.removeItem('9router_key')
+    }
   })
 })

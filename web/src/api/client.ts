@@ -1213,13 +1213,20 @@ export function handleUnauthorized(path?: string) {
     return
   }
 
-  // Clear stale local auth session tokens and invalid stored keys
+  // Clear stale local auth session tokens. The stored engine key is NOT
+  // cleared here on purpose: `9router_key` is a credential the operator
+  // picked (the Model Lab, the endpoint card, an engine client), not a
+  // dashboard session token. A dashboard call answering 401 — an expired
+  // cookie, a settings probe, a route that is admin-only — used to delete it,
+  // so the lab asked for a new key after every such call and the operator had
+  // to mint one again. An invalid key is reported by the request that used it
+  // (401 from /v1), and the surfaces that own the key offer a Replace action;
+  // a dashboard 401 says nothing about it.
   if (typeof sessionStorage !== 'undefined') {
     sessionStorage.removeItem('9router_auth')
   }
   if (typeof localStorage !== 'undefined') {
     localStorage.removeItem('9router_auth')
-    localStorage.removeItem('9router_key')
   }
 
   // Debounce multiple concurrent 401 responses
