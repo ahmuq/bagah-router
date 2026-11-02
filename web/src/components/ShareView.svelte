@@ -57,6 +57,17 @@
   let statsOpen = $state(false)
   let modelView = $state<'raw' | 'grouped'>('raw')
 
+  // The recipient is anonymous, so the dashboard's own settings never load here
+  // — and the tab/header fell back to the built-in "9router-go" name on an
+  // install the operator had already white-labelled. `/api/branding` exists
+  // exactly for that case: three display strings, served before a session.
+  let brand = $state<{ appName: string; appLogoUrl: string; browserTitle: string }>({
+    appName: '',
+    appLogoUrl: '',
+    browserTitle: '',
+  })
+  const brandName = $derived(brand.appName || 'Gateway')
+
   let nameHint = $state('')
   let issuing = $state(false)
   let issueError = $state('')
@@ -74,6 +85,37 @@
   let probeResults = $state<Map<string, { ok: boolean; ttftMs?: number; totalMs?: number; status?: number | null }>>(new Map())
 
   const baseUrl = typeof window === 'undefined' ? '' : window.location.origin
+
+  /**
+   * Applies the operator's white-label identity to this page.
+   *
+   * The share page renders outside the dashboard shell, so nothing else here
+   * sets the title or the logo; without this an install named "Cobain" still
+   * showed "9router-go" in the tab and a generic key icon in the header.
+   */
+  async function loadBranding() {
+    try {
+      const value = await api.getPublicBranding()
+      brand = {
+        appName: (value.appName || '').trim(),
+        appLogoUrl: (value.appLogoUrl || '').trim(),
+        browserTitle: (value.browserTitle || '').trim(),
+      }
+    } catch {
+      // The page is still usable unbranded; it must not fail because a
+      // settings read did.
+      return
+    }
+    if (typeof document === 'undefined') return
+    const name = brand.appName
+    document.title = brand.browserTitle || (name ? `${name} - High-Throughput AI Gateway` : 'Gateway')
+    if (brand.appLogoUrl) {
+      document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"], link[rel="apple-touch-icon"]').forEach((link) => {
+        link.href = brand.appLogoUrl
+        link.removeAttribute('type')
+      })
+    }
+  }
 
   function storageKey(): string {
     return `share-key:${code}`
@@ -121,6 +163,7 @@
 
   onMount(async () => {
     try {
+      void loadBranding()
       policy = await api.getPublicShareLink(code)
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
@@ -387,10 +430,23 @@
   <header class="sticky top-0 z-20 border-b border-border-subtle bg-[var(--app-glass-strong)] backdrop-blur-xl ">
     <div class="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-5 py-3">
       <div class="flex min-w-0 items-center gap-3">
-        <span class="grid size-9 shrink-0 place-items-center overflow-hidden rounded-[10px] border border-border-subtle bg-accent-soft text-accent">
-          <KeyRound size={15} />
-        </span>
-        <b class="truncate font-head text-[15px] font-bold tracking-tight text-text-main">{policy?.name || 'Gateway'}</b>
+        {#if brand.appLogoUrl}
+          <img
+            src={brand.appLogoUrl}
+            alt={brandName}
+            class="size-9 shrink-0 rounded-[10px] border border-border-subtle object-cover"
+          />
+        {:else}
+          <span class="grid size-9 shrink-0 place-items-center overflow-hidden rounded-[10px] border border-border-subtle bg-accent-soft text-accent">
+            <KeyRound size={15} />
+          </span>
+        {/if}
+        <div class="flex min-w-0 flex-col">
+          <b class="truncate font-head text-[15px] font-bold tracking-tight text-text-main">{brandName}</b>
+          {#if policy?.name}
+            <span class="truncate text-[10px] text-text-subtle">{policy.name}</span>
+          {/if}
+        </div>
       </div>
       <a
         href="/"
