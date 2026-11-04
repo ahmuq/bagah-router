@@ -960,6 +960,12 @@ func ensureMessagesFor(body []byte, provider, model string) []byte {
 	delete(reqMap, "store")
 	delete(reqMap, "reasoning_effort")
 
+	// MiniMax exposes a Claude-compatible endpoint but rejects Anthropic's extended
+	// output_config parameter with a generic 400 "invalid params" (upstream #820).
+	if provider == "minimax" || provider == "minimax-cn" {
+		delete(reqMap, "output_config")
+	}
+
 	updated, err := json.Marshal(reqMap)
 	if err != nil {
 		return body
