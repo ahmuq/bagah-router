@@ -624,6 +624,10 @@ type RequestDetailListRow struct {
 	// …) so the drawer can name the failing layer; empty on success rows.
 	ErrorKind  string
 	ErrorLayer string
+	// LoopWarning is the detector's one-line verdict carried by the stored
+	// payload's `anomalies` (or its legacy `loopWarning` key), so the table can
+	// badge a repeated-tool request without reading the full JSON.
+	LoopWarning string
 }
 
 // requestDetailListSelect pulls the renderable values straight out of the
@@ -652,6 +656,7 @@ const requestDetailListSelect = `
 	       COALESCE(json_extract(data, '$.clientUserAgent'), ''),
 	       COALESCE(json_extract(data, '$.errorKind'), ''),
 	       COALESCE(json_extract(data, '$.errorLayer'), ''),
+	       COALESCE(json_extract(data, '$.loopWarning'), COALESCE(json_extract(data, '$.anomalies[0].message'), '')),
 	       json_valid(data)
 	FROM requestDetails
 	%s
@@ -765,7 +770,7 @@ func (r *Repo) GetRequestDetailsPaged(ctx context.Context, limit, offset int, si
 			&row.Account, &row.Cost, &row.Combo, &row.Protocol,
 			&row.ClientIP, &row.ClientKey, &row.HTTPStatus, &row.Stream, &row.Capture,
 			&row.ReasoningEffort, &row.ReportedModel, &row.PayloadStages, &row.ClientUserAgent,
-			&row.ErrorKind, &row.ErrorLayer, &dataValid); err != nil {
+			&row.ErrorKind, &row.ErrorLayer, &row.LoopWarning, &dataValid); err != nil {
 			return nil, total, fmt.Errorf("scan requestDetails: %w", err)
 		}
 		// A stored `data` that is NULL or not JSON is a broken read, not an
@@ -804,7 +809,7 @@ func (r *Repo) GetRequestDetailsPageFast(ctx context.Context, limit, offset int,
 			&row.Account, &row.Cost, &row.Combo, &row.Protocol,
 			&row.ClientIP, &row.ClientKey, &row.HTTPStatus, &row.Stream, &row.Capture,
 			&row.ReasoningEffort, &row.ReportedModel, &row.PayloadStages, &row.ClientUserAgent,
-			&row.ErrorKind, &row.ErrorLayer, &dataValid); err != nil {
+			&row.ErrorKind, &row.ErrorLayer, &row.LoopWarning, &dataValid); err != nil {
 			return nil, fmt.Errorf("scan requestDetails: %w", err)
 		}
 		if dataValid != 1 {

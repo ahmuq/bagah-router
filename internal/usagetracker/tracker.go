@@ -49,6 +49,10 @@ type RecentRequest struct {
 	// only: a refused member has a rejection time, not a latency, and the map
 	// must not present one as the other.
 	LatencyMs int64 `json:"latencyMs,omitempty"`
+	// LoopWarning is the detector's one-line verdict for a request whose tool
+	// history repeated itself. Empty means nothing was flagged; the live list
+	// shows it as a badge so a stuck loop is visible without opening the row.
+	LoopWarning string `json:"loopWarning,omitempty"`
 }
 
 // StreamPayload represents the payload sent over SSE on /api/usage/stream.

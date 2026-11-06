@@ -97,6 +97,16 @@ export interface RequestDetailItem {
   payloadStages?: number
   /** Caller User-Agent as recorded with the row — the client label under the key. */
   clientUserAgent?: string
+  /** One-line loop-detector verdict for a row whose tool history repeated. */
+  loopWarning?: string
+  /** Full findings: rule, severity, message, and the tool that repeated. */
+  anomalies?: Array<{
+    rule?: string
+    severity?: 'warning' | 'critical' | string
+    message?: string
+    tool?: string
+    count?: number
+  }>
   /** Failure classification (client_aborted, upstream_http, gateway_error, …). */
   errorKind?: string
   /** Which layer failed: client, upstream or gateway. */

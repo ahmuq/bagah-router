@@ -643,6 +643,8 @@ type detailListItem struct {
 	// ErrorKind/ErrorLayer name the failing layer for a failed row.
 	ErrorKind  string `json:"errorKind,omitempty"`
 	ErrorLayer string `json:"errorLayer,omitempty"`
+	// LoopWarning badges a row whose tool history repeated itself.
+	LoopWarning string `json:"loopWarning,omitempty"`
 }
 
 // HandleRequestDetails returns paged request detail objects for the Details tab.
@@ -777,6 +779,7 @@ func newDetailListItem(row db.RequestDetailListRow) detailListItem {
 		ClientUserAgent: row.ClientUserAgent,
 		ErrorKind:       row.ErrorKind,
 		ErrorLayer:      row.ErrorLayer,
+		LoopWarning:     row.LoopWarning,
 	}
 }
 

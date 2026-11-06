@@ -688,6 +688,14 @@
               <td class="py-2.5 px-4">
                 <div class="flex flex-col gap-0.5">
                   <span class="font-sans text-[9px] text-text-subtle">{item.stream ? 'streaming' : 'non-streaming'}</span>
+                  {#if item.loopWarning}
+                    <span
+                      class="inline-flex w-fit items-center gap-1 rounded-[5px] border border-warning/40 bg-warning/10 px-1 py-px font-sans text-[9px] font-semibold text-warning"
+                      title={item.loopWarning}
+                    >
+                      <Icon name="loop" size={9} /> loop
+                    </span>
+                  {/if}
                   <span class="group relative inline-flex w-fit">
                     <span tabindex="0" class={statusChip(item).cls} title={statusChip(item).title}>{statusChip(item).label}</span>
                     <span
@@ -1136,6 +1144,33 @@
             </div>
           </div>
         </div>
+
+        {#if selectedDetail.anomalies?.length}
+          <div class="space-y-2 pt-2 border-t border-border/60">
+            <span class="font-semibold text-text-main uppercase text-[10px] tracking-wider">Detected anomalies</span>
+            <div class="flex flex-col gap-1.5">
+              {#each selectedDetail.anomalies as finding, index (index)}
+                <div
+                  class="flex items-start gap-2 rounded-xl border px-2.5 py-1.5 {finding.severity === 'critical'
+                    ? 'border-danger/40 bg-danger/10'
+                    : 'border-warning/40 bg-warning/10'}"
+                >
+                  <Icon
+                    name={finding.severity === 'critical' ? 'error' : 'warning'}
+                    size={12}
+                    class="mt-px shrink-0 {finding.severity === 'critical' ? 'text-danger' : 'text-warning'}"
+                  />
+                  <div class="min-w-0 flex-1">
+                    <p class="text-[11px] leading-snug text-text-main">{finding.message}</p>
+                    <p class="font-code text-[9px] text-text-subtle">
+                      {finding.rule}{finding.tool ? ` · ${finding.tool}` : ''}{finding.count ? ` · ${finding.count}×` : ''}
+                    </p>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
 
         <!-- Session signals: three counters, zeros included, so an empty grid
              reads as "no tools/images/attachments" rather than "not measured". -->

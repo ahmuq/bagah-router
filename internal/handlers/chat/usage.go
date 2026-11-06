@@ -13,6 +13,7 @@ import (
 
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/detection"
 	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/log"
@@ -134,10 +135,22 @@ func (h *ChatHandler) LogFailure(
 			info.ReportedModel = probe.Model
 		}
 	}
+	// Loop / stuck-tool detection runs over the history the request carried, so
+	// the drawer can say "this request repeated the same call" instead of leaving
+	// the operator to count rows by hand. The raw body is parsed into the OpenAI
+	// shape because the lossy logging view drops tool_calls — and a tool loop is
+	// exactly what that shape must carry.
+	var failureReq translator.OpenAIRequest
+	_ = json.Unmarshal(requestBody, &failureReq)
+	failureFindings := detection.DetectLoops(
+		detection.ExtractToolCallsFromOpenAIMessages(failureReq.Messages),
+		message,
+	)
 	reqData, marshalErr := json.Marshal(map[string]any{
 		"id":              reqID,
 		"provider":        info.Provider,
 		"model":           info.Model,
+		"anomalies":       optionalFindings(failureFindings),
 		"requestedModel":  info.RequestedModel,
 		"connectionId":    info.ConnectionID,
 		"connName":        info.ConnName,
@@ -476,9 +489,20 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	// attempt's (each try resets them), the handler's assembled response text
 	// completes the client stage.
 	successPayload, successPayloadState := h.finalizeCapture(ctx, reqID, []byte(respContent), nil)
+	var successReq translator.OpenAIRequest
+	_ = json.Unmarshal(requestBody, &successReq)
+	successFindings := detection.DetectLoops(
+		detection.ExtractToolCallsFromOpenAIMessages(successReq.Messages),
+		"",
+	)
+	successLoopWarning := ""
+	if len(successFindings) > 0 {
+		successLoopWarning = successFindings[0].Message
+	}
 	reqData, err := json.Marshal(map[string]any{
 		"id":              reqID,
 		"provider":        info.Provider,
+		"anomalies":       optionalFindings(successFindings),
 		"model":           info.Model,
 		"requestedModel":  info.RequestedModel,
 		"connectionId":    info.ConnectionID,
@@ -532,7 +556,19 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		CompletionTokens: usage.CompletionTokens,
 		CachedTokens:     cachedTokens,
 		Status:           "ok",
+		LoopWarning:      successLoopWarning,
 	}, h.Repo)
+}
+
+// optionalFindings keeps the anomalies key out of a clean row: the detector
+// returns an empty slice for "nothing found", and writing `"anomalies": []` on
+// every request would make absence indistinguishable from an empty verdict in
+// the stored JSON.
+func optionalFindings(findings []detection.LoopFinding) []detection.LoopFinding {
+	if len(findings) == 0 {
+		return nil
+	}
+	return findings
 }
 
 // extractRequestMessages extracts truncated messages from the request body for logging.
