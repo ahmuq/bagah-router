@@ -216,6 +216,10 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// White-label logo upload: the file lands under DATA_DIR/uploads and
 		// appLogoUrl is rewritten to the path this gateway serves it from.
 		r.Post("/settings/logo", h.HandleUploadLogo)
+		// Dashboard backdrop: same upload slot as the logo, but the framing
+		// lives in server settings so one upload reaches every device.
+		r.Post("/settings/background", h.HandleUploadBackdrop)
+		r.Delete("/settings/background", h.HandleClearBackdrop)
 		r.Post("/settings/currency/refresh", h.HandleRefreshCurrencyRates)
 
 		// Token Saver Testing Benches

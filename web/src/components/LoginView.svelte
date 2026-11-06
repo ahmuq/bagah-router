@@ -4,11 +4,24 @@
   import { api } from '../api/client'
   import { backgroundMedia } from '../lib/background.svelte'
 
+  interface LoginBranding {
+    appName?: string
+    appLogoUrl?: string
+    browserTitle?: string
+    appBackgroundUrl?: string
+    appBackgroundType?: string
+    appBackgroundRevision?: number
+  }
+
   let {
     onSuccess,
+    onBranding,
     autoEnter = true,
   }: {
     onSuccess?: () => void
+    /** The shell applies the backdrop: this screen is also rendered from the
+     * app root, which owns the page background. */
+    onBranding?: (branding: LoginBranding) => void
     /** When login is not required, entering the dashboard is an explicit
      * click after a logout instead of an automatic bounce back in. */
     autoEnter?: boolean
@@ -58,6 +71,10 @@
         brandName = branding?.appName || ''
         brandLogo = branding?.appLogoUrl || ''
         brandTitle = branding?.browserTitle || ''
+        // The login screen draws the same backdrop as the shell, before any
+        // session exists. The page layer is painted by the root component, so
+        // it is told rather than reaching for the document itself.
+        onBranding?.(branding)
         const title = brandTitle || (brandName ? `${brandName} - High-Throughput AI Gateway` : '9router-go - High-Throughput AI Gateway')
         if (typeof document !== 'undefined') document.title = title
       })

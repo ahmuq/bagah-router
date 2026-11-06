@@ -36,6 +36,10 @@ const (
 // for them. The set is deliberately small: these are the image formats a
 // browser renders in an <img>, and an SVG is included because it is the format
 // a logo is usually authored in.
+//
+// The backdrop shares these names — see backdrop_extensions.go — but not always
+// these types: it may also be a video, and serving a video as image/* leaves the
+// browser showing nothing.
 var logoExtensions = map[string]string{
 	".png":  "image/png",
 	".svg":  "image/svg+xml",
@@ -227,6 +231,15 @@ func removeUploadedLogo(logoURL string) {
 // one asset, and a wildcard serve would turn this into a general file reader
 // for whatever else an operator happens to keep under DATA_DIR.
 func (h *DashboardHandler) HandleServeUploads(w http.ResponseWriter, r *http.Request) {
+	// The backdrop is the one other asset this endpoint serves: it is an image
+	// or a video the operator picked, and it belongs to the same slot family as
+	// the logo. A backdrop is served before the logo types are tried, because
+	// its video names would otherwise miss every entry below.
+	if name := filepath.Base(r.URL.Path); isBackdropName(name) {
+		if serveBackdrop(w, r, name) {
+			return
+		}
+	}
 	ext := strings.ToLower(filepath.Ext(r.URL.Path))
 	mediaType, ok := logoExtensions[ext]
 	if !ok {

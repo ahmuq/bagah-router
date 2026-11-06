@@ -48,7 +48,7 @@
   import { setHiddenNavEntries } from './lib/navVisibility.svelte'
   import { setDisplayCurrency } from './lib/currency.svelte'
   import { applyAnimationLevel } from './lib/displayPrefs'
-  import { backgroundMedia, initBackground } from './lib/background.svelte'
+  import { applyServedBackground, applyServedPrefs, backgroundMedia, initBackground } from './lib/background.svelte'
   const bgMedia = $derived(backgroundMedia())
 
   // A public enrollment link renders outside the shell and before any session
@@ -67,6 +67,7 @@
   let combos = $state<Combo[]>([])
   let apiKeys = $state<APIKey[]>([])
   let settings = $state<Settings>({})
+
 
   // Branding applies to the browser chrome, not just the sidebar: the static
   // index.html title and favicon were unreachable from Settings, so changing
@@ -129,6 +130,21 @@
   // True once the boot fetch has resolved, so the visibility guard can tell
   // "this deployment stores no hide list" from "the list has not arrived yet".
   let settingsLoaded = $state(false)
+
+  // The backdrop is a server setting, so every device renders the artwork the
+  // operator uploaded. Keyed on the revision so a replacement re-applies.
+  $effect(() => {
+    // The authenticated payload is the authority, but it must not speak before
+    // it exists: an empty object on the login route would clear the artwork
+    // /api/branding just published. The boot read is the gate.
+    if (!settingsLoaded) return
+    applyServedBackground({
+      url: settings.appBackgroundUrl,
+      kind: (settings.appBackgroundType || '').startsWith('video/') ? 'video' : 'image',
+      revision: settings.appBackgroundRevision,
+    })
+    applyServedPrefs(settings.appBackgroundPrefs)
+  })
 
   // Feature Visibility: the entries the operator hid, and the arrangement they
   // moved them into. The sidebar and this guard read the same settings
@@ -235,6 +251,7 @@
       combos = combosRes
       apiKeys = keysRes
       settings = settingsRes
+      settingsLoaded = true
       // Every cost surface reads the display currency from the store, so it is
       // pushed in wherever the settings land.
       setDisplayCurrency(settingsRes.displayCurrency)
@@ -268,7 +285,23 @@
 
   onMount(() => {
     applyAnimationLevel()
+    // The login screen has no session, so boot settings are unreadable there;
+    // /api/branding is the pre-auth source and it publishes the backdrop. In
+    // the app root on purpose: the artwork is one gateway setting, and the
+    // login route is first paint for every operator who is not signed in.
     void initBackground()
+    if (!shareCode) {
+      void api
+        .getPublicBranding()
+        .then((branding) => {
+          applyServedBackground({
+            url: branding?.appBackgroundUrl,
+            kind: (branding?.appBackgroundType || '').startsWith('video/') ? 'video' : 'image',
+            revision: branding?.appBackgroundRevision,
+          })
+        })
+        .catch(() => undefined)
+    }
     if (shareCode) return
     const unsubscribeUnauthorized = onUnauthorized(() => {
       isAuthenticatedState = false
@@ -402,6 +435,13 @@
 {:else if (requireLogin && !isAuthenticatedState) || activeTab === 'login'}
   <LoginView
     autoEnter={!loggedOut}
+    onBranding={(branding) => {
+      applyServedBackground({
+        url: branding?.appBackgroundUrl,
+        kind: (branding?.appBackgroundType || '').startsWith('video/') ? 'video' : 'image',
+        revision: branding?.appBackgroundRevision,
+      })
+    }}
     onSuccess={() => {
       loggedOut = false
       try {

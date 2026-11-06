@@ -398,6 +398,11 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// White-label logo upload: the file lands under DATA_DIR/uploads and
 	// appLogoUrl is rewritten to the path this gateway serves it from.
 	r.Post("/api/settings/logo", dashH.HandleUploadLogo)
+	// Dashboard backdrop. Server-side on purpose: the artwork is one setting
+	// for the gateway, and a browser-local copy was invisible on every other
+	// device.
+	r.Post("/api/settings/background", dashH.HandleUploadBackdrop)
+	r.Delete("/api/settings/background", dashH.HandleClearBackdrop)
 
 	// Currency rates (profile page): reads live USD rates for the catalog codes
 	// and stores the subset the display uses.

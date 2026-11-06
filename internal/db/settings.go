@@ -146,6 +146,20 @@ type SettingsData struct {
 	// these rather than re-parsing the raw blob per page.
 	AppName    string `json:"appName,omitempty"`
 	AppLogoURL string `json:"appLogoUrl,omitempty"`
+	// The dashboard backdrop is server-side because it is one artwork for the
+	// gateway: while it lived in the browser (IndexedDB blob + localStorage
+	// framing) an upload changed only the device that made it. BackgroundURL
+	// is the path this gateway serves the stored file from, BackgroundType its
+	// media type, and BackgroundRevision bumps on every upload or clear so a
+	// client can tell a replaced file from a cached one.
+	BackgroundURL      string `json:"appBackgroundUrl,omitempty"`
+	BackgroundType     string `json:"appBackgroundType,omitempty"`
+	BackgroundRevision int    `json:"appBackgroundRevision,omitempty"`
+	// BackgroundPrefs is the framing an operator saved (enabled, opacity, blur,
+	// scale, glass alphas). Stored as an opaque object: the keys are the
+	// dashboard's own preference names, and a build that adds a knob must not
+	// need a migration to read it back.
+	BackgroundPrefs map[string]any `json:"appBackgroundPrefs,omitempty"`
 	// Timezone is the IANA zone the Usage windows and labels use ("UTC",
 	// "Asia/Jakarta", …). Empty or unparseable falls back to UTC.
 	Timezone string `json:"timezone,omitempty"`
@@ -212,6 +226,15 @@ func DefaultSettings() *SettingsData {
 }
 
 // GetSettings reads settings row id = 1 from SQLite settings table.
+// Settings keys for the operator-uploaded dashboard backdrop, mirrored from
+// internal/handlers/dashboard (this package cannot import it).
+const (
+	backdropURLKey      = "appBackgroundUrl"
+	backdropTypeKey     = "appBackgroundType"
+	backdropRevisionKey = "appBackgroundRevision"
+	backdropPrefsKey    = "appBackgroundPrefs"
+)
+
 func (r *Repo) GetSettings() (*SettingsData, error) {
 	var rawData string
 	err := r.db.QueryRow(`SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
@@ -359,6 +382,14 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 	s.AppName = handlerutil.GetString(raw, "appName")
 	s.Timezone = handlerutil.GetString(raw, "timezone")
 	s.AppLogoURL = handlerutil.GetString(raw, "appLogoUrl")
+	s.BackgroundURL = handlerutil.GetString(raw, backdropURLKey)
+	if prefs, ok := raw[backdropPrefsKey].(map[string]any); ok {
+		s.BackgroundPrefs = prefs
+	}
+	s.BackgroundType = handlerutil.GetString(raw, backdropTypeKey)
+	if v, ok := raw[backdropRevisionKey].(float64); ok && v >= 0 {
+		s.BackgroundRevision = int(v)
+	}
 	s.BrowserTitle = handlerutil.GetString(raw, "browserTitle")
 	s.PayloadCaptureMode = handlerutil.GetString(raw, "payloadCaptureMode")
 	s.PayloadCaptureDepth = handlerutil.GetString(raw, "payloadCaptureDepth")

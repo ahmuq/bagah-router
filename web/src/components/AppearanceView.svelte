@@ -2,14 +2,17 @@
   /**
    * Appearance — the backdrop behind the glass shell, on its own page.
    *
-   * Everything here is a client-side preference: the image is a blob in
-   * IndexedDB and the framing is localStorage, so a change applies immediately
-   * and is not part of the server settings the Settings page saves.
+   * The image is a server setting (uploaded to DATA_DIR/uploads and published
+   * through /api/settings), so one upload reaches every device that opens the
+   * dashboard. The framing knobs stay client-side: they are a per-device
+   * preference and are not part of the settings this page saves.
    */
   import { Palette, Upload } from 'lucide-svelte'
   import Card from '../lib/ui/Card.svelte'
   import Toggle from '../lib/ui/Toggle.svelte'
+  import { api } from '../api/client'
   import {
+    applyServedBackground,
     backgroundSettings,
     clearBackgroundImage,
     setBackgroundImage,
@@ -28,7 +31,17 @@
     bgBusy = true
     bgError = ''
     try {
-      await setBackgroundImage(file)
+      // Server first: the artwork is one setting for the gateway, so a failed
+      // upload must not leave this browser showing an image nobody else has.
+      const saved = await api.uploadBackground(file)
+      applyServedBackground({
+        url: saved.url,
+        kind: saved.mediaType.startsWith('video/') ? 'video' : 'image',
+        revision: saved.revision,
+      })
+      // Keep an identical local copy so the picker still has a preview when the
+      // settings read has not come back yet.
+      await setBackgroundImage(file).catch(() => {})
     } catch (err) {
       bgError = err instanceof Error ? err.message : String(err)
     } finally {
@@ -39,6 +52,8 @@
   async function handleBackgroundClear() {
     bgError = ''
     try {
+      await api.clearBackground()
+      applyServedBackground(null)
       await clearBackgroundImage()
     } catch (err) {
       bgError = err instanceof Error ? err.message : String(err)

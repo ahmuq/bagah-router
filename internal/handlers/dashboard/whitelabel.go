@@ -3,6 +3,7 @@ package dashboard
 import (
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -132,7 +133,12 @@ func applyWhitelabelUpdate(updates map[string]any) {
 // before authentication (the login screen and its tab title). It exposes three
 // display strings and nothing else: no secrets, no policy.
 func (h *DashboardHandler) HandleGetPublicBranding(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"appName": "", "appLogoUrl": "", "browserTitle": ""}
+	out := map[string]any{
+		"appName": "", "appLogoUrl": "", "browserTitle": "",
+		// The backdrop is published here too: the login screen draws it before
+		// a session exists, and it is the same artwork the shell uses.
+		"appBackgroundUrl": "", "appBackgroundType": "", "appBackgroundRevision": 0,
+	}
 	if h != nil && h.Repo != nil {
 		if s, err := h.Repo.GetSettings(); err == nil && s != nil {
 			// Serve only values that pass the same normalizers the dashboard
@@ -145,6 +151,14 @@ func (h *DashboardHandler) HandleGetPublicBranding(w http.ResponseWriter, r *htt
 			}
 			if title, valid := normalizeBrowserTitle(s.BrowserTitle); valid {
 				out["browserTitle"] = title
+			}
+			// The backdrop URL is served by this gateway or not at all: an
+			// absolute remote URL would let a hand-edited row make every
+			// visitor's browser fetch a third-party asset.
+			if isBackdropName(filepath.Base(s.BackgroundURL)) {
+				out["appBackgroundUrl"] = s.BackgroundURL
+				out["appBackgroundType"] = s.BackgroundType
+				out["appBackgroundRevision"] = s.BackgroundRevision
 			}
 		}
 	}

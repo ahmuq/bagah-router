@@ -335,6 +335,16 @@ export interface ProviderStrategyConfig {
 export interface Settings {
   appName?: string
   appLogoUrl?: string
+  /**
+   * Dashboard backdrop published by the gateway: URL, media type and a
+   * revision that changes on every upload/clear, so a replaced file is fetched
+   * again instead of coming back from cache under an unchanged name.
+   */
+  appBackgroundUrl?: string
+  appBackgroundType?: string
+  appBackgroundRevision?: number
+  /** Framing saved on the gateway (opacity, blur, scale, glass alphas). */
+  appBackgroundPrefs?: Record<string, number | boolean>
   /** Overrides the browser tab title. Empty = the project default. */
   browserTitle?: string
   /** IANA zone for Usage windows and labels ("UTC", "Asia/Jakarta", …). */
@@ -1352,6 +1362,29 @@ export function normalizeConnection(c: ProviderConnection): ProviderConnection {
 }
 
 // Connections API
+/**
+ * Posts one file as multipart/form-data and returns the decoded response.
+ *
+ * The body is a FormData, so it is sent directly instead of through `request`,
+ * which serializes its options as JSON. The auth header is sent without
+ * `Content-Type`: fetch sets that itself for a FormData body, together with the
+ * multipart boundary, and a manual `application/json` would leave the server
+ * parsing a multipart body as JSON.
+ */
+async function postMultipart(path: string, file: File): Promise<unknown> {
+  const token = getStoredAPIKey()
+  const body = new FormData()
+  body.append('file', file)
+  const res = await fetch(path, {
+    method: 'POST',
+    ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+    body,
+  })
+  if (res.status === 401) handleUnauthorized(path)
+  if (!res.ok) throw new ApiError(await responseErrorMessage(res), res.status)
+  return res.json()
+}
+
 export const api = {
   // Connections
   getConnections: async () => {
@@ -2297,7 +2330,14 @@ export const api = {
     }),
   /** Pre-auth white-label identity for the login screen (display strings only). */
   getPublicBranding: () =>
-    request<{ appName?: string; appLogoUrl?: string; browserTitle?: string }>('/api/branding'),
+    request<{
+      appName?: string
+      appLogoUrl?: string
+      browserTitle?: string
+      appBackgroundUrl?: string
+      appBackgroundType?: string
+      appBackgroundRevision?: number
+    }>('/api/branding'),
   getSystemVersion: () => request<SystemVersionInfo>('/api/version'),
   /**
    * Uploads the white-label logo as multipart/form-data. The body is a
@@ -2310,18 +2350,21 @@ export const api = {
    * parsing a multipart body as JSON.
    */
   uploadLogo: async (file: File): Promise<{ status: string; appLogoUrl: string }> => {
-    const token = getStoredAPIKey()
-    const body = new FormData()
-    body.append('file', file)
-    const res = await fetch('/api/settings/logo', {
-      method: 'POST',
-      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
-      body,
-    })
-    if (res.status === 401) handleUnauthorized('/api/settings/logo')
-    if (!res.ok) throw new ApiError(await responseErrorMessage(res), res.status)
-    return res.json()
+    const res = await postMultipart('/api/settings/logo', file)
+    return res as { status: string; appLogoUrl: string }
   },
+  /**
+   * Uploads the dashboard backdrop. Server-side on purpose: while this file
+   * lived in the browser's IndexedDB, an upload reached only the device that
+   * made it, and every other machine kept the bundled artwork.
+   */
+  uploadBackground: async (file: File): Promise<{ status: string; url: string; mediaType: string; revision: number }> => {
+    const res = await postMultipart('/api/settings/background', file)
+    return res as { status: string; url: string; mediaType: string; revision: number }
+  },
+  /** Removes the stored backdrop; every device falls back to the bundled art. */
+  clearBackground: () =>
+    request<{ status: string }>('/api/settings/background', { method: 'DELETE' }),
   checkUpdate: () => request<SystemVersionInfo>('/api/version/check'),
   triggerUpdate: () =>
     request<{ status: string; message?: string; version?: string }>('/api/version/update', {

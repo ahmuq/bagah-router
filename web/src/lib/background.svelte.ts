@@ -1,10 +1,18 @@
 /**
  * The console's background layer.
  *
- * Cosmetic settings live in localStorage so they can be read synchronously at
- * boot, before the first paint; the image itself is a Blob and lives in
- * IndexedDB, because a 2 MB data URL in localStorage would blow the quota and
- * take the rest of the dashboard's preferences with it.
+ * The framing knobs (opacity, blur, scale, glass alphas) are client preferences
+ * in localStorage so they can be read synchronously at boot; the artwork itself
+ * is a server setting. That split is deliberate: while the image was a Blob in
+ * this browser's IndexedDB, an upload changed only the device that made it —
+ * every other machine kept the bundled art and the operator saw a setting that
+ * "did not apply". The file now lands under DATA_DIR/uploads and every dashboard
+ * receives its URL through /api/settings (and /api/branding for the login
+ * screen), with a revision that busts the cache on replacement.
+ *
+ * A browser may still hold an IndexedDB blob from the previous version; it is
+ * used as a fallback only when the server publishes no artwork, so an upgrade
+ * does not blank a backdrop that already worked.
  *
  * `apply()` publishes the result as CSS custom properties on `<html>`, so
  * changing the opacity repaints one composited layer instead of re-rendering
@@ -18,6 +26,13 @@ const BLOB_KEY = 'background'
 /** A 40 MB wallpaper decodes to ~160 MB in the compositor on a 1 vCPU box. */
 const MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 export const DEFAULT_BACKGROUND_URL = '/app-backdrop.svg'
+
+/** The server-published artwork, as /api/settings or /api/branding send it. */
+export interface ServedBackground {
+  url?: string
+  kind?: 'image' | 'video'
+  revision?: number
+}
 
 export interface AppBackground {
   readonly enabled: boolean
@@ -102,8 +117,13 @@ let state = $state<AppBackground>(read())
 // wallpaper invisible until some other state happened to repaint.
 let objectURL = $state<string | null>(null)
 let mediaKind = $state<'image' | 'video'>('image')
+/** URL of the server-stored artwork, '' when the operator has none. */
+let servedURL = $state('')
+let servedKind = $state<'image' | 'video'>('image')
+let servedRevision = $state(0)
 
 export function backgroundMedia(): { url: string; kind: 'image' | 'video' } | null {
+  if (servedURL) return { url: servedURL, kind: servedKind }
   return objectURL ? { url: objectURL, kind: mediaKind } : null
 }
 
@@ -115,7 +135,13 @@ export function backgroundSettings(): AppBackground {
 export function applyBackground(): void {
   if (typeof document === 'undefined') return
   const root = document.documentElement
-  const url = objectURL ?? DEFAULT_BACKGROUND_URL
+  // A video is painted by its own element in the shell; the CSS layer behind it
+  // must not also draw a still frame, or the two fight over the same glass.
+  const url = servedURL
+    ? servedKind === 'image'
+      ? servedURL
+      : 'none'
+    : objectURL ?? DEFAULT_BACKGROUND_URL
   root.style.setProperty('--app-bg-image', `url("${url}")`)
   root.style.setProperty('--app-bg-opacity', state.enabled ? (state.opacity / 100).toFixed(2) : '0')
   root.style.setProperty('--app-bg-blur', `${state.blur}px`)
@@ -194,6 +220,37 @@ function swapObjectURL(blob: Blob | null): void {
 }
 
 /**
+ * Applies the artwork the server published. Called from the boot settings read;
+ * the revision is part of the URL so a replaced file is fetched again instead
+ * of being served from cache under an unchanged name.
+ */
+export function applyServedBackground(next: ServedBackground | null | undefined): void {
+  const url = (next?.url || '').trim()
+  const revision = next?.revision || 0
+  if (!url) {
+    // Cleared on the server: drop the published artwork, but keep any legacy
+    // blob so an upgraded browser does not lose a backdrop that still works.
+    if (servedURL !== '') {
+      servedURL = ''
+      servedKind = 'image'
+      servedRevision = 0
+      applyBackground()
+    }
+    return
+  }
+  if (url === servedURL && revision === servedRevision) return
+  servedURL = `${url}${url.includes('?') ? '&' : '?'}v=${revision}`
+  servedKind =
+    next?.kind === 'video' || next?.kind === 'image'
+      ? next.kind
+      : /\.(mp4|webm)$/i.test(url)
+        ? 'video'
+        : 'image'
+  servedRevision = revision
+  applyBackground()
+}
+
+/**
  * Restores a stored image at boot. The default artwork is already drawn by
  * CSS, so a missing blob (fresh install, private mode) is not an error.
  */
@@ -241,4 +298,61 @@ export function updateBackground(patch: Partial<AppBackground>): void {
   state = normalizeBackground({ ...state, ...patch, hasCustom: state.hasCustom })
   persist(state)
   applyBackground()
+  scheduleServerSave()
+}
+
+/**
+ * The framing knobs the server stores. They are a per-gateway preference, like
+ * the artwork: an operator who dims the wallpaper on a laptop expects the
+ * dashboard in another room to look the same.
+ */
+export function backgroundPrefs(): Record<string, number | boolean> {
+  return {
+    enabled: state.enabled,
+    opacity: state.opacity,
+    blur: state.blur,
+    scale: state.scale,
+    cardsAlpha: state.cardsAlpha,
+    cardsBlur: state.cardsBlur,
+    chromeAlpha: state.chromeAlpha,
+    chromeBlur: state.chromeBlur,
+  }
+}
+
+/** Applies framing saved on the gateway over the local copy. */
+export function applyServedPrefs(raw: unknown): void {
+  if (!raw || typeof raw !== 'object') return
+  if (servedPrefsApplied) return
+  servedPrefsApplied = true
+  state = normalizeBackground({ ...state, ...(raw as Partial<AppBackground>), hasCustom: state.hasCustom })
+  persist(state)
+  applyBackground()
+}
+
+/**
+ * Whether the gateway's framing has been adopted yet. It is applied once per
+ * page load: a later settings refresh must not overwrite what the operator just
+ * dragged on this device, which is why the save is debounced rather than
+ * mirrored back through the same effect.
+ */
+let servedPrefsApplied = false
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * Saves the framing to the gateway shortly after the last change. A slider
+ * drags through dozens of values; one write per pause is what keeps the
+ * settings row from being rewritten on every pixel.
+ */
+function scheduleServerSave(): void {
+  if (typeof window === 'undefined') return
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    saveTimer = null
+    void import('../api/client')
+      .then(({ api }) => api.updateSettings({ appBackgroundPrefs: backgroundPrefs() }))
+      .catch(() => {
+        // Offline or unauthenticated: the local copy still drives this screen.
+      })
+  }, 500)
 }
