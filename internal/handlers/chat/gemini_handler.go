@@ -194,93 +194,128 @@ func (h *ChatHandler) refreshOAuthTokenIfExpired(connectionID, currentToken stri
 		return currentToken, "", nil
 	}
 
-	res, err, _ := h.oauthRefreshFlight.Do(connectionID, func() (any, error) {
-		db := h.Repo.RawDB()
-		row := db.QueryRow("SELECT provider, data FROM providerConnections WHERE id = ?", connectionID)
-		var provider string
-		var rawData string
-		if err := row.Scan(&provider, &rawData); err != nil {
-			return oauthTokenResult{token: currentToken, passthrough: true}, nil
+	// The per-connection refresh lock is shared with the dashboard probe, which
+	// refreshes through a different path and cannot see this flight. Refresh
+	// tokens are single-use: without one lock over both paths, a "Test
+	// Connection" click landing beside a request exchanges the same token twice
+	// and the loser is parked as reauth_required until the operator signs in
+	// again.
+	var res any
+	var err error
+	_ = oauth.WithRefreshLock(connectionID, func() error {
+		// A caller that queued behind a completed wave adopts its result: the
+		// refresh token was already exchanged, and replaying it would either
+		// fail (single-use) or hand this caller someone else's credential.
+		if memo, ok := oauth.RecentRefreshOutcome(connectionID); ok {
+			if memo.Err != nil {
+				res = oauthTokenResult{token: currentToken, passthrough: true, projectID: memo.ProjectID}
+				err = memo.Err
+			} else {
+				res = oauthTokenResult{token: memo.Token, projectID: memo.ProjectID}
+			}
+			return nil
 		}
+		res, err, _ = h.oauthRefreshFlight.Do(connectionID, func() (any, error) {
+			db := h.Repo.RawDB()
+			row := db.QueryRow("SELECT provider, data FROM providerConnections WHERE id = ?", connectionID)
+			var provider string
+			var rawData string
+			if err := row.Scan(&provider, &rawData); err != nil {
+				return oauthTokenResult{token: currentToken, passthrough: true}, nil
+			}
 
-		var connMap map[string]any
-		if err := json.Unmarshal([]byte(rawData), &connMap); err != nil {
-			return oauthTokenResult{token: currentToken, passthrough: true}, nil
-		}
+			var connMap map[string]any
+			if err := json.Unmarshal([]byte(rawData), &connMap); err != nil {
+				return oauthTokenResult{token: currentToken, passthrough: true}, nil
+			}
 
-		oauthData := providers.ParseOAuthConnection(connMap)
-		projectID := ""
-		if oauthData != nil {
-			projectID = oauthData.ProjectID
-		}
-		// The token is usable, so there is nothing to refresh. Hand back exactly
-		// the credential the caller passed in, untouched: the stored accessToken
-		// is not interchangeable with it, and the request path picks the right
-		// one deliberately.
-		//
-		// for iflow the connection stores an HMAC platform key in apiKey and the
-		// OAuth access token alongside it, and the request is signed with apiKey
-		// (proxy/executor/providers.go) — substituting here would sign every
-		// healthy connection with the wrong secret.
-		//
-		// Same for Kiro: upstream (open-sse/executors/kiro.js buildHeaders) uses
-		// the apiKey for `authMethod: "api_key"` connections even when an
-		// accessToken is present, and sending the other one answers 403.
-		if oauthData == nil || oauthData.RefreshToken == "" || !oauthData.IsExpired() {
-			return oauthTokenResult{token: currentToken, projectID: projectID, passthrough: true}, nil
-		}
+			oauthData := providers.ParseOAuthConnection(connMap)
+			projectID := ""
+			if oauthData != nil {
+				projectID = oauthData.ProjectID
+			}
+			// The token is usable, so there is nothing to refresh. Hand back exactly
+			// the credential the caller passed in, untouched: the stored accessToken
+			// is not interchangeable with it, and the request path picks the right
+			// one deliberately.
+			//
+			// for iflow the connection stores an HMAC platform key in apiKey and the
+			// OAuth access token alongside it, and the request is signed with apiKey
+			// (proxy/executor/providers.go) — substituting here would sign every
+			// healthy connection with the wrong secret.
+			//
+			// Same for Kiro: upstream (open-sse/executors/kiro.js buildHeaders) uses
+			// the apiKey for `authMethod: "api_key"` connections even when an
+			// accessToken is present, and sending the other one answers 403.
+			if oauthData == nil || oauthData.RefreshToken == "" || !oauthData.IsExpired() {
+				return oauthTokenResult{token: currentToken, projectID: projectID, passthrough: true}, nil
+			}
 
-		// Use global OAuth refresh with deduplication and caching
-		log.Info("oauth", "token expired, refreshing via global dedup", "provider", provider, "project", projectID)
-		var connPSD map[string]any
-		if raw, ok := connMap["providerSpecificData"].(map[string]any); ok {
-			connPSD = raw
-		}
-		result, err := oauth.Refresh(context.Background(), &oauth.Params{
-			Client:               h.Client,
-			Provider:             provider,
-			RefreshToken:         oauthData.RefreshToken,
-			AccessToken:          currentToken,
-			ProviderSpecificData: oauth.StringMap(connPSD),
+			// Use global OAuth refresh with deduplication and caching
+			log.Info("oauth", "token expired, refreshing via global dedup", "provider", provider, "project", projectID)
+			var connPSD map[string]any
+			if raw, ok := connMap["providerSpecificData"].(map[string]any); ok {
+				connPSD = raw
+			}
+			result, err := oauth.Refresh(context.Background(), &oauth.Params{
+				Client:               h.Client,
+				Provider:             provider,
+				RefreshToken:         oauthData.RefreshToken,
+				AccessToken:          currentToken,
+				ProviderSpecificData: oauth.StringMap(connPSD),
+			})
+			if err != nil {
+				h.parkRejectedOAuthAccount(connectionID, err)
+				return oauthTokenResult{token: currentToken, projectID: projectID, passthrough: true},
+					fmt.Errorf("OAuth refresh for %s: %w", provider, err)
+			}
+			if result == nil {
+				log.Error("oauth", "refresh returned no result", "provider", provider, "connection", connectionID)
+				return oauthTokenResult{token: currentToken, projectID: projectID, passthrough: true},
+					fmt.Errorf("OAuth refresh for %s: refresher returned no token", provider)
+			}
+			update := oauth.BuildConnectionUpdate(result)
+			var existing map[string]any
+			if err := json.Unmarshal([]byte(rawData), &existing); err != nil {
+				log.Error("oauth", "unmarshal connection data failed", "conn", connectionID, "error", err)
+				existing = make(map[string]any)
+			}
+			prevAccess, _ := existing["accessToken"].(string)
+			oauth.SyncMirroredAPIKey(existing, provider, prevAccess, result.AccessToken)
+			for k, v := range update {
+				existing[k] = v
+			}
+			if result.ProjectID != "" {
+				existing["projectId"] = result.ProjectID
+			}
+			mergedJSON, err := json.Marshal(existing)
+			if err != nil {
+				log.Error("oauth", "marshal connection data failed", "conn", connectionID, "error", err)
+			} else {
+				_, _ = db.ExecContext(context.Background(), "UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ?",
+					string(mergedJSON), time.Now().UTC().Format(time.RFC3339), connectionID)
+			}
+			newPID := projectID
+			if result.ProjectID != "" {
+				newPID = result.ProjectID
+			}
+			log.Info("oauth", "token refreshed", "provider", provider, "project", newPID)
+			h.clearOAuthAccountPark(connectionID)
+			return oauthTokenResult{token: result.AccessToken, projectID: newPID}, nil
 		})
-		if err != nil {
-			h.parkRejectedOAuthAccount(connectionID, err)
-			return oauthTokenResult{token: currentToken, projectID: projectID, passthrough: true},
-				fmt.Errorf("OAuth refresh for %s: %w", provider, err)
+		if r, ok := res.(oauthTokenResult); ok {
+			// Only a wave that actually exchanged the token is worth replaying;
+			// a successful pass-through carries the leader's own credential and
+			// must never be handed to anyone else. A failed wave is recorded even
+			// when it reported pass-through, so queued callers do not replay the
+			// single-use token against a provider that just rejected it.
+			if err != nil {
+				oauth.RememberRefreshOutcome(connectionID, oauth.RefreshOutcome{ProjectID: r.projectID, Err: err})
+			} else if !r.passthrough {
+				oauth.RememberRefreshOutcome(connectionID, oauth.RefreshOutcome{Token: r.token, ProjectID: r.projectID})
+			}
 		}
-		if result == nil {
-			log.Error("oauth", "refresh returned no result", "provider", provider, "connection", connectionID)
-			return oauthTokenResult{token: currentToken, projectID: projectID, passthrough: true},
-				fmt.Errorf("OAuth refresh for %s: refresher returned no token", provider)
-		}
-		update := oauth.BuildConnectionUpdate(result)
-		var existing map[string]any
-		if err := json.Unmarshal([]byte(rawData), &existing); err != nil {
-			log.Error("oauth", "unmarshal connection data failed", "conn", connectionID, "error", err)
-			existing = make(map[string]any)
-		}
-		prevAccess, _ := existing["accessToken"].(string)
-		oauth.SyncMirroredAPIKey(existing, provider, prevAccess, result.AccessToken)
-		for k, v := range update {
-			existing[k] = v
-		}
-		if result.ProjectID != "" {
-			existing["projectId"] = result.ProjectID
-		}
-		mergedJSON, err := json.Marshal(existing)
-		if err != nil {
-			log.Error("oauth", "marshal connection data failed", "conn", connectionID, "error", err)
-		} else {
-			_, _ = db.ExecContext(context.Background(), "UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ?",
-				string(mergedJSON), time.Now().UTC().Format(time.RFC3339), connectionID)
-		}
-		newPID := projectID
-		if result.ProjectID != "" {
-			newPID = result.ProjectID
-		}
-		log.Info("oauth", "token refreshed", "provider", provider, "project", newPID)
-		h.clearOAuthAccountPark(connectionID)
-		return oauthTokenResult{token: result.AccessToken, projectID: newPID}, nil
+		return nil
 	})
 
 	// A shared flight must not hand one caller's token to another: when the
@@ -315,54 +350,102 @@ func (h *ChatHandler) forceRefreshOAuthToken(connectionID string) (string, strin
 
 	// The "\x00" prefix cannot occur in a connection id, so a forced refresh
 	// can never collide with the lazy flight of a connection named "force:<id>".
-	res, err, _ := h.oauthRefreshFlight.Do("\x00force:"+connectionID, func() (any, error) {
-		db := h.Repo.RawDB()
-		row := db.QueryRow("SELECT provider, data FROM providerConnections WHERE id = ?", connectionID)
-		var provider string
-		var rawData string
-		if err := row.Scan(&provider, &rawData); err != nil {
-			return oauthTokenResult{}, err
-		}
+	var res any
+	var err error
+	_ = oauth.WithRefreshLock(connectionID, func() error {
+		res, err, _ = h.oauthRefreshFlight.Do("\x00force:"+connectionID, func() (any, error) {
+			db := h.Repo.RawDB()
+			row := db.QueryRow("SELECT provider, data FROM providerConnections WHERE id = ?", connectionID)
+			var provider string
+			var rawData string
+			if err := row.Scan(&provider, &rawData); err != nil {
+				return oauthTokenResult{}, err
+			}
 
-		var connMap map[string]any
-		if err := json.Unmarshal([]byte(rawData), &connMap); err != nil {
-			return oauthTokenResult{}, err
-		}
+			var connMap map[string]any
+			if err := json.Unmarshal([]byte(rawData), &connMap); err != nil {
+				return oauthTokenResult{}, err
+			}
 
-		oauthData := providers.ParseOAuthConnection(connMap)
-		if oauthData == nil || oauthData.RefreshToken == "" {
-			return oauthTokenResult{}, fmt.Errorf("no refresh token available")
-		}
+			oauthData := providers.ParseOAuthConnection(connMap)
+			if oauthData == nil || oauthData.RefreshToken == "" {
+				return oauthTokenResult{}, fmt.Errorf("no refresh token available")
+			}
 
-		// Use global OAuth refresh with deduplication and caching
-		log.Info("oauth", "force refresh via global dedup", "provider", provider)
-		var forcePSD map[string]any
-		if raw, ok := connMap["providerSpecificData"].(map[string]any); ok {
-			forcePSD = raw
-		}
-		result, err := oauth.Refresh(context.Background(), &oauth.Params{
-			Client:               h.Client,
-			Provider:             provider,
-			RefreshToken:         oauthData.RefreshToken,
-			Force:                true,
-			ProviderSpecificData: oauth.StringMap(forcePSD),
-		})
-		if err == nil && result != nil {
+			// Use global OAuth refresh with deduplication and caching
+			log.Info("oauth", "force refresh via global dedup", "provider", provider)
+			var forcePSD map[string]any
+			if raw, ok := connMap["providerSpecificData"].(map[string]any); ok {
+				forcePSD = raw
+			}
+			result, err := oauth.Refresh(context.Background(), &oauth.Params{
+				Client:               h.Client,
+				Provider:             provider,
+				RefreshToken:         oauthData.RefreshToken,
+				Force:                true,
+				ProviderSpecificData: oauth.StringMap(forcePSD),
+			})
+			if err == nil && result != nil {
+				var existing map[string]any
+				if err := json.Unmarshal([]byte(rawData), &existing); err != nil {
+					log.Error("oauth", "unmarshal conn data failed", "conn", connectionID, "error", err)
+					existing = make(map[string]any)
+				}
+				prevAccess, _ := existing["accessToken"].(string)
+				oauth.SyncMirroredAPIKey(existing, provider, prevAccess, result.AccessToken)
+				existing["accessToken"] = result.AccessToken
+				if result.RefreshToken != "" {
+					existing["refreshToken"] = result.RefreshToken
+				}
+				if result.ProjectID != "" {
+					existing["projectId"] = result.ProjectID
+				}
+				existing["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).Format(time.RFC3339)
+				mergedJSON, err := json.Marshal(existing)
+				if err != nil {
+					log.Error("oauth", "marshal conn data failed", "conn", connectionID, "error", err)
+				} else {
+					_, _ = db.ExecContext(context.Background(), "UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ?",
+						string(mergedJSON), time.Now().UTC().Format(time.RFC3339), connectionID)
+				}
+				newPID := oauthData.ProjectID
+				if result.ProjectID != "" {
+					newPID = result.ProjectID
+				}
+				h.clearOAuthAccountPark(connectionID)
+				return oauthTokenResult{token: result.AccessToken, projectID: newPID}, nil
+			}
+			if err != nil {
+				if h.parkRejectedOAuthAccount(connectionID, err) {
+					return oauthTokenResult{}, fmt.Errorf("OAuth refresh for %s: %w", provider, err)
+				}
+				log.Warn("oauth", "custom refresh failed, trying standard", "provider", provider, "conn", connectionID, "error", err)
+			}
+
+			// Fall back to standard OAuth2
+			cfg, ok := providers.KnownOAuthConfigs[provider]
+			if !ok {
+				return oauthTokenResult{}, fmt.Errorf("no OAuth config for %s", provider)
+			}
+
+			log.Info("oauth", "force refresh (standard)", "provider", provider)
+			tokenResp, err := providers.RefreshToken(cfg, oauthData.RefreshToken)
+			if err != nil {
+				h.parkRejectedOAuthAccount(connectionID, err)
+				return oauthTokenResult{}, fmt.Errorf("OAuth refresh for %s: %w", provider, err)
+			}
+
+			update := tokenResp.BuildConnectionUpdate()
 			var existing map[string]any
 			if err := json.Unmarshal([]byte(rawData), &existing); err != nil {
 				log.Error("oauth", "unmarshal conn data failed", "conn", connectionID, "error", err)
 				existing = make(map[string]any)
 			}
 			prevAccess, _ := existing["accessToken"].(string)
-			oauth.SyncMirroredAPIKey(existing, provider, prevAccess, result.AccessToken)
-			existing["accessToken"] = result.AccessToken
-			if result.RefreshToken != "" {
-				existing["refreshToken"] = result.RefreshToken
+			oauth.SyncMirroredAPIKey(existing, provider, prevAccess, tokenResp.AccessToken)
+			for k, v := range update {
+				existing[k] = v
 			}
-			if result.ProjectID != "" {
-				existing["projectId"] = result.ProjectID
-			}
-			existing["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).Format(time.RFC3339)
 			mergedJSON, err := json.Marshal(existing)
 			if err != nil {
 				log.Error("oauth", "marshal conn data failed", "conn", connectionID, "error", err)
@@ -370,60 +453,17 @@ func (h *ChatHandler) forceRefreshOAuthToken(connectionID string) (string, strin
 				_, _ = db.ExecContext(context.Background(), "UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ?",
 					string(mergedJSON), time.Now().UTC().Format(time.RFC3339), connectionID)
 			}
-			newPID := oauthData.ProjectID
-			if result.ProjectID != "" {
-				newPID = result.ProjectID
-			}
+
 			h.clearOAuthAccountPark(connectionID)
-			return oauthTokenResult{token: result.AccessToken, projectID: newPID}, nil
-		}
-		if err != nil {
-			if h.parkRejectedOAuthAccount(connectionID, err) {
-				return oauthTokenResult{}, fmt.Errorf("OAuth refresh for %s: %w", provider, err)
+
+			pid := ""
+			if v, ok := existing["projectId"].(string); ok {
+				pid = v
 			}
-			log.Warn("oauth", "custom refresh failed, trying standard", "provider", provider, "conn", connectionID, "error", err)
-		}
-
-		// Fall back to standard OAuth2
-		cfg, ok := providers.KnownOAuthConfigs[provider]
-		if !ok {
-			return oauthTokenResult{}, fmt.Errorf("no OAuth config for %s", provider)
-		}
-
-		log.Info("oauth", "force refresh (standard)", "provider", provider)
-		tokenResp, err := providers.RefreshToken(cfg, oauthData.RefreshToken)
-		if err != nil {
-			h.parkRejectedOAuthAccount(connectionID, err)
-			return oauthTokenResult{}, fmt.Errorf("OAuth refresh for %s: %w", provider, err)
-		}
-
-		update := tokenResp.BuildConnectionUpdate()
-		var existing map[string]any
-		if err := json.Unmarshal([]byte(rawData), &existing); err != nil {
-			log.Error("oauth", "unmarshal conn data failed", "conn", connectionID, "error", err)
-			existing = make(map[string]any)
-		}
-		prevAccess, _ := existing["accessToken"].(string)
-		oauth.SyncMirroredAPIKey(existing, provider, prevAccess, tokenResp.AccessToken)
-		for k, v := range update {
-			existing[k] = v
-		}
-		mergedJSON, err := json.Marshal(existing)
-		if err != nil {
-			log.Error("oauth", "marshal conn data failed", "conn", connectionID, "error", err)
-		} else {
-			_, _ = db.ExecContext(context.Background(), "UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ?",
-				string(mergedJSON), time.Now().UTC().Format(time.RFC3339), connectionID)
-		}
-
-		h.clearOAuthAccountPark(connectionID)
-
-		pid := ""
-		if v, ok := existing["projectId"].(string); ok {
-			pid = v
-		}
-		log.Info("oauth", "token refreshed", "provider", provider, "project", pid)
-		return oauthTokenResult{token: tokenResp.AccessToken, projectID: pid}, nil
+			log.Info("oauth", "token refreshed", "provider", provider, "project", pid)
+			return oauthTokenResult{token: tokenResp.AccessToken, projectID: pid}, nil
+		})
+		return nil
 	})
 
 	if err != nil {

@@ -189,9 +189,14 @@ func ParseOAuthConnection(data map[string]any) *OAuthConnectionData {
 }
 
 // IsExpired checks if the OAuth token is expired or will expire within 60 seconds.
+//
+// An absent expiresAt means "unknown, so not expired": a connection whose token
+// was imported without an expiry is usable, and treating it as expired forces a
+// refresh on every request — which, for a grant with no refresh token, fails
+// the request and parks the account as reauth_required.
 func (o *OAuthConnectionData) IsExpired() bool {
 	if o.ExpiresAt == "" {
-		return true
+		return false
 	}
 	exp, err := time.Parse(time.RFC3339, o.ExpiresAt)
 	if err != nil {
