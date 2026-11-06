@@ -391,6 +391,10 @@ type createConnectionRequest struct {
 	// explicit edit and never needs the flag.
 	AllowOverwrite bool `json:"allowOverwrite"`
 	Overwrite      bool `json:"overwrite"`
+	// Replace states that a duplicate-account collision is intended: the
+	// existing connection is refreshed in place instead of a second row being
+	// inserted for the same account.
+	Replace bool `json:"replace"`
 }
 
 // HandleCreateConnection handles POST /api/connections.
@@ -504,6 +508,51 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 				"status":   "ok",
 				"id":       existing.ID,
 				"replaced": existing.ID,
+			})
+			return
+		}
+	}
+
+	// Re-running an OAuth flow for an account that is already connected used to
+	// insert a second row. That is not cosmetic: the account fallback logic
+	// walks connections in order and locks the failing one per model, so a
+	// duplicate makes the router "fall back" to the same account's quota and
+	// lock it twice.
+	//
+	// The default is to refuse with a 409 naming the row that already holds
+	// this account, so the UI can offer "update that account instead" rather
+	// than dead-ending. `replace: true` refreshes the existing connection in
+	// place, keeping its id and priority and clearing the model locks that
+	// described the old token.
+	if !explicitID {
+		if dup, dupData := h.findDuplicateConnection(req.Provider, dataMap); dup != nil {
+			if !req.Replace {
+				handlerutil.WriteJSON(w, http.StatusConflict, map[string]any{
+					"error": "This account is already connected.",
+					"code":  "duplicate",
+					"duplicate": map[string]any{
+						"existingId":   dup.ID,
+						"existingName": connectionDisplayName(dup),
+						"identityKind": providers.IdentityOf(req.Provider, dupData).Kind,
+					},
+				})
+				return
+			}
+			// Replace in place: the old failure state described the old token,
+			// so keeping it would leave a healthy account cooling down.
+			if err := h.Repo.ClearConnectionModelLocks(r.Context(), dup.ID); err != nil {
+				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if err := h.Repo.ReplaceProviderConnectionPayload(dup.ID, connectionDisplayName(dup), dataStr); err != nil {
+				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+				"status":     "ok",
+				"id":         dup.ID,
+				"replaced":   true,
+				"connection": sanitizeProviderConnection(dup),
 			})
 			return
 		}
