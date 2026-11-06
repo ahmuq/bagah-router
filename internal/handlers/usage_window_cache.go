@@ -663,6 +663,7 @@ func applyRawAggregate(resp *UsageStatsResponse, agg *rawAggregate, nodeNameMap,
 		p.CompletionTokens = t.completionTokens
 		p.CachedTokens = t.cachedTokens
 		p.Cost = t.cost
+		p.Errors = t.failed
 		failed_p := t.failed
 		p.FailedRequests = &failed_p
 		p.LastUsed = t.lastUsed

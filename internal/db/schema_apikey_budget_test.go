@@ -65,6 +65,7 @@ func TestApiKeyBudgetColumnsBackfilled(t *testing.T) {
 	for _, want := range []string{
 		"rateLimitRPM", "rateLimitTPM", "rateLimitConcurrency",
 		"tokenQuota", "queueTimeoutMs",
+		"limitMicros", "limitTokens", "budgetPeriod", "alertPct", "hardCutoff",
 	} {
 		if !found[want] {
 			t.Errorf("column %s not backfilled onto legacy apiKeys", want)

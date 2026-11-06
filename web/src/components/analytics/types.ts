@@ -151,6 +151,11 @@ export interface RequestDetailItem {
 
 export interface StatsData {
   totalRequests?: number
+  /** Failed requests in the window; totalRequests includes them. */
+  totalErrors?: number
+  /** Window success percentage with one decimal, or null when no request was
+   * recorded in the window. */
+  successRate?: number | null
   totalPromptTokens?: number
   totalCompletionTokens?: number
   totalCachedTokens?: number

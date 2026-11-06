@@ -762,6 +762,9 @@ export interface UsageLifetime {
   longestStreak: number
   topModel: UsageTopModel | null
   cacheHitRate: number | null
+  /** All-time share of requests that did not fail, or null when the rollup
+   * holds no request at all. */
+  successRate: number | null
 }
 export interface UsageNodeHealth {
   name?: string

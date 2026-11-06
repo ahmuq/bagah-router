@@ -164,3 +164,66 @@ func assertIntPtr(t *testing.T, name string, got *int, want int) {
 		t.Errorf("%s = %d, want %d", name, *got, want)
 	}
 }
+
+// TestSetApiKeyPeriodBudgetRoundTrip proves the per-period budget columns
+// survive a write and a read through the shared key reader, and that a fresh
+// key reads them as zero (no budget) rather than as a configured one.
+func TestSetApiKeyPeriodBudgetRoundTrip(t *testing.T) {
+	r := openEphemeralSchemaDB(t)
+	if err := r.CreateApiKey("pb", "sk-period-budget-key-001", "period budget key", "m"); err != nil {
+		t.Fatalf("CreateApiKey: %v", err)
+	}
+	got, err := r.GetApiKeyByID("pb")
+	if err != nil || got == nil {
+		t.Fatalf("GetApiKeyByID: %v", err)
+	}
+	if got.LimitMicros != 0 || got.BudgetPeriod != "" || got.HardCutoff {
+		t.Errorf("fresh key budget = %d/%q/%v, want all unset",
+			got.LimitMicros, got.BudgetPeriod, got.HardCutoff)
+	}
+	if err := r.SetApiKeyPeriodBudget("pb", 2_500_000, 500_000, "daily", 90, true); err != nil {
+		t.Fatalf("SetApiKeyPeriodBudget: %v", err)
+	}
+	got, err = r.GetApiKeyByID("pb")
+	if err != nil || got == nil {
+		t.Fatalf("GetApiKeyByID after set: %v", err)
+	}
+	if got.LimitMicros != 2_500_000 || got.LimitTokens != 500_000 {
+		t.Errorf("limits = %d/%d, want 2500000/500000", got.LimitMicros, got.LimitTokens)
+	}
+	if got.BudgetPeriod != "daily" || got.AlertPct != 90 || !got.HardCutoff {
+		t.Errorf("budget = %q/%d/%v, want daily/90/true", got.BudgetPeriod, got.AlertPct, got.HardCutoff)
+	}
+	// The listing path uses the same reader and must agree.
+	keys, err := r.GetApiKeys()
+	if err != nil {
+		t.Fatalf("GetApiKeys: %v", err)
+	}
+	if len(keys) != 1 || keys[0].LimitMicros != 2_500_000 {
+		t.Errorf("listed LimitMicros = %d, want 2500000", keys[0].LimitMicros)
+	}
+}
+
+// TestApiKeyPeriodBudgetClearsOnZero proves an explicit zero clears the axis:
+// the dashboard's "blank the field" save must disable the budget rather than
+// leave the previous ceiling armed.
+func TestApiKeyPeriodBudgetClearsOnZero(t *testing.T) {
+	r := openEphemeralSchemaDB(t)
+	if err := r.CreateApiKey("pz", "sk-period-budget-clear-01", "clear key", "m"); err != nil {
+		t.Fatalf("CreateApiKey: %v", err)
+	}
+	if err := r.SetApiKeyPeriodBudget("pz", 1_000_000, 1_000, "monthly", 50, true); err != nil {
+		t.Fatalf("SetApiKeyPeriodBudget: %v", err)
+	}
+	if err := r.SetApiKeyPeriodBudget("pz", 0, 0, "", 0, false); err != nil {
+		t.Fatalf("SetApiKeyPeriodBudget (clear): %v", err)
+	}
+	got, err := r.GetApiKeyByID("pz")
+	if err != nil || got == nil {
+		t.Fatalf("GetApiKeyByID: %v", err)
+	}
+	if got.LimitMicros != 0 || got.LimitTokens != 0 || got.BudgetPeriod != "" || got.AlertPct != 0 || got.HardCutoff {
+		t.Errorf("cleared budget = %d/%d/%q/%d/%v, want all unset",
+			got.LimitMicros, got.LimitTokens, got.BudgetPeriod, got.AlertPct, got.HardCutoff)
+	}
+}

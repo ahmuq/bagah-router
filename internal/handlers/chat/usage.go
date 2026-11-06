@@ -47,7 +47,10 @@ var dailyUsageMu sync.Mutex
 const maxPersistedErrorLen = 512
 
 // LogFailure persists a bounded, credential-free diagnostic for a failed or
-// aborted request. It intentionally does not touch usageHistory/daily totals.
+// aborted request. It records the request itself — an error row in
+// usageHistory and the daily rollup's request/error counts, so the window's
+// success rate sees it — but never billed tokens or cost: a failed call is
+// not spend.
 //
 // ctx is the request context, and it is not optional: the abort verdict is
 // taken from it, so a call site that passes a nil context records a client
@@ -216,6 +219,11 @@ func (h *ChatHandler) LogFailure(
 	); err != nil {
 		log.Error("usage", "insert failed request usage failed", "error", err)
 	}
+	// Whole-day windows read usageDaily, not the ledger, so a failure that
+	// only reached usageHistory would make a 7d success rate read 100%. The
+	// rollup gains a request and an error; cost and tokens stay untouched,
+	// because a failed call bills nothing.
+	h.upsertDailyUsageError(info.Provider, info.Model)
 
 	observ.RecordRequest(info.Provider, info.Model, info.Endpoint, statusCode)
 	observ.RecordDuration(info.Provider, info.Model, time.Duration(latencyMs)*time.Millisecond)
@@ -780,6 +788,53 @@ func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, 
 	}
 	if err := h.Repo.UpsertUsageDaily(dateKey, string(dataJSON)); err != nil {
 		log.Error("usage", "upsert daily usage failed", "error", err)
+	}
+}
+
+// upsertDailyUsageError records a failed request in the day's aggregate. It
+// mirrors upsertDailyUsage's bucket shape for the fields a failure has — a
+// provider and a model, no tokens and no cost — so the daily reader can answer
+// both "how many requests" and "how many of them failed".
+func (h *ChatHandler) upsertDailyUsageError(provider, model string) {
+	dailyUsageMu.Lock()
+	defer dailyUsageMu.Unlock()
+
+	dateKey := time.Now().UTC().Format("2006-01-02")
+	existing, _ := h.Repo.GetUsageDaily(dateKey)
+	data := parseDailyData(existing)
+
+	data["requests"] = getJSONInt(data, "requests") + 1
+	data["totalRequests"] = getJSONInt(data, "totalRequests") + 1
+	data["errors"] = getJSONInt(data, "errors") + 1
+
+	byProvider := getJSONMap(data, "byProvider")
+	pp := getJSONMap(byProvider, provider)
+	pp["requests"] = getJSONInt(pp, "requests") + 1
+	pp["errors"] = getJSONInt(pp, "errors") + 1
+	byProvider[provider] = pp
+	data["byProvider"] = byProvider
+
+	modelKey := model + "|" + provider
+	byModel := getJSONMap(data, "byModel")
+	mm := getJSONMap(byModel, modelKey)
+	mm["requests"] = getJSONInt(mm, "requests") + 1
+	mm["errors"] = getJSONInt(mm, "errors") + 1
+	if mm["rawModel"] == nil {
+		mm["rawModel"] = model
+	}
+	if mm["provider"] == nil {
+		mm["provider"] = provider
+	}
+	byModel[modelKey] = mm
+	data["byModel"] = byModel
+
+	dataJSON, err := json.Marshal(data)
+	if err != nil {
+		log.Error("usage", "marshal daily usage error failed", "error", err)
+		return
+	}
+	if err := h.Repo.UpsertUsageDaily(dateKey, string(dataJSON)); err != nil {
+		log.Error("usage", "upsert daily usage error failed", "error", err)
 	}
 }
 

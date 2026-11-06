@@ -837,6 +837,27 @@ func (r *Repo) GetRequestDetailByID(id string) (string, error) {
 	return data, nil
 }
 
+// GetRequestDetailsErrorCountSince returns the number of failed requests the
+// detail ring recorded since cutoff, which is the same millisecond format the
+// inserts write (`2006-01-02T15:04:05.000Z`), so the comparison is
+// lexicographic. An empty cutoff counts every retained failure.
+//
+// The ring is retention-bounded, so this is a floor for windows older than the
+// retention: callers that need a lifetime figure read the daily rollup instead.
+func (r *Repo) GetRequestDetailsErrorCountSince(ctx context.Context, since string) (int, error) {
+	query := `SELECT COUNT(*) FROM requestDetails WHERE status = 'error'`
+	args := []any{}
+	if since != "" {
+		query += ` AND timestamp >= ?`
+		args = append(args, since)
+	}
+	var count int
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count requestDetails errors since %s: %w", since, err)
+	}
+	return count, nil
+}
+
 // LatencySummary is the responsiveness of the window's retained requests.
 // Percentiles come from the requestDetails ring, which is retention-bounded;
 // Samples says how many rows answered, so a page can print "—" instead of a

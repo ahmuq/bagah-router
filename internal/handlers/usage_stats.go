@@ -88,7 +88,11 @@ func usagePeriodCount(raw, unit string) (int, bool) {
 }
 
 type ProviderUsageItem struct {
-	Requests         int     `json:"requests"`
+	Requests int `json:"requests"`
+	// Errors counts the bucket's failed requests, whether the window read the
+	// ledger (usageHistory) or the daily rollup. Requests already includes
+	// them, so the successes are Requests-Errors.
+	Errors           int     `json:"errors,omitempty"`
 	PromptTokens     int64   `json:"promptTokens"`
 	CompletionTokens int64   `json:"completionTokens"`
 	CachedTokens     int64   `json:"cachedTokens"`
@@ -186,7 +190,14 @@ type ClientUsageItem struct {
 }
 
 type UsageStatsResponse struct {
-	TotalRequests         int                          `json:"totalRequests"`
+	TotalRequests int `json:"totalRequests"`
+	// TotalErrors is the window's failed requests. TotalRequests includes
+	// them, so the success rate is (TotalRequests-TotalErrors)/TotalRequests.
+	TotalErrors int `json:"totalErrors"`
+	// SuccessRate is the window's success percentage with one decimal, or nil
+	// when the window holds no request at all — no traffic is not 0% and not
+	// 100%, and the card renders a dash for it.
+	SuccessRate           *float64                     `json:"successRate"`
 	TotalPromptTokens     int64                        `json:"totalPromptTokens"`
 	TotalCompletionTokens int64                        `json:"totalCompletionTokens"`
 	TotalCachedTokens     int64                        `json:"totalCachedTokens"`
@@ -358,6 +369,7 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 						if pm, ok := pVal.(map[string]any); ok {
 							cur := resp.ByProvider[prov]
 							cur.Requests += getMapInt(pm, "requests")
+							cur.Errors += getMapInt(pm, "errors")
 							cur.PromptTokens += getMapInt64(pm, "promptTokens")
 							cur.CompletionTokens += getMapInt64(pm, "completionTokens")
 							cur.CachedTokens += getMapInt64(pm, "cachedTokens")
@@ -542,6 +554,24 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 			applyRawAggregate(&resp, agg, nodeNameMap, connMap, keyNames)
 		}
 
+		// Failures come from the same rows as the requests: the ledger counts
+		// them (rawTotals.failed, or the daily rollup's errors map). A failure
+		// whose ledger write was skipped still lands in the detail ring, so a
+		// sub-day window takes the larger of the two counts — never their sum,
+		// which would count one failure twice.
+		windowErrors := 0
+		for _, p := range resp.ByProvider {
+			windowErrors += p.Errors
+		}
+		detailOnlyErrors := 0
+		if !window.since.IsZero() {
+			cutoff := window.since.UTC().Format("2006-01-02T15:04:05.000Z")
+			if detailErrors, err := repo.GetRequestDetailsErrorCountSince(r.Context(), cutoff); err == nil && detailErrors > windowErrors {
+				detailOnlyErrors = detailErrors - windowErrors
+			}
+		}
+		resp.TotalErrors = windowErrors + detailOnlyErrors
+
 		// Calculate total aggregates from byProvider
 		for _, p := range resp.ByProvider {
 			resp.TotalRequests += p.Requests
@@ -549,6 +579,11 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 			resp.TotalCompletionTokens += p.CompletionTokens
 			resp.TotalCachedTokens += p.CachedTokens
 			resp.TotalCost += p.Cost
+		}
+		resp.TotalRequests += detailOnlyErrors
+		if resp.TotalRequests > 0 {
+			rate := round1(float64(resp.TotalRequests-resp.TotalErrors) / float64(resp.TotalRequests) * 100)
+			resp.SuccessRate = &rate
 		}
 
 		// Build recent requests list (20 deduped from usageHistory)

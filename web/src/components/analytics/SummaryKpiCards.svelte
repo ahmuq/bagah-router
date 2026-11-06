@@ -69,6 +69,33 @@
     promptTokens > 0 ? Math.round((cachedTokens / promptTokens) * 1000) / 10 : null
   )
 
+  // Success is the other half of the same story the request count tells: a
+  // window with no request has no rate to report, so the tile prints a dash
+  // rather than a fabricated 100%.
+  const successRate = $derived(stats.successRate ?? null)
+  const successValue = $derived(successRate == null ? '—' : `${successRate.toFixed(1)}%`)
+  let successTone: 'success' | 'warning' | 'danger' | 'accent' = $derived(
+    successRate == null
+      ? 'accent'
+      : successRate >= 95
+        ? 'success'
+        : successRate >= 80
+          ? 'warning'
+          : 'danger'
+  )
+  const successValueColor: Record<'success' | 'warning' | 'danger' | 'accent', string> = {
+    success: 'text-success',
+    warning: 'text-warning',
+    danger: 'text-danger',
+    accent: 'text-text-muted',
+  }
+  const successDetail = $derived.by(() => {
+    const total = requests
+    if (total <= 0) return 'No requests recorded'
+    const errors = stats.totalErrors ?? 0
+    return `${(total - errors).toLocaleString()}/${total.toLocaleString()} success`
+  })
+
   // The card's headline repeats what the window and the totals mean together,
   // so the numbers below never need a reader to remember which period they were
   // fetched for.
@@ -105,12 +132,20 @@
     <Icon name="analytics" size={17} />
   {/snippet}
 
-  <div class="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+  <div class="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
     <StatCard
       label="Requests"
       value={fmtTokens(requests)}
       detail={requestsDetail}
       title={String(requests)}
+    />
+    <StatCard
+      label="Success rate"
+      value={successValue}
+      detail={successDetail}
+      tone={successTone}
+      valueColor={successValueColor[successTone]}
+      title={successValue}
     />
     <StatCard
       label="Input tokens"

@@ -36,7 +36,8 @@ const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 	COALESCE(issuedClientIp, ''), COALESCE(issuedClientIpKey, ''),
 	keyHash, lookupHash, keyDisplay,
 	expiresAt, lastUsedAt, usedCount, metadata, planId,
-	COALESCE(banReason, ''), COALESCE(bannedUntil, '')`
+	COALESCE(banReason, ''), COALESCE(bannedUntil, ''),
+	limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff`
 
 // apiKeyScan returns the Scan destinations for apiKeyColumns plus an applier
 // that must run after Scan has filled the nullable columns.
@@ -49,12 +50,19 @@ func apiKeyScan(k *models.APIKey) (dest []any, apply func()) {
 	var usedCount sql.NullInt64
 	var planID sql.NullString
 	var banReason, bannedUntil sql.NullString
+	// F-2 per-period budget. limitMicros and limitTokens are plain int64 on
+	// the model rather than pointers: 0 is the meaningful "not set" value, so
+	// there is no NULL to preserve.
+	var limitMicros, limitTokens int64
+	var budgetPeriod string
+	var alertPct, hardCutoff int
 	dest = []any{&k.ID, &k.Key, &nameVal, &machineVal, &k.IsActive, &k.CreatedAt,
 		&rateRPM, &rateTPM, &rateConc, &tokenQuota, &queueTimeout, &dailyQuota, &monthlyQuota,
 		&k.ParentKeyID, &k.ShareLinkCode, &k.IssuedClientIP, &k.IssuedClientIPKey,
 		&keyHash, &lookupHash, &keyDisplay,
 		&expiresAt, &lastUsedAt, &usedCount, &metadata, &planID,
-		&banReason, &bannedUntil}
+		&banReason, &bannedUntil,
+		&limitMicros, &limitTokens, &budgetPeriod, &alertPct, &hardCutoff}
 	apply = func() {
 		applyApiKeyNulls(k, nameVal, machineVal, rateRPM, rateTPM, rateConc, tokenQuota, queueTimeout, usedCount,
 			keyHash, lookupHash, keyDisplay, expiresAt, lastUsedAt, metadata, planID)
@@ -62,6 +70,11 @@ func apiKeyScan(k *models.APIKey) (dest []any, apply func()) {
 		k.MonthlyQuota = intFromNull(monthlyQuota)
 		k.BanReason = banReason.String
 		k.BannedUntil = bannedUntil.String
+		k.LimitMicros = limitMicros
+		k.LimitTokens = limitTokens
+		k.BudgetPeriod = budgetPeriod
+		k.AlertPct = alertPct
+		k.HardCutoff = hardCutoff != 0
 	}
 	return dest, apply
 }

@@ -329,6 +329,24 @@ func (r *Repo) SetApiKeyBudget(keyID string, tokenQuota, queueTimeoutMs int) err
 	return nil
 }
 
+// SetApiKeyPeriodBudget updates the per-period spend ceiling for an API key
+// (F-2): the cost and token limits, the window they are measured over, the
+// alert percentage and whether the ceiling refuses with 402 when reached.
+//
+// 0 and "" mean "not set" on every column, which leaves the key's plan (or no
+// budget) in charge — the same convention rateLimitRPM uses, so a dashboard
+// dialog that blanks a field disables that axis rather than setting it to zero.
+func (r *Repo) SetApiKeyPeriodBudget(keyID string, limitMicros, limitTokens int64, period string, alertPct int, hardCutoff bool) error {
+	_, err := r.db.ExecContext(context.Background(),
+		`UPDATE apiKeys SET limitMicros = ?, limitTokens = ?, budgetPeriod = ?, alertPct = ?, hardCutoff = ? WHERE id = ?`,
+		limitMicros, limitTokens, period, alertPct, boolToInt(hardCutoff), keyID,
+	)
+	if err != nil {
+		return fmt.Errorf("set api key period budget %s: %w", keyID, err)
+	}
+	return nil
+}
+
 // GetApiKeyTokenUsage returns the cumulative prompt+completion tokens a key has
 // spent since its budget was last reset, which is what tokenQuota is measured
 // against. A key that has never been reset spends against its whole life, the

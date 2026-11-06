@@ -48,6 +48,17 @@
      * target with several different verbs behind it.
      */
     fullWidth?: boolean
+    /**
+     * Renders the trigger as a bare icon button sized to match a row's other
+     * icon buttons — same box, radius and weight. A table row that puts the
+     * overflow menu beside a copy button needs the two to look like siblings;
+     * a trigger shaped like a primary button makes the menu read as the row's
+     * main action instead of one verb among several.
+     *
+     * The accessible name still comes from `label`, so an icon-only trigger is
+     * announced rather than exposed as an unnamed button.
+     */
+    iconOnly?: boolean
     children?: Snippet
   }
 
@@ -59,6 +70,7 @@
     triggerIcon = 'menu',
     hideLabel = false,
     fullWidth = false,
+    iconOnly = false,
     children,
   }: Props = $props()
 
@@ -145,12 +157,14 @@
     disabled={disabled}
     onclick={() => (open = !open)}
     onkeydown={onKeydown}
-    class="{fullWidth || !hideLabel
-      ? 'inline-flex w-full items-center justify-center gap-2 rounded-[9px] border border-border-subtle bg-surface-2 px-3 py-2 text-xs font-semibold text-text-main transition-colors hover:bg-surface-3'
-      : 'topbar-icon-button'} focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 disabled:opacity-50"
+    class="{iconOnly
+      ? 'topbar-icon-button'
+      : fullWidth || !hideLabel
+        ? 'inline-flex w-full items-center justify-center gap-2 rounded-[9px] border border-border-subtle bg-surface-2 px-3 py-2 text-xs font-semibold text-text-main transition-colors hover:bg-surface-3'
+        : 'topbar-icon-button'} focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 disabled:opacity-50"
   >
     <Icon name={triggerIcon} />
-    {#if !hideLabel}
+    {#if !hideLabel && !iconOnly}
       <!-- A dense row passes `hideLabel` and gets the bare glyph; a card or a
            header keeps the word, because several verbs hide behind it. -->
       <span>Menu</span>
