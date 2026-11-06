@@ -1485,7 +1485,7 @@
         </div>
       </div>
 
-      <div class="flex items-center justify-between gap-3">
+      <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <div class="min-w-0">
           <p class="text-xs font-semibold text-text-main">Unit abbreviation</p>
           <p class="text-[11px] text-text-subtle">Large numbers as 亿/万 (zh) or M/B (en); off → full numbers</p>
@@ -1501,7 +1501,7 @@
         />
       </div>
 
-      <div class="flex items-center justify-between gap-3">
+      <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <div class="min-w-0">
           <p class="text-xs font-semibold text-text-main">Advanced settings</p>
           <p class="text-[11px] text-text-subtle">
@@ -1518,7 +1518,9 @@
             advancedSettings = isAdvancedSettingsVisible()
           }}
         />
-      <div class="flex items-center justify-between gap-3">
+      </div>
+
+      <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <div class="min-w-0">
           <p class="text-xs font-semibold text-text-main">Provider card toggle</p>
           <p class="text-[11px] text-text-subtle">
@@ -1536,7 +1538,7 @@
           }}
         />
       </div>
-      <div class="flex items-center justify-between gap-3 border-t border-border pt-3">
+      <div class="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <div class="min-w-0">
           <p class="text-xs font-semibold text-text-main">Animation level</p>
           <p class="text-[11px] text-text-subtle">
@@ -1592,7 +1594,7 @@
               windows stay on UTC, matching the limiter.
             </p>
           </div>
-          <div class="flex items-center justify-between gap-3">
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
             <span class="text-xs text-text-main">Show USD next to the converted amount</span>
             <Toggle
               checked={currencyShowBoth}
@@ -1795,7 +1797,7 @@
           <h2 class="text-sm font-bold text-text-main">Usage dashboard</h2>
         </div>
       </div>
-      <div class="flex items-center justify-between gap-3">
+      <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <div class="min-w-0">
           <p class="text-xs font-semibold text-text-main">Expand usage details</p>
           <p class="text-[11px] text-text-subtle">

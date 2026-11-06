@@ -205,3 +205,32 @@ func TestPricingTablesPopulated(t *testing.T) {
 		t.Errorf("providerPricing has %d entries, expected the full upstream table", providerEntries)
 	}
 }
+
+// Mercury 3 is priced here but has no upstream row: neither decolua/9router nor
+// this fork's Go upstream carries an Inception lane, so the OpenRouter catalog
+// is the source. Both spellings must resolve — a client may write the bare id
+// or the vendor-qualified one.
+func TestGetPricingForModel_Mercury(t *testing.T) {
+	tests := []struct {
+		provider, model string
+		wantInput       float64
+		wantOutput      float64
+		wantCached      float64
+	}{
+		{provider: "inception", model: "mercury-3", wantInput: 0.10, wantOutput: 0.35, wantCached: 0.01},
+		{provider: "custom-node", model: "inception/mercury-3", wantInput: 0.10, wantOutput: 0.35, wantCached: 0.01},
+		{provider: "inception", model: "mercury-2.5", wantInput: 0.04, wantOutput: 0.15, wantCached: 0.004},
+		{provider: "inception", model: "mercury-2", wantInput: 0.25, wantOutput: 0.75, wantCached: 0.025},
+	}
+	for _, tt := range tests {
+		t.Run(tt.model, func(t *testing.T) {
+			got, ok := GetPricingForModel(tt.provider, tt.model)
+			if !ok {
+				t.Fatalf("no pricing for %s/%s", tt.provider, tt.model)
+			}
+			if got.InputPer1M != tt.wantInput || got.OutputPer1M != tt.wantOutput || got.CachedPer1M != tt.wantCached {
+				t.Errorf("pricing = %+v, want input %v output %v cached %v", got, tt.wantInput, tt.wantOutput, tt.wantCached)
+			}
+		})
+	}
+}

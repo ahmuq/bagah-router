@@ -6,6 +6,15 @@ package pricing
 var (
 	// modelPricing is provider-agnostic, keyed by the bare model id.
 	modelPricing = map[string]ModelPricing{
+		// Inception Labs Mercury family. Rates from OpenRouter's public catalog
+		// (inception/mercury-3, -2.5, -2), which is the only published price list —
+		// neither decolua/9router nor its Go port carries an Inception lane, so
+		// there is no upstream row to regenerate from. Reasoning and cache-creation
+		// are unpublished and stay zero, the same convention agnes-3.0-pro uses.
+		// Mercury 3: 1M context, 128k output, cache read at 10% of input.
+		"mercury-3":    {InputPer1M: 0.10, OutputPer1M: 0.35, CachedPer1M: 0.01},
+		"mercury-2.5":  {InputPer1M: 0.04, OutputPer1M: 0.15, CachedPer1M: 0.004},
+		"mercury-2":    {InputPer1M: 0.25, OutputPer1M: 0.75, CachedPer1M: 0.025},
 		"MiniMax-M2.1": {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
 		"MiniMax-M2.5": {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
 		"MiniMax-M2.7": {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
