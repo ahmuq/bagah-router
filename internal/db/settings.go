@@ -33,6 +33,12 @@ type ComboStrategy struct {
 	// One evaluation plus session stickiness) and keeps the combo's own order
 	// on every failure path, so this flag is a no-op there.
 	RespectStoredOrder bool `json:"respectStoredOrder,omitempty"`
+	// FallbackCombos names secondary combos to try, in order, when every
+	// member of this combo fails on a retryable error. A non-retryable 4xx
+	// halts immediately instead of walking the chain. Entries are combo names,
+	// resolved at request time; a name already tried on this path is skipped,
+	// so the chain cannot loop. See upstream #5307.
+	FallbackCombos []string `json:"fallbackCombos,omitempty"`
 }
 
 // ProviderStrategy defines routing and proxy pool options for a specific
@@ -408,6 +414,15 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 				if rso, ok := vm["respectStoredOrder"].(bool); ok {
 					entry.RespectStoredOrder = rso
 				}
+				if fb, ok := vm["fallbackCombos"].([]any); ok {
+					var combos []string
+					for _, item := range fb {
+						if str, ok := item.(string); ok && str != "" {
+							combos = append(combos, str)
+						}
+					}
+					entry.FallbackCombos = combos
+				}
 				s.ComboStrategies[k] = entry
 			}
 		}
@@ -577,8 +592,14 @@ func (r *Repo) SetComboStrategy(comboName string, strat ComboStrategy) error {
 	if strat.JudgeModel != "" {
 		entry["judgeModel"] = strat.JudgeModel
 	}
+	if len(strat.FallbackCombos) > 0 {
+		entry["fallbackCombos"] = strat.FallbackCombos
+	}
 
-	if strat.Strategy == "fallback" && strat.JudgeModel == "" {
+	// A bare "fallback" row with nothing else configured is the default; drop
+	// it rather than store noise. A row that carries a fallback chain is a real
+	// configuration, so it must survive this cleanup (#5307).
+	if strat.Strategy == "fallback" && strat.JudgeModel == "" && len(strat.FallbackCombos) == 0 {
 		delete(currentMap, comboName)
 	} else {
 		currentMap[comboName] = entry

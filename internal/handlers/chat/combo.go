@@ -542,6 +542,98 @@ func upstreamErrorBody(message string) []byte {
 	return body
 }
 
+// isRetryableComboError reports whether an upstream failure is worth handing to
+// the next fallback combo. A non-retryable 4xx (400, 401, 403, 404, ...) answers
+// the same way for every combo: the request itself is wrong, so walking the
+// chain would only multiply the same rejection. 429 is the exception (another
+// account or combo may still have quota), as are 5xx and transport-level
+// failures that surface with a non-4xx status.
+func isRetryableComboError(ue *upstreamError) bool {
+	if ue == nil {
+		return false
+	}
+	return ue.StatusCode < 400 || ue.StatusCode >= 500 || ue.StatusCode == http.StatusTooManyRequests
+}
+
+// comboFallbackCombos returns the combo names configured as fallbacks for
+// comboName, in the order the operator stored them. An absent row or an
+// unreadable settings blob means no chain: a combo must never fail to serve
+// merely because the chain could not be read.
+func (h *ChatHandler) comboFallbackCombos(comboName string) []string {
+	if h.Repo == nil || comboName == "" {
+		return nil
+	}
+	settings, err := h.Repo.GetSettings()
+	if err != nil || settings == nil {
+		log.Warn("combo", "read fallback combos failed", "combo", comboName, "error", err)
+		return nil
+	}
+	return settings.ComboStrategies[comboName].FallbackCombos
+}
+
+// fallbackComboTarget is one resolved link of a combo-to-combo fallback chain:
+// the secondary combo's flattened model list, its own routing strategy, and the
+// set of combo names already on this path.
+type fallbackComboTarget struct {
+	name     string
+	models   []string
+	strategy string
+	sticky   int
+	visited  map[string]bool
+}
+
+// fallbackComboTargets resolves comboName's configured fallback chain into
+// ready-to-run targets. A combo already on this path is skipped, so a cycle
+// (A -> B -> A) terminates instead of recursing forever, and the sibling order
+// is preserved so multi-hop traversal (A -> [B, C]) can continue past an
+// intermediate combo that failed.
+func (h *ChatHandler) fallbackComboTargets(comboName string, visited map[string]bool) []fallbackComboTarget {
+	names := h.comboFallbackCombos(comboName)
+	if len(names) == 0 || h.Repo == nil {
+		return nil
+	}
+	if visited == nil {
+		visited = make(map[string]bool, len(names)+1)
+	}
+	visited[comboName] = true
+
+	targets := make([]fallbackComboTarget, 0, len(names))
+	for _, name := range names {
+		if visited[name] {
+			log.Warn("combo", "cyclic fallback combo reference detected, skipping", "combo", name)
+			continue
+		}
+		combo, err := h.Repo.GetComboByName(name)
+		if err != nil || combo == nil || combo.Models == "" {
+			continue
+		}
+		var fbModels []string
+		if err := json.Unmarshal([]byte(combo.Models), &fbModels); err != nil || len(fbModels) == 0 {
+			continue
+		}
+		flattened, err := h.flattenComboModels(fbModels)
+		if err != nil || len(flattened) == 0 {
+			continue
+		}
+		strategy, sticky, _ := h.resolveComboRouting(combo.Name, combo.Strategy)
+
+		nextVisited := make(map[string]bool, len(visited)+1)
+		for k, v := range visited {
+			nextVisited[k] = v
+		}
+		nextVisited[name] = true
+
+		targets = append(targets, fallbackComboTarget{
+			name:     name,
+			models:   flattened,
+			strategy: strategy,
+			sticky:   sticky,
+			visited:  nextVisited,
+		})
+	}
+	return targets
+}
+
 // handleComboFallback iterates through combo model entries, trying each one.
 // Auto-capability-switch: floats vision/pdf-capable models to the front.
 // adapterModels holds the capacity-adapter entries injected for this request;
@@ -549,6 +641,15 @@ func upstreamErrorBody(message string) []byte {
 func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWriter, body []byte, comboModels []string, strategy string, isStream bool, translateResponse bool, comboName string, stickyLimit int, adapterModels ...string) {
 	cw := newCommittedResponseWriter(w)
 	cw.stream = isStream
+	h.handleComboFallbackWithVisited(ctx, cw, body, comboModels, strategy, isStream, translateResponse, comboName, stickyLimit, nil, true, adapterModels...)
+}
+
+// handleComboFallbackWithVisited is handleComboFallback with the combo-to-combo
+// chain state. visited holds the combo names already tried on this path;
+// isRoot marks the combo the client asked for, which is the only one allowed to
+// commit a terminal error — a child combo that fails must return quietly so its
+// parent can keep walking the remaining fallback combos.
+func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *committedResponseWriter, body []byte, comboModels []string, strategy string, isStream bool, translateResponse bool, comboName string, stickyLimit int, visited map[string]bool, isRoot bool, adapterModels ...string) {
 	var lastErr *upstreamError
 	var retry passRetry
 	// Connections that failed with a retryable status this request; remaining
@@ -675,7 +776,7 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 				upstreamBodyJSON := adapterTrimmedBody(body, entry, adapterModels)
 
 				if err := json.Unmarshal(upstreamBodyJSON, &upstreamBody); err != nil {
-					handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to parse request body")
+					handlerutil.WriteJSONError(cw, http.StatusBadRequest, "failed to parse request body")
 					return
 				}
 				upstreamBody["model"] = modelInfo.Model
@@ -845,6 +946,32 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 		}
 	}
 
+	if cw.IsCommitted() {
+		return
+	}
+
+	// Every member of this combo failed retryably: hand the turn to the
+	// configured fallback combos, in order. A child combo that fails leaves cw
+	// uncommitted, so the loop can continue to the next link (A -> [B, C]).
+	if lastErr != nil && !isGuardrailBlock(lastErr) && isRetryableComboError(lastErr) {
+		for _, target := range h.fallbackComboTargets(comboName, visited) {
+			if cw.IsCommitted() {
+				return
+			}
+			log.Info("combo", "trying fallback combo", "from", comboName, "combo", target.name)
+			h.handleComboFallbackWithVisited(ctx, cw, body, target.models, target.strategy, isStream, translateResponse, target.name, target.sticky, target.visited, false, adapterModels...)
+			if cw.IsCommitted() {
+				return
+			}
+		}
+	}
+
+	if !isRoot {
+		// A child fallback combo must not commit its terminal error: the parent
+		// still has remaining fallbackCombos to try.
+		return
+	}
+
 	if lastErr != nil {
 		if cw.IsCommitted() {
 			log.Error("combo", "upstream error after headers committed", "error", lastErr)
@@ -866,6 +993,13 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.ResponseWriter, translatedReq map[string]any, comboModels []string, strategy string, isStream bool, comboName string, stickyLimit int, adapterModels ...string) {
 	cw := newCommittedResponseWriter(w)
 	cw.stream = isStream
+	h.handleMessagesComboFallbackWithVisited(ctx, cw, translatedReq, comboModels, strategy, isStream, comboName, stickyLimit, nil, true, adapterModels...)
+}
+
+// handleMessagesComboFallbackWithVisited is handleMessagesComboFallback with the
+// combo-to-combo chain state; see handleComboFallbackWithVisited for the
+// visited/isRoot contract.
+func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context, cw *committedResponseWriter, translatedReq map[string]any, comboModels []string, strategy string, isStream bool, comboName string, stickyLimit int, visited map[string]bool, isRoot bool, adapterModels ...string) {
 	var lastErr *upstreamError
 	var retry passRetry
 
@@ -971,7 +1105,7 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 
 				entryBody, err := adapterTrimmedMap(translatedReq, entry, adapterModels)
 				if err != nil {
-					handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to parse request body")
+					handlerutil.WriteJSONError(cw, http.StatusBadRequest, "failed to parse request body")
 					return
 				}
 				entryBody["model"] = modelInfo.Model
@@ -1122,6 +1256,31 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 		if lastErr == nil || ctx.Err() != nil || attempt == 1 {
 			break
 		}
+	}
+
+	if cw.IsCommitted() {
+		return
+	}
+
+	// Every member of this combo failed retryably: continue the chain with the
+	// configured fallback combos, exactly as the OpenAI endpoint does.
+	if lastErr != nil && !isGuardrailBlock(lastErr) && isRetryableComboError(lastErr) {
+		for _, target := range h.fallbackComboTargets(comboName, visited) {
+			if cw.IsCommitted() {
+				return
+			}
+			log.Info("combo", "trying fallback combo", "from", comboName, "combo", target.name)
+			h.handleMessagesComboFallbackWithVisited(ctx, cw, translatedReq, target.models, target.strategy, isStream, target.name, target.sticky, target.visited, false, adapterModels...)
+			if cw.IsCommitted() {
+				return
+			}
+		}
+	}
+
+	if !isRoot {
+		// A child fallback combo must not commit its terminal error: the parent
+		// still has remaining fallbackCombos to try.
+		return
 	}
 
 	if lastErr != nil {

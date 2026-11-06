@@ -192,6 +192,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 			frame = append(frame, '\n', '\n')
 			holder.Add(payloadcapture.StageClientResponse, frame)
 			metrics.ResponseBuf.Write(frame)
+			metrics.NoteOutput(time.Now())
 			_, _ = hw.Write(frame)
 			if flusher != nil {
 				flusher.Flush()
@@ -240,6 +241,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 		}
 		holder.Add(payloadcapture.StageClientResponse, translated)
 		metrics.ResponseBuf.Write(translated)
+		metrics.NoteOutput(time.Now())
 		hw.Write(translated)
 		if flusher != nil {
 			flusher.Flush()

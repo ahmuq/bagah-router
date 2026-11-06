@@ -302,3 +302,55 @@ func TestGetSettings_ObservabilityAndRetention(t *testing.T) {
 		t.Errorf("MaxRequestRecords = %d, want 2500", s.MaxRequestRecords)
 	}
 }
+
+// A stored fallback chain is real configuration: it must survive both the
+// typed round trip and the "a bare fallback row is the default, drop it"
+// cleanup in SetComboStrategy (#5307).
+func TestSetComboStrategy_FallbackCombosRoundTrip(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	repo := NewRepo(database)
+	if err := repo.SetComboStrategy("primary-combo", ComboStrategy{
+		Strategy:       "fallback",
+		FallbackCombos: []string{"backup-one", "backup-two"},
+	}); err != nil {
+		t.Fatalf("SetComboStrategy failed: %v", err)
+	}
+
+	s, err := repo.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings failed: %v", err)
+	}
+	got, ok := s.ComboStrategies["primary-combo"]
+	if !ok {
+		t.Fatal("fallback chain row was dropped from comboStrategies")
+	}
+	if got.Strategy != "fallback" {
+		t.Errorf("Strategy = %q, want fallback", got.Strategy)
+	}
+	if len(got.FallbackCombos) != 2 || got.FallbackCombos[0] != "backup-one" || got.FallbackCombos[1] != "backup-two" {
+		t.Errorf("FallbackCombos = %v, want [backup-one backup-two]", got.FallbackCombos)
+	}
+
+	// An empty/invalid entry in the stored list must be ignored rather than
+	// become a fallback target with an empty name.
+	if err := repo.UpdateSettingsRaw(map[string]any{
+		"comboStrategies": map[string]any{
+			"parsed-combo": map[string]any{
+				"strategy":       "fallback",
+				"fallbackCombos": []any{"real", "", 7},
+			},
+		},
+	}); err != nil {
+		t.Fatalf("UpdateSettingsRaw failed: %v", err)
+	}
+	s, err = repo.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings failed: %v", err)
+	}
+	parsed := s.ComboStrategies["parsed-combo"].FallbackCombos
+	if len(parsed) != 1 || parsed[0] != "real" {
+		t.Errorf("FallbackCombos = %v, want [real]", parsed)
+	}
+}

@@ -203,51 +203,73 @@ func (h *ChatHandler) resolveAliasChain(modelStr string) (string, bool, error) {
 	return "", false, fmt.Errorf("routing alias chain exceeds %d hops (requested %q)", maxHops, modelStr)
 }
 
-// flattenComboModels recursively expands combo-name entries into concrete
+// maxNestedComboDepth bounds combo-in-combo expansion. A cycle is already
+// refused by the visiting set; the depth cap also stops a pathological (but
+// acyclic) ladder of distinct combos from spending the request path walking an
+// operator's accidental chain. Upstream uses the same limit (#5307).
+const maxNestedComboDepth = 5
+
+// expandComboModels recursively expands combo-name entries into concrete
 // "provider/model" leaves, keeping order and deduping consecutive identical
-// leaves so a nested combo can't create pointless rotation slots. Guards
-// against cyclic combo references by skipping recursive cycles. Inner-combo
-// strategies are not applied here; the top-level combo's strategy governs
-// the flattened list.
-func (h *ChatHandler) flattenComboModels(models []string) ([]string, error) {
-	out := make([]string, 0, len(models))
-	seen := make(map[string]bool)
-	var walk func([]string) error
-	walk = func(ms []string) error {
-		for _, m := range ms {
-			if !strings.Contains(m, "/") {
-				if seen[m] {
-					log.Warn("combo", "cyclic combo reference detected, skipping", "combo", m)
-					continue
-				}
-				if combo, err := h.Repo.GetComboByName(m); err == nil && combo != nil && combo.Models != "" {
-					var sub []string
-					if err := json.Unmarshal([]byte(combo.Models), &sub); err == nil {
-						seen[m] = true
-						if err := walk(sub); err != nil {
-							return err
-						}
-						delete(seen, m)
-						continue
-					}
-				}
-				if aliasTarget, err := h.Repo.GetModelAlias(m); err == nil && aliasTarget != "" && strings.Contains(aliasTarget, "/") {
-					m = aliasTarget
-				}
-			}
-			if len(out) == 0 || out[len(out)-1] != m {
-				out = append(out, m)
-			}
-		}
+// leaves so a nested combo can't create pointless rotation slots. A combo
+// already being expanded on this path is skipped (cycle guard), and expansion
+// stops past maxNestedComboDepth. Inner-combo strategies are not applied here;
+// the top-level combo's strategy governs the flattened list.
+func (h *ChatHandler) expandComboModels(models []string, visiting map[string]bool, depth int) []string {
+	if depth > maxNestedComboDepth {
 		return nil
 	}
-	if err := walk(models); err != nil {
-		return nil, err
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		if !strings.Contains(m, "/") {
+			if h.Repo == nil {
+				continue
+			}
+			if visiting[m] {
+				log.Warn("combo", "cyclic combo reference detected, skipping", "combo", m)
+				continue
+			}
+			expanded := false
+			if combo, err := h.Repo.GetComboByName(m); err == nil && combo != nil && combo.Models != "" {
+				var sub []string
+				if err := json.Unmarshal([]byte(combo.Models), &sub); err == nil && len(sub) > 0 {
+					if visiting == nil {
+						visiting = make(map[string]bool, 4)
+					}
+					visiting[m] = true
+					out = append(out, h.expandComboModels(sub, visiting, depth+1)...)
+					delete(visiting, m)
+					expanded = true
+				}
+			}
+			if expanded {
+				continue
+			}
+			aliasTarget, err := h.Repo.GetModelAlias(m)
+			if err != nil || aliasTarget == "" || !strings.Contains(aliasTarget, "/") {
+				// A bare name that is neither a combo nor an alias has no
+				// provider/model leaves behind it; forwarding it would only
+				// fail resolution later.
+				continue
+			}
+			m = aliasTarget
+		}
+		if len(out) == 0 || out[len(out)-1] != m {
+			out = append(out, m)
+		}
 	}
-	if len(out) == 0 {
+	return out
+}
+
+// flattenComboModels resolves a combo's stored members into the concrete
+// "provider/model" list the fallback loop iterates. See expandComboModels for
+// the nesting rules.
+func (h *ChatHandler) flattenComboModels(models []string) ([]string, error) {
+	expanded := h.expandComboModels(models, make(map[string]bool), 0)
+	if len(expanded) == 0 {
 		return nil, fmt.Errorf("combo has no valid leaf models")
 	}
-	return out, nil
+	return expanded, nil
 }
 
 // stripModelContextMarker strips trailing [1m] marker that Claude Code appends for 1M context beta.
