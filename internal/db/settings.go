@@ -155,6 +155,12 @@ type SettingsData struct {
 	PayloadCaptureMode             string `json:"payloadCaptureMode,omitempty"`
 	PayloadCaptureDepth            string `json:"payloadCaptureDepth,omitempty"`
 	PayloadCaptureRetentionMinutes int    `json:"payloadCaptureRetentionMinutes,omitempty"`
+	// Uptime Kuma (or any Push-Monitor-compatible) heartbeat. Off by default:
+	// an operator who has not configured a push URL must not have the gateway
+	// dialling anything on a timer.
+	UptimeKumaEnabled  bool   `json:"uptimeKumaEnabled,omitempty"`
+	UptimeKumaPushURL  string `json:"uptimeKumaPushUrl,omitempty"`
+	UptimeKumaInterval int    `json:"uptimeKumaInterval,omitempty"`
 }
 
 // DefaultSettings returns fallback settings.
@@ -358,6 +364,16 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 	s.PayloadCaptureDepth = handlerutil.GetString(raw, "payloadCaptureDepth")
 	if v, ok := raw["payloadCaptureRetentionMinutes"].(float64); ok && v >= 0 {
 		s.PayloadCaptureRetentionMinutes = int(v)
+	}
+
+	// Uptime Kuma heartbeat. Absent keys keep the fields at their zero values,
+	// which means "disabled, nothing to dial".
+	if v, ok := raw["uptimeKumaEnabled"].(bool); ok {
+		s.UptimeKumaEnabled = v
+	}
+	s.UptimeKumaPushURL = handlerutil.GetString(raw, "uptimeKumaPushUrl")
+	if v, ok := raw["uptimeKumaInterval"].(float64); ok && v >= 0 {
+		s.UptimeKumaInterval = int(v)
 	}
 
 	// Global provider fallback strategy
