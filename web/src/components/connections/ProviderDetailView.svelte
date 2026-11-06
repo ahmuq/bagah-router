@@ -15,6 +15,7 @@
   } from '../../api/client'
   import { PROVIDER_CATALOG, PROVIDER_CATALOG_MAP, type ProviderCatalogItem } from '../../lib/providers'
   import {
+    CLAUDE_REDIRECT_URI,
     clearCallback,
     CODEX_REDIRECT_URI,
     clearPending,
@@ -1610,9 +1611,17 @@
     callbackInput = ''
     copiedAuthUrl = false
     try {
-      // Codex cannot use the dashboard callback: OpenAI only accepts the
-      // redirect URI registered for the Codex CLI client.
-      const cb = providerId === 'codex' ? CODEX_REDIRECT_URI : dashboardCallback()
+      // Codex and Claude cannot use the dashboard callback: each OAuth client
+      // accepts exactly one registered redirect URI, and the dashboard origin
+      // is rejected ("Redirect URI … is not supported by client"). Codex lands
+      // on a loopback listener the server owns; Claude lands on the console
+      // page that prints the code for the operator to paste back.
+      const cb =
+        providerId === 'codex'
+          ? CODEX_REDIRECT_URI
+          : providerId === 'claude'
+            ? CLAUDE_REDIRECT_URI
+            : dashboardCallback()
       const res = await api.pkceAuthorize(
         providerId,
         providerId === 'gitlab'
@@ -5294,27 +5303,33 @@
           <p class="text-sm font-medium mb-1">
             {providerId === 'freebuff'
               ? 'Step 2: Finish in the browser / paste URL / Code / Token'
-              : isClineOAuth
-                ? 'Step 2: Paste the callback URL here'
-                : oauthAuthUrl
+              : providerId === 'claude'
+                ? 'Step 2: Paste the authorization code here'
+                : isClineOAuth
                   ? 'Step 2: Paste the callback URL here'
-                  : 'Manual token import (no browser login for this provider)'}
+                  : oauthAuthUrl
+                    ? 'Step 2: Paste the callback URL here'
+                    : 'Manual token import (no browser login for this provider)'}
           </p>
           <input
             bind:value={callbackInput}
             placeholder={providerId === 'freebuff'
               ? 'https://freebuff.com/onboard?auth_code=... or paste authToken'
-              : `${dashboardCallback()}?code=...&state=...`}
+              : providerId === 'claude'
+                ? 'Authorization code shown after you approve (ends with #state)'
+                : `${dashboardCallback()}?code=...&state=...`}
             class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
           />
           <p class="text-[11px] text-text-muted mt-1">
             {providerId === 'freebuff'
               ? 'If the browser lands on /onboard, finish onboarding in the Freebuff tab, then paste the URL above or click Check & Connect.'
-              : isClineOAuth
-                ? 'Log in via the Cline tab that opened — the connection completes automatically. If it fails, copy the redirect URL (containing code=...) here and click Connect.'
-                : oauthAuthUrl
-                  ? 'Complete the login in the browser tab — the connection completes automatically. If it fails, copy the full URL from the browser here.'
-                  : 'Paste the access token here, then click Connect.'}
+              : providerId === 'claude'
+                ? 'After you approve access, the browser shows an authorization code. Copy it whole — including the #state suffix — and paste it here.'
+                : isClineOAuth
+                  ? 'Log in via the Cline tab that opened — the connection completes automatically. If it fails, copy the redirect URL (containing code=...) here and click Connect.'
+                  : oauthAuthUrl
+                    ? 'Complete the login in the browser tab — the connection completes automatically. If it fails, copy the full URL from the browser here.'
+                    : 'Paste the access token here, then click Connect.'}
           </p>
         </div>
 

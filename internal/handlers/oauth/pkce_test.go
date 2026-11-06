@@ -10,7 +10,10 @@ import (
 func TestHandlePKCEAuthorize_shapes(t *testing.T) {
 	handler := NewOAuthHandler(nil)
 	cases := map[string][]string{
-		"claude": {"claude.ai/oauth/authorize", "code_challenge=", "code_challenge_method=S256", "code=true", "9d1c250a"},
+		// The registered console callback, URL-encoded: claude.ai rejects the
+		// dashboard origin with "Redirect URI … is not supported by client".
+		"claude": {"claude.ai/oauth/authorize", "code_challenge=", "code_challenge_method=S256", "code=true", "9d1c250a",
+			"redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Foauth%2Fcode%2Fcallback"},
 		"codex":  {"auth.openai.com/oauth/authorize", "code_challenge=", "originator=codex_cli_rs", "app_EMoamEEZ73f0CkXaXp7hrann"},
 		"xai":    {"auth.x.ai", "code_challenge=", "plan=generic", "referrer=cli-proxy-api"},
 		"gitlab": {"gitlab.com/oauth/authorize", "code_challenge=", "scope=api"},

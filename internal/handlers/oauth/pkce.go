@@ -57,6 +57,13 @@ var pkceProviders = map[string]*pkceConfig{
 		includeState: true,
 		connPrefix:   "claude-",
 		display:      "Claude",
+		// Claude Code's OAuth client has exactly one registered redirect URI.
+		// Verified against claude.ai/oauth/authorize: any other value —
+		// including the dashboard's own <host>/callback — answers
+		// "Redirect URI https://<host>/callback is not supported by client".
+		// The callback page shows the authorization code for the operator to
+		// paste back, which is the same flow Claude Code itself uses.
+		fixedRedirectURI: "https://console.anthropic.com/oauth/code/callback",
 	},
 	"codex": {
 		providers:    []string{"codex"},

@@ -39,11 +39,15 @@ func TestCallbackRedirectURIFor(t *testing.T) {
 			want: codexRedirectURI,
 		},
 		{
-			name:     "claude follows the dashboard",
-			cfg:      pkceProviders["claude"],
-			query:    "?redirect_uri=" + url.QueryEscape("http://localhost:20130/callback"),
-			want:     "http://localhost:20130/callback",
-			wantHost: "localhost:20130",
+			name:  "claude uses the registered console callback even when a dashboard one is offered",
+			cfg:   pkceProviders["claude"],
+			query: "?redirect_uri=" + url.QueryEscape("http://localhost:20130/callback"),
+			want:  "https://console.anthropic.com/oauth/code/callback",
+		},
+		{
+			name: "claude ignores the dashboard host entirely",
+			cfg:  pkceProviders["claude"],
+			want: "https://console.anthropic.com/oauth/code/callback",
 		},
 		{
 			name:     "gitlab derives the callback from the request host",
@@ -85,9 +89,17 @@ func TestExchangeRedirectURIFor_matchesAuthorizeLeg(t *testing.T) {
 		t.Errorf("codex legs disagree: authorize %q, exchange %q", authorizeLeg, codex)
 	}
 
+	// Claude Code's client accepts only its registered callback: the dashboard
+	// origin is rejected by claude.ai with "Redirect URI ... is not supported by
+	// client", so both legs must pin the fixed value regardless of what the
+	// browser echoes back.
 	claude := exchangeRedirectURIFor(pkceProviders["claude"], req, "http://localhost:20131/callback", "")
-	if claude != "http://localhost:20131/callback" {
-		t.Errorf("claude exchange redirect = %q, want the client-supplied value", claude)
+	if claude != "https://console.anthropic.com/oauth/code/callback" {
+		t.Errorf("claude exchange redirect = %q, want the registered console callback", claude)
+	}
+	claudeAuthorize := callbackRedirectURIFor(pkceProviders["claude"], req)
+	if claudeAuthorize != claude {
+		t.Errorf("claude legs disagree: authorize %q, exchange %q", claudeAuthorize, claude)
 	}
 }
 

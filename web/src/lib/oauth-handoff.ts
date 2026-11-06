@@ -171,3 +171,10 @@ export function oauthLoopbackCallbackURL(port: string, secure: boolean): string 
  * with the wrong path. The loopback server behind it is started by
  * `POST /api/oauth/codex/start-proxy`. */
 export const CODEX_REDIRECT_URI = 'http://localhost:1455/auth/callback'
+
+/** Claude Code's OAuth client (9d1c250a-e61b-44d9-88ed-5944d1962f5e) has
+ * exactly one registered redirect URI. claude.ai answers "Redirect URI … is
+ * not supported by client" for the dashboard's own /callback, so the login
+ * pins this value and the operator pastes the code the console page shows —
+ * the same flow Claude Code itself uses. */
+export const CLAUDE_REDIRECT_URI = 'https://console.anthropic.com/oauth/code/callback'
