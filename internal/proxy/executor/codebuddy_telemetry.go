@@ -31,7 +31,25 @@ import (
 //   - POST https://galileotelemetry.tencent.com/collect (analytics heartbeat)
 //   - POST https://galileotelemetry.tencent.com/v1/traces (otel spans)
 
-var codebuddyReportURL = "https://copilot.tencent.com/v2/report"
+// codebuddyReportURL is read by the fire-and-forget telemetry goroutine, so it
+// is guarded rather than a bare var: a test that swaps it while a send is in
+// flight is a data race on the string header, and `-race` caught exactly that.
+var (
+	codebuddyReportMu  sync.RWMutex
+	codebuddyReportURL = "https://copilot.tencent.com/v2/report"
+)
+
+func codebuddyReportEndpoint() string {
+	codebuddyReportMu.RLock()
+	defer codebuddyReportMu.RUnlock()
+	return codebuddyReportURL
+}
+
+func setCodebuddyReportEndpoint(url string) {
+	codebuddyReportMu.Lock()
+	defer codebuddyReportMu.Unlock()
+	codebuddyReportURL = url
+}
 
 const (
 	codebuddyGalileoCollectURL = "https://galileotelemetry.tencent.com/collect"
@@ -172,7 +190,7 @@ func codebuddyPostReport(ctx context.Context, client *http.Client, events []map[
 	if body == nil {
 		return
 	}
-	codebuddyTelemetryPost(ctx, client, codebuddyReportURL, codebuddyTelemetryAuthHeaders(c), body)
+	codebuddyTelemetryPost(ctx, client, codebuddyReportEndpoint(), codebuddyTelemetryAuthHeaders(c), body)
 }
 
 // lifecycleSent guards the once-per-credential lifecycle events.

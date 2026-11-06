@@ -111,6 +111,7 @@
     Radio,
     ReceiptText,
     RefreshCw,
+    Repeat,
     RotateCcw,
     Rocket,
     Route,
@@ -221,6 +222,8 @@
     main: LayoutDashboard,
     lock_open: LockOpen,
     login: LogIn,
+    // Material's "loop": the stuck-tool-loop badge on a request row.
+    loop: Repeat,
     masks: Drama,
     memory: MemoryStick,
     menu: Menu,
