@@ -25,6 +25,11 @@
   function handleClick() {
     onToggle(value)
   }
+
+  // The pill carries a boolean flag, so a cooled-down model reads as
+  // temporarily unavailable rather than permanently retired.
+  const deprecatedStatusTitle = $derived(deprecated ? 'Temporarily unavailable — cooling down' : '')
+  const deprecatedStatusLabel = $derived(deprecated ? 'Cooling down' : '')
 </script>
 
 <button
@@ -48,6 +53,12 @@
     <Brain class={isAdded ? 'w-3 h-3 text-white/90 shrink-0' : 'w-3 h-3 text-amber-500 shrink-0'} title="Reasoning / Thinking" />
   {/if}
   {#if deprecated}
-    <Icon name="error" size={13} class="leading-none shrink-0 {isAdded ? 'text-white/90' : 'text-warning'}" title="Deprecated — this model was retired by the provider and cannot serve a request" aria-label="Deprecated" />
+    <Icon
+      name="error"
+      size={13}
+      class="leading-none shrink-0 {isAdded ? 'text-white/90' : 'text-warning'}"
+      title={deprecatedStatusTitle}
+      aria-label={deprecatedStatusLabel}
+    />
   {/if}
 </button>
