@@ -404,6 +404,18 @@ type createConnectionRequest struct {
 	// existing connection is refreshed in place instead of a second row being
 	// inserted for the same account.
 	Replace bool `json:"replace"`
+	// AllowPrivateNetworking lets this connection dial private addresses (a
+	// self-hosted model server, a LAN relay). Stored on the connection so the
+	// SSRF guard can read it per request.
+	AllowPrivateNetworking bool `json:"allowPrivateNetworking"`
+}
+
+// isCompatibleNodeProviderID reports whether providerID names a custom
+// provider node rather than a registry provider.
+func isCompatibleNodeProviderID(providerID string) bool {
+	return strings.HasPrefix(providerID, "openai-compatible-") ||
+		strings.HasPrefix(providerID, "anthropic-compatible-") ||
+		strings.HasPrefix(providerID, "custom-embedding-")
 }
 
 // HandleCreateConnection handles POST /api/connections.
@@ -471,6 +483,54 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 	// alongside the key (AddApiKeyModal sends defaultModel for compatible nodes).
 	if req.DefaultModel != "" {
 		dataMap["defaultModel"] = req.DefaultModel
+	}
+	if req.AllowPrivateNetworking {
+		dataMap["allowPrivateNetworking"] = true
+	}
+
+	// Upstream POST /api/providers rebuilds providerSpecificData from the node
+	// row for compatible providers: the node owns the public prefix, endpoint
+	// and name. If a connection is stored without them, /v1/models falls back
+	// to the internal "openai-compatible-chat-<uuid>" id, which is not a model
+	// alias any client can use. Keep unrelated keys the modal sent (for example
+	// assignedModel) while replacing the node-owned ones.
+	if isCompatibleNodeProviderID(req.Provider) {
+		node, nodeData, err := h.Repo.GetProviderNodeByID(req.Provider)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if node == nil {
+			handlerutil.WriteJSONError(w, http.StatusNotFound, "Provider node not found")
+			return
+		}
+		if nodeData == nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Provider node data is invalid")
+			return
+		}
+		psd, _ := dataMap["providerSpecificData"].(map[string]any)
+		if psd == nil {
+			psd = make(map[string]any)
+		}
+		psd["prefix"] = nodeData.Prefix
+		nodeType := ""
+		if node.Type != nil {
+			nodeType = *node.Type
+		}
+		if nodeType == "openai-compatible" {
+			psd["apiType"] = nodeData.APIType
+		} else {
+			delete(psd, "apiType")
+		}
+		psd["baseUrl"] = nodeData.BaseURL
+		if node.Name != nil {
+			psd["nodeName"] = *node.Name
+		}
+		// Switching a node back to Chat Completions or Responses removes the
+		// business template from the connection; a custom JSON node's template
+		// is copied in from the node row, not taken from what the client sent.
+		setConnCustomJSON(psd, storedCustomJSON(nodeData.APIType, nodeData.CustomJSON))
+		dataMap["providerSpecificData"] = psd
 	}
 
 	dataStr := rawData
