@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/samber/lo"
 
+	"9router/proxy/internal/connlimit"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
@@ -885,6 +886,7 @@ func (h *DashboardHandler) HandleDeleteConnection(w http.ResponseWriter, r *http
 		return
 	}
 	h.recordAudit(r, "provider_account.deleted", id, nil)
+	connlimit.Close(id) // release breaker/backoff state so nothing leaks
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
 }

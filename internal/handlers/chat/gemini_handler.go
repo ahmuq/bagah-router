@@ -99,9 +99,26 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 		return h.forwardRequest(ctx, w, cfg, apiKey, body, isStream, translateResponse, metrics, httpClient, provider)
 	}
 
+	// Fallback session to connectionID when caller provides no session header
+	if handlerutil.GetSessionID(ctx) == "" && connectionID != "" {
+		ctx = handlerutil.WithSessionID(ctx, connectionID)
+	}
+
+	// Per-connection admission: concurrency bound, backoff, circuit breaker.
+	// A 403 TOS_VIOLATION bypasses both backoff and breaker (#996 regression
+	// pin) — RecordFailure returns early for it.
+	release, admErr := admitAntigravity(ctx, connectionID)
+	if admErr != nil {
+		return admErr
+	}
+	if release != nil {
+		defer release()
+	}
+
 	resp, err := proxy.ForwardGemini(ctx, httpClient, cfg, apiKey, string(body), isStream, projectID, modelName)
 	if err != nil {
 		if uErr, ok := err.(*proxy.UpstreamError); ok {
+			recordAntigravityOutcome(connectionID, uErr.StatusCode, uErr.Body)
 			if uErr.StatusCode == http.StatusConflict || uErr.StatusCode == http.StatusTooManyRequests {
 				if dur, ok := extractResetDuration(uErr.Body); ok {
 					BlockAntigravityModelUntil(connectionID, modelName, time.Now().UTC().Add(dur))
@@ -115,6 +132,7 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 		}
 		return fmt.Errorf("ForwardGemini (%s/%s): %w", provider, modelName, err)
 	}
+	recordAntigravityOutcome(connectionID, resp.StatusCode, nil)
 
 	var bodyCloser io.Closer = resp.Body
 	defer func() {
@@ -301,6 +319,7 @@ func (h *ChatHandler) refreshOAuthTokenIfExpired(connectionID, currentToken stri
 			}
 			log.Info("oauth", "token refreshed", "provider", provider, "project", newPID)
 			h.clearOAuthAccountPark(connectionID)
+			closeAntigravityState(connectionID)
 			return oauthTokenResult{token: result.AccessToken, projectID: newPID}, nil
 		})
 		if r, ok := res.(oauthTokenResult); ok {
