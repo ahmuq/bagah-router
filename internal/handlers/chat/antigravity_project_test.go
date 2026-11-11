@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -160,8 +161,9 @@ func TestAntigravityProbe_HeadersAndMetadata(t *testing.T) {
 	if gotBodyMeta["ideType"] != float64(9) {
 		t.Errorf("body metadata ideType = %v, want 9", gotBodyMeta["ideType"])
 	}
-	if gotBodyMeta["platform"] != float64(2) {
-		t.Errorf("body metadata platform = %v, want 2", gotBodyMeta["platform"])
+	wantPlatform := float64(GetAntigravityPlatformEnum(runtime.GOOS, runtime.GOARCH))
+	if gotBodyMeta["platform"] != wantPlatform {
+		t.Errorf("body metadata platform = %v, want %d", gotBodyMeta["platform"], int(wantPlatform))
 	}
 	if gotBodyMeta["pluginType"] != float64(2) {
 		t.Errorf("body metadata pluginType = %v, want 2", gotBodyMeta["pluginType"])
