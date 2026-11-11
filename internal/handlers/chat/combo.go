@@ -649,6 +649,23 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 // isRoot marks the combo the client asked for, which is the only one allowed to
 // commit a terminal error — a child combo that fails must return quietly so its
 // parent can keep walking the remaining fallback combos.
+// claudeNativeMember reports whether a combo member answers in Anthropic
+// Messages format, so its reply must pass through rather than be translated
+// from OpenAI — translating an already-Claude SSE stream yields zero chunks and
+// trips the zero-content fallback.
+//
+// A registry entry declares the wire format (Format: claude). A custom
+// anthropic-compatible node has no registry entry, and its provider prefix is
+// what names the format elsewhere in this package (the beta-flag rule in
+// fallback.go uses the same prefix).
+func (h *ChatHandler) claudeNativeMember(provider string) bool {
+	if provider == "claude" || provider == "anthropic" || strings.HasPrefix(provider, "anthropic-compatible-") {
+		return true
+	}
+	cfg, err := h.GetProviderConfig(provider, nil)
+	return err == nil && servesClaudeMessages(provider, cfg)
+}
+
 func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *committedResponseWriter, body []byte, comboModels []string, strategy string, isStream bool, translateResponse bool, comboName string, stickyLimit int, visited map[string]bool, isRoot bool, adapterModels ...string) {
 	var lastErr *upstreamError
 	var retry passRetry
@@ -1141,12 +1158,18 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 					streamPeeker = internalproxy.NewStreamContentPeeker(cw)
 					targetWriter = streamPeeker
 				}
+				// A Claude-native member answers in the client's own wire
+				// format, so the reply must pass through rather than be
+				// "translated" from OpenAI — that path yields zero chunks on a
+				// Messages SSE stream and trips the zero-content fallback.
+				translateResp := !h.claudeNativeMember(modelInfo.Provider) && !translator.IsResponsesClient(ctx)
+
 				fwdErr := h.tryForwardWithConnection(forwardRequestParams{
 					Ctx: fwdCtx, W: targetWriter, Provider: modelInfo.Provider, Model: modelInfo.Model,
 					RequestedModel: comboName, ComboName: comboName,
 					ConnectionID: connID, ConnName: connObjName(picked), ConnEmail: connObjEmail(picked),
 					ConnData: connData, Body: upstreamJSON,
-					IsStream: isStream, TranslateResponse: !translator.IsResponsesClient(ctx),
+					IsStream: isStream, TranslateResponse: translateResp,
 					Endpoint: forwardEndpoint(ctx, "/v1/messages"),
 				})
 				if streamPeeker != nil && fwdErr == nil {
