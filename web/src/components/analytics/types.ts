@@ -27,6 +27,9 @@ export interface UsageItem {
   cost?: number
   lastUsed?: string
   rawModel?: string
+  /** Generation rate for the window, output tokens per second. Absent when no
+   * request in the window measured a duration (daily rollups carry none). */
+  avgTps?: number | null
   accountName?: string
   keyName?: string
   endpoint?: string

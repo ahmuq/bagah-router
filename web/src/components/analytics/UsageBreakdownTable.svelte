@@ -27,6 +27,8 @@
     ok: number | null
     cost: number
     tokens: number
+    /** Output tokens per second, null when the window has no timed rows. */
+    avgTps: number | null
   }
 
   function sourceMap(tableView: TableView, stats: StatsData): Record<string, UsageItem> {
@@ -84,6 +86,7 @@
             : Math.max(0, (item.requests ?? 0) - (item.failedRequests ?? 0)),
         cost: item.cost ?? 0,
         tokens: (item.promptTokens ?? 0) + (item.completionTokens ?? 0),
+        avgTps: item.avgTps ?? null,
       }))
       .sort((a, b) => b.requests - a.requests)
   )
@@ -166,7 +169,7 @@
         {#each rows as row (row.key)}
           <div
             class="relative min-w-0 overflow-hidden rounded-[9px] border border-border-subtle bg-surface-2"
-            title={`${row.label} · ${fmt(row.requests)} hits${row.ok !== null ? ` · ${fmt(row.ok)} ok` : ''} · ${fmtTokens(row.tokens)} tokens · ~${costIn(row.cost)}`}
+            title={`${row.label} · ${fmt(row.requests)} hits${row.ok !== null ? ` · ${fmt(row.ok)} ok` : ''} · ${fmtTokens(row.tokens)} tokens${row.avgTps !== null ? ` · ${row.avgTps} tok/s` : ''} · ~${costIn(row.cost)}`}
           >
             <div
               aria-hidden="true"
@@ -183,6 +186,14 @@
               <span class="shrink-0 font-code text-[11px] font-bold tabular-nums text-warning">
                 ~{costIn(row.cost)}
               </span>
+              {#if tableView === 'model' && row.avgTps !== null}
+                <span
+                  class="shrink-0 font-code text-[10px] tabular-nums text-success"
+                  title="Average generation speed in this window, measured between the first and last streamed token"
+                >
+                  {row.avgTps.toFixed(1)} tok/s
+                </span>
+              {/if}
               <span class="shrink-0 font-code text-[11px] font-bold tabular-nums text-info">
                 {fmtTokens(row.tokens)}
               </span>

@@ -45,6 +45,11 @@
   let planId = $state(apiKey.planId ?? '')
   let plans = $state<Plan[]>([])
   let isLoadingPlans = $state(false)
+  // Period budget readout. The limits are resolved server-side (plan first,
+  // then the key's own columns) and the spend is the ledger figure the
+  // limiter enforces, so this is a read, never a second estimate.
+  type BudgetRead = Awaited<ReturnType<typeof api.getApiKeyBudget>>
+  let budget = $state<BudgetRead | null>(null)
 
   // The Plan field belongs to the Advanced usage feature: with the sidebar
   // entry hidden, the plans page is unreachable, so the field is not offered.
@@ -100,7 +105,18 @@
   $effect(() => {
     if (!hasLoadedModels) loadModels()
     if (!plansHidden) void loadPlans()
+    void loadBudget()
   })
+
+  async function loadBudget() {
+    try {
+      budget = await api.getApiKeyBudget(apiKey.id)
+    } catch {
+      // A readout that cannot be loaded stays hidden: an empty budget row would
+      // read as "unlimited" for a key that may be exhausted.
+      budget = null
+    }
+  }
 
   async function loadPlans() {
     isLoadingPlans = true
@@ -259,6 +275,56 @@
             <p class="text-text-subtle text-[11px]">
               No plans defined yet. Create one on the Plans page.
             </p>
+          {/if}
+        </section>
+      {/if}
+
+      <!-- Period budget: resolved on the server (plan first, then the key's
+           own columns) and measured against the same ledger statement the
+           limiter runs per request. -->
+      {#if budget && (budget.armed || budget.note)}
+        <section class="space-y-2">
+          <div>
+            <h3 class="font-headline text-xs font-bold text-text-main">Period budget</h3>
+            <p class="text-text-subtle mt-0.5">
+              {budget.period
+                ? `Resolved window: ${budget.period}${budget.hardCutoff ? ' · hard cutoff' : ' · soft cutoff'}`
+                : 'Resolved from the assigned plan'}
+            </p>
+          </div>
+          {#if budget.note}
+            <p class="font-code text-[11px] text-warning">{budget.note}</p>
+          {:else}
+            <div class="flex flex-wrap items-center gap-2 font-code text-[11px]">
+              <span
+                class="rounded-[6px] px-1.5 py-0.5 font-semibold {budget.status === 'exhausted'
+                  ? 'bg-danger/10 text-danger'
+                  : budget.status === 'warning'
+                    ? 'bg-warning/10 text-warning'
+                    : 'bg-success/10 text-success'}"
+              >
+                {budget.status}
+              </span>
+              {#if budget.limitMicros > 0}
+                <span class="text-text-main">
+                  ${(budget.spentMicros / 1_000_000).toFixed(2)} / ${(budget.limitMicros / 1_000_000).toFixed(2)}
+                </span>
+                <span class="text-text-muted">
+                  ${(budget.remainingMicros / 1_000_000).toFixed(2)} left
+                </span>
+              {/if}
+              {#if budget.limitTokens > 0}
+                <span class="text-text-main">
+                  {budget.spentTokens.toLocaleString()} / {budget.limitTokens.toLocaleString()} tok
+                </span>
+              {/if}
+              {#if !budget.limitMicros && !budget.limitTokens}
+                <span class="text-text-muted">No ceiling on either axis; the key is never refused.</span>
+              {/if}
+            </div>
+            {#if budget.resetAt}
+              <p class="text-text-subtle text-[11px]">Window rolls at {new Date(budget.resetAt).toLocaleString()}</p>
+            {/if}
           {/if}
         </section>
       {/if}

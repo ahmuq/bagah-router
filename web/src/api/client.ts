@@ -2116,6 +2116,27 @@ export const api = {
       body: params?.days || params?.before ? JSON.stringify({ days: params.days, before: params.before }) : undefined,
     })
   },
+  /**
+   * The key's resolved period budget and the spend the limiter measures right
+   * now. The figure comes from the same ledger statement the request path
+   * enforces, so the modal and the 402 agree.
+   */
+  getApiKeyBudget: (id: string) =>
+    request<{
+      armed: boolean
+      limitMicros: number
+      limitTokens: number
+      period: string
+      alertPct: number
+      hardCutoff: boolean
+      spentMicros: number
+      spentTokens: number
+      remainingMicros: number
+      remainingTokens: number
+      status: 'ok' | 'warning' | 'exhausted'
+      resetAt?: string
+      note?: string
+    }>(`/api/keys/${id}/budget`),
   vacuumDatabase: () =>
     request<{ success: boolean; databaseSizeBytes: number; reclaimableBytes: number }>(
       '/api/settings/database/vacuum',

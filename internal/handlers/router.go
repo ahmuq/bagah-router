@@ -317,6 +317,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Put("/api/keys/{id}/toggle", dashH.HandleToggleApiKey)
 	r.Post("/api/keys/{id}/rotate", dashH.HandleRotateApiKey)
 	r.Post("/api/keys/{id}/reset-quota", dashH.HandleResetApiKeyQuota)
+	r.Get("/api/keys/{id}/budget", dashH.HandleGetApiKeyBudget)
 	// A ban keeps the row, records why and refuses at the door; see
 	// apikey_bans.go for how it differs from disable and revoke.
 	r.Post("/api/keys/{id}/ban", dashH.HandleBanApiKey)

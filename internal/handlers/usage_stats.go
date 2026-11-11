@@ -120,6 +120,11 @@ type ModelUsageItem struct {
 	RawModel       string `json:"rawModel"`
 	Provider       string `json:"provider"`
 	LastUsed       string `json:"lastUsed"`
+	// AvgTps is the window's aggregate generation rate for this model, in
+	// output tokens per second. Nil when no request in the window measured a
+	// duration — a daily rollup carries no latency — so the table hides the
+	// figure instead of claiming zero throughput.
+	AvgTps *float64 `json:"avgTps,omitempty"`
 }
 
 type AccountUsageItem struct {
@@ -584,6 +589,26 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 		if resp.TotalRequests > 0 {
 			rate := round1(float64(resp.TotalRequests-resp.TotalErrors) / float64(resp.TotalRequests) * 100)
 			resp.SuccessRate = &rate
+		}
+
+		// Generation speed per model. Only the detail ring records a measured
+		// duration, so this reads requestDetails for the same window and leaves
+		// the field unset when the window has no timed rows.
+		if len(resp.ByModel) > 0 && repo != nil {
+			cutoff := ""
+			if !window.since.IsZero() {
+				cutoff = window.since.UTC().Format("2006-01-02T15:04:05.000Z")
+			} else if window.days > 0 {
+				cutoff = time.Now().AddDate(0, 0, -window.days).UTC().Format("2006-01-02T15:04:05.000Z")
+			}
+			if tpsMap, err := repo.GetModelTPSSince(r.Context(), cutoff); err == nil {
+				for key, item := range resp.ByModel {
+					if tps, ok := tpsMap[key]; ok && tps > 0 {
+						item.AvgTps = &tps
+						resp.ByModel[key] = item
+					}
+				}
+			}
 		}
 
 		// Build recent requests list (20 deduped from usageHistory)

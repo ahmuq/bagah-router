@@ -183,3 +183,68 @@ func TestPeriodBudgetPlanAppliesToKey(t *testing.T) {
 		t.Fatalf("status = %d, want 402 (the plan's ceiling governs)", res.Status)
 	}
 }
+
+// budgetReadBody is the slice of GET /api/keys/{id}/budget this test reads.
+// The endpoint's job is to report the same numbers the limiter enforces, so the
+// assertions are about those numbers, not about the payload shape.
+type budgetReadBody struct {
+	Armed           bool   `json:"armed"`
+	Status          string `json:"status"`
+	SpentMicros     int64  `json:"spentMicros"`
+	RemainingMicros int64  `json:"remainingMicros"`
+	ResetAt         string `json:"resetAt"`
+	Note            string `json:"note"`
+}
+
+// TestGetApiKeyBudgetRouteAnswers drives the production router and proves
+// GET /api/keys/{id}/budget is mounted there — not only on the handler, whose
+// unit tests call it directly. Without this, the endpoint could 404 in the
+// shipped binary while every unit test stays green.
+func TestGetApiKeyBudgetRouteAnswers(t *testing.T) {
+	env := newEnv(t)
+	if err := env.Repo.CreateApiKey("budget-read", "sk-budget-read-integration", "Budget Read", ""); err != nil {
+		t.Fatalf("seed api key: %v", err)
+	}
+	// $1 daily ceiling, hard cutoff, with $2 already spent in the window: the
+	// read must agree with what the limiter would refuse.
+	if err := env.Repo.SetApiKeyPeriodBudget("budget-read", 1_000_000, 0, "daily", 0, true); err != nil {
+		t.Fatalf("SetApiKeyPeriodBudget: %v", err)
+	}
+	if err := env.Repo.InsertUsageHistory("deepseek", "deepseek-chat", "conn-budget",
+		"sk-upstream", "/v1/chat/completions", 100000, 50000, 2.0, "success", 150000, "{}", "{}",
+		handlerutil.MaskAPIKey("sk-budget-read-integration")); err != nil {
+		t.Fatalf("seed usage history: %v", err)
+	}
+
+	res := env.Get(t, "/api/keys/budget-read/budget")
+	if res.Status != http.StatusOK {
+		t.Fatalf("GET /api/keys/budget-read/budget = %d, want 200 (body: %s)", res.Status, truncate(res.Body))
+	}
+	var body budgetReadBody
+	res.Decode(t, &body)
+	if !body.Armed {
+		t.Error("armed = false, want true for a key with a period ceiling")
+	}
+	if body.Status != "exhausted" {
+		t.Errorf("status = %q, want exhausted", body.Status)
+	}
+	if body.SpentMicros != 2_000_000 {
+		t.Errorf("spentMicros = %d, want 2000000", body.SpentMicros)
+	}
+	if body.RemainingMicros != 0 {
+		t.Errorf("remainingMicros = %d, want 0", body.RemainingMicros)
+	}
+	if body.ResetAt == "" {
+		t.Error("resetAt empty, want the window's roll instant for a daily budget")
+	}
+}
+
+// TestGetApiKeyBudgetUnknownKey answers 404 rather than an empty budget, so a
+// deleted key cannot read as "unarmed and fine".
+func TestGetApiKeyBudgetUnknownKey(t *testing.T) {
+	env := newEnv(t)
+	res := env.Get(t, "/api/keys/does-not-exist/budget")
+	if res.Status != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 (body: %s)", res.Status, truncate(res.Body))
+	}
+}
