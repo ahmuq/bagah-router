@@ -124,7 +124,19 @@ export interface ProviderConnection {
   assignedModel?: string | null
   /** The proxy pool this connection egresses through, when one is bound. */
   proxyPoolId?: string | null
-  providerSpecificData?: { assignedModel?: string | null; proxyPoolId?: string; [key: string]: unknown }
+  /** Media routing switches: a healthy text account may be disabled for
+   * image/video/TTS work, and the request path filters on these. */
+  mediaEnabled?: boolean
+  isMediaActive?: boolean
+  disabledKinds?: string[]
+  providerSpecificData?: {
+    assignedModel?: string | null
+    proxyPoolId?: string
+    disabledKinds?: string[]
+    mediaEnabled?: boolean
+    isMediaActive?: boolean
+    [key: string]: unknown
+  }
 }
 
 export interface Combo {

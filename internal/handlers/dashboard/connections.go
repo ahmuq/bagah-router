@@ -298,6 +298,9 @@ func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
 		return safe
 	}
 
+	safe["mediaEnabled"] = models.IsConnectionMediaActive(c.Data)
+	safe["isMediaActive"] = models.IsConnectionMediaActive(c.Data)
+
 	// Issue #154: the edit-connection form needs to show which credential is on
 	// file so a blank field can mean "keep the current one". accessToken wins
 	// where present, because that is the credential an OAuth connection
@@ -315,6 +318,11 @@ func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
 		// keys (apiKey/accessToken/refreshToken/authToken/...) stay dropped.
 		"backoffLevel", "rateLimitedUntil", "rateLimit", "rateLimitsByModel",
 		"freebuffModel", "assignedModel", "freebucks",
+		// Media routing state. A connection can be healthy for text and
+		// disabled for images/video/TTS, and the dashboard renders that split
+		// per card; the effective value is derived rather than echoed so a
+		// hand-edited blob cannot claim media is on for a disabled account.
+		"disabledKinds", "mediaEnabled", "isMediaActive",
 	} {
 		if v, ok := data[f]; ok && v != nil {
 			if f == "lastError" {
@@ -640,6 +648,31 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 	_, hasPSD := rawBody["providerSpecificData"]
 	_, hasAssignedModel := rawBody["assignedModel"]
 	_, hasProxyPool := rawBody["proxyPoolId"]
+	hasMediaEnabled := false
+	var mediaEnabledVal bool
+	if v, ok := rawBody["mediaEnabled"].(bool); ok {
+		hasMediaEnabled = true
+		mediaEnabledVal = v
+	}
+	hasIsMediaActive := false
+	var isMediaActiveVal bool
+	if v, ok := rawBody["isMediaActive"].(bool); ok {
+		hasIsMediaActive = true
+		isMediaActiveVal = v
+	}
+	hasDisabledKinds := false
+	var disabledKindsVal []string
+	if dk, ok := rawBody["disabledKinds"].([]any); ok {
+		hasDisabledKinds = true
+		for _, item := range dk {
+			if str, ok := item.(string); ok {
+				disabledKindsVal = append(disabledKindsVal, str)
+			}
+		}
+	} else if dk, ok := rawBody["disabledKinds"].([]string); ok {
+		hasDisabledKinds = true
+		disabledKindsVal = dk
+	}
 	// Issue #154: rotating the credential from the edit modal. Blank (or
 	// whitespace-only) means "keep the stored key" — the modal shows it as a
 	// mask and sends nothing when the user did not type one.
@@ -678,7 +711,7 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 	}
 
 	// Fast path: if only updating active status
-	if hasIsActive && !hasName && !hasPriority && !hasData && !hasPSD && !hasAssignedModel && !hasProxyPool && !hasAPIKey {
+	if hasIsActive && !hasName && !hasPriority && !hasData && !hasPSD && !hasAssignedModel && !hasProxyPool && !hasAPIKey && !hasMediaEnabled && !hasIsMediaActive && !hasDisabledKinds {
 		if err := h.Repo.SetConnectionStatus(id, a); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -708,7 +741,7 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 	}
 
 	dataStr := existing.Data
-	if hasData || hasPSD || hasAssignedModel || hasProxyPool || hasAPIKey {
+	if hasData || hasPSD || hasAssignedModel || hasProxyPool || hasAPIKey || hasMediaEnabled || hasIsMediaActive || hasDisabledKinds {
 		dataMap := make(map[string]any)
 		if existing.Data != "" {
 			_ = json.Unmarshal([]byte(existing.Data), &dataMap)
@@ -779,6 +812,30 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 			} else {
 				dataMap["proxyPoolId"] = proxyPoolID
 				mergeMapField(dataMap, "providerSpecificData", map[string]any{"proxyPoolId": proxyPoolID})
+			}
+		}
+
+		// Media routing is a per-connection switch: a healthy text account may
+		// still be disabled for image/video/TTS work. The value is written to
+		// the top level and mirrored into providerSpecificData, because the
+		// request path reads the nested copy and older dashboard builds wrote
+		// only the flat one.
+		if hasMediaEnabled {
+			dataMap["mediaEnabled"] = mediaEnabledVal
+			if psd, ok := dataMap["providerSpecificData"].(map[string]any); ok && psd != nil {
+				psd["mediaEnabled"] = mediaEnabledVal
+			}
+		}
+		if hasIsMediaActive {
+			dataMap["isMediaActive"] = isMediaActiveVal
+			if psd, ok := dataMap["providerSpecificData"].(map[string]any); ok && psd != nil {
+				psd["isMediaActive"] = isMediaActiveVal
+			}
+		}
+		if hasDisabledKinds {
+			dataMap["disabledKinds"] = disabledKindsVal
+			if psd, ok := dataMap["providerSpecificData"].(map[string]any); ok && psd != nil {
+				psd["disabledKinds"] = disabledKindsVal
 			}
 		}
 

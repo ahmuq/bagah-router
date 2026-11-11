@@ -241,6 +241,10 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 	var conn *models.ProviderConnection
 	var err error
 	isProbe := handlerutil.IsProbeContext(ctx)
+	// The service kind rides on the context for media lanes (image, video, tts,
+	// stt, embedding, search, fetch). An empty kind is a text chat, which every
+	// active connection can serve.
+	serviceKind := handlerutil.GetServiceKind(ctx)
 
 	if connectionID != "" {
 		conn, err = h.Repo.GetProviderConnectionByID(connectionID)
@@ -263,7 +267,7 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 		// row never matches and the request falls through to the configured
 		// strategy. Honouring the pin unconditionally made the dashboard's
 		// enable/disable toggle a no-op for every pinned request.
-		ineligible, reason := h.pinnedConnectionIneligible(conn, excludeIDs, model)
+		ineligible, reason := h.pinnedConnectionIneligible(conn, excludeIDs, model, serviceKind)
 		if ineligible && isProbe && conn.IsActive == 1 && !slices.Contains(excludeIDs, conn.ID) {
 			if strings.HasPrefix(reason, "account cooldown") || strings.HasPrefix(reason, "model lock") || reason == "quota cache" {
 				// Probes bypass cooldown / locks to test actual upstream reachability,
@@ -293,6 +297,16 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 		connections, queryErr := h.Repo.GetProviderConnections(provider, true)
 		if queryErr != nil {
 			return nil, nil, fmt.Errorf("failed to query connections for %s: %w", provider, queryErr)
+		}
+		// A media request must not rotate into an account the operator disabled
+		// for that kind: a healthy text account is not necessarily a healthy
+		// image or voice account, and the failure downstream is a provider
+		// error the operator cannot act on.
+		if serviceKind != "" {
+			connections = filterConnectionsForServiceKind(connections, serviceKind)
+			if len(connections) == 0 {
+				return nil, nil, fmt.Errorf("no active connections for provider: %s", provider)
+			}
 		}
 		if len(connections) == 0 {
 			if fallbackProvider, ok := CredentialFallbacks[provider]; ok {
@@ -510,9 +524,12 @@ func (h *ChatHandler) applyProviderProxyPool(connData *ConnectionData, provider 
 // before it looks for a preferred connection (src/sse/services/auth.js:100-148):
 // disabled rows, explicitly excluded rows, active model locks, and connections
 // the provider's strict model assignment does not bind to this model.
-func (h *ChatHandler) pinnedConnectionIneligible(conn *models.ProviderConnection, excludeIDs []string, model string) (bool, string) {
+func (h *ChatHandler) pinnedConnectionIneligible(conn *models.ProviderConnection, excludeIDs []string, model string, serviceKind ...string) (bool, string) {
 	if conn == nil {
 		return true, "nil connection"
+	}
+	if len(serviceKind) > 0 && serviceKind[0] != "" && !conn.IsMediaActive(serviceKind[0]) {
+		return true, "media disabled for " + serviceKind[0]
 	}
 	if conn.IsActive != 1 {
 		return true, "disabled"
@@ -1086,4 +1103,20 @@ func (h *ChatHandler) selectByRecency(conns []*models.ProviderConnection, sticky
 		}
 	}
 	return rotated
+}
+
+// filterConnectionsForServiceKind keeps only the connections whose media
+// capability allows serviceKind. A nil or empty kind is a text chat, which
+// every active connection serves, so the input is returned as-is.
+func filterConnectionsForServiceKind(conns []*models.ProviderConnection, serviceKind string) []*models.ProviderConnection {
+	if serviceKind == "" {
+		return conns
+	}
+	out := make([]*models.ProviderConnection, 0, len(conns))
+	for _, c := range conns {
+		if c != nil && c.IsMediaActive(serviceKind) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
