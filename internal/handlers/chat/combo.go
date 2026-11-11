@@ -741,8 +741,18 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			// Skip Antigravity while the pool-wide protective pause is active:
 			// a TOS_VIOLATION ban sweep must not rotate through every remaining
 			// account. Fall back to other combo members instead.
-			if active, _ := providers.IsProtectivePauseActive(); modelInfo.Provider == "antigravity" && active {
+			if active, remaining := providers.IsProtectivePauseActive(); modelInfo.Provider == "antigravity" && active {
+				// Say why the member was skipped: without this, a combo whose only
+				// members are paused Antigravity accounts ends in "no valid
+				// entries", which reads as a configuration mistake rather than a
+				// deliberate cooldown.
 				log.Warn("combo", "skip antigravity during protective pause", "provider", modelInfo.Provider, "model", modelInfo.Model)
+				if lastErr == nil {
+					lastErr = &upstreamError{
+						StatusCode: http.StatusServiceUnavailable,
+						Body:       []byte(fmt.Sprintf(`{"error":{"message":"antigravity is paused after a Terms-of-Service ban; continuing in about %s","type":"provider_paused","code":503}}`, remaining.Round(time.Minute))),
+					}
+				}
 				continue
 			}
 
@@ -1086,8 +1096,18 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			// Skip Antigravity while the pool-wide protective pause is active:
 			// a TOS_VIOLATION ban sweep must not rotate through every remaining
 			// account. Fall back to other combo members instead.
-			if active, _ := providers.IsProtectivePauseActive(); modelInfo.Provider == "antigravity" && active {
+			if active, remaining := providers.IsProtectivePauseActive(); modelInfo.Provider == "antigravity" && active {
+				// Say why the member was skipped: without this, a combo whose only
+				// members are paused Antigravity accounts ends in "no valid
+				// entries", which reads as a configuration mistake rather than a
+				// deliberate cooldown.
 				log.Warn("combo", "skip antigravity during protective pause", "provider", modelInfo.Provider, "model", modelInfo.Model)
+				if lastErr == nil {
+					lastErr = &upstreamError{
+						StatusCode: http.StatusServiceUnavailable,
+						Body:       []byte(fmt.Sprintf(`{"error":{"message":"antigravity is paused after a Terms-of-Service ban; continuing in about %s","type":"provider_paused","code":503}}`, remaining.Round(time.Minute))),
+					}
+				}
 				continue
 			}
 
