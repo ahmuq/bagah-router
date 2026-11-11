@@ -28,7 +28,8 @@ because each one fails silently rather than loudly.
 - **Antigravity: per-connection admission, backoff, breaker** (upstream
   `59178c46`, #1008) and **TOS bans surface their appeal link** (upstream
   `e4b71af1` + `87488ca2`, #996/#1016). The new `internal/connlimit` caps
-  in-flight requests per connection (3), widens an exponential jittered backoff
+  in-flight requests per connection (3) on the native Gemini lane, which
+  `gemini-cli` shares, and widens an exponential jittered backoff
   on repeated 403/429, and opens a circuit breaker after three consecutive
   failures (30 s cool-down, one half-open probe). A `TOS_VIOLATION` 403 bypasses
   both and parks the account for 24 hours instead, because waiting never clears
