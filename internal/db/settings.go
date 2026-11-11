@@ -12,6 +12,16 @@ type ComboStrategy struct {
 	Strategy    string `json:"strategy,omitempty"`
 	StickyLimit int    `json:"stickyLimit,omitempty"`
 	JudgeModel  string `json:"judgeModel,omitempty"`
+	// Weights holds optional per-model weights for round-robin rotation.
+	Weights map[string]int `json:"weights,omitempty"`
+	// FirstTokenTimeoutMs bounds every combo candidate except the last until
+	// its first usable response; zero disables it. The last candidate keeps
+	// the global deadline, so the setting never makes a combo fail sooner.
+	FirstTokenTimeoutMs int `json:"firstTokenTimeoutMs,omitempty"`
+	// FirstTokenGraceMs is how long a model that timed out is left out of the
+	// combo chain before it is tried again. Nil means DefaultFirstTokenGraceMs;
+	// an explicit zero re-includes the model on the very next request.
+	FirstTokenGraceMs *int `json:"firstTokenGraceMs,omitempty"`
 	// SmartPolicy is "smart" (adaptive switch, default), "strict" (lock the
 	// first evaluated model for the session), "per-turn" (no stickiness), or
 	// "custom" (SmartCustomThreshold governs switching).
@@ -455,6 +465,27 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 					entry.ConfidenceThreshold = &ct
 				}
 				entry.RouterModel = handlerutil.GetString(vm, "routerModel")
+				// Round-robin weights are per model and optional: an absent map
+				// means every model rotates evenly. The bound keeps a stored
+				// blob from turning one seat into an unbounded share.
+				if weightsRaw, ok := vm["weights"].(map[string]any); ok {
+					weights := make(map[string]int, len(weightsRaw))
+					for mk, mv := range weightsRaw {
+						if n, ok := mv.(float64); ok && n >= 0 && n <= 1000 {
+							weights[mk] = int(n)
+						}
+					}
+					entry.Weights = weights
+				}
+				if timeout, ok := vm["firstTokenTimeoutMs"].(float64); ok && timeout > 0 && timeout <= float64((1<<63-1)/1000000) && timeout == float64(int64(timeout)) {
+					entry.FirstTokenTimeoutMs = int(timeout)
+				}
+				// Unlike the timeout, zero is meaningful here ("re-include at
+				// once"), so only an absent or invalid value keeps the default.
+				if grace, ok := vm["firstTokenGraceMs"].(float64); ok && grace >= 0 && grace <= float64((1<<63-1)/1000000) && grace == float64(int64(grace)) {
+					g := int(grace)
+					entry.FirstTokenGraceMs = &g
+				}
 				// An absent flag reads as false, which is the behaviour every
 				// combo had before the flag existed: rotation stays on unless
 				// the operator turned it off for this combo.
