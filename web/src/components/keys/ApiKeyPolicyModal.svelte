@@ -22,6 +22,16 @@
   let tokenQuota = $state(apiKey.tokenQuota ?? 0)
   let queueTimeoutMs = $state(apiKey.queueTimeoutMs ?? 0)
 
+  // Per-period budget, edited in dollars because that is the unit an operator
+  // thinks in; the wire takes integer micros so no float rounding can let a
+  // key overdraw. An empty period means "no period budget" and leaves the
+  // ceilings inert, which is what the key's own columns say by default.
+  let budgetUsd = $state(apiKey.limitMicros ? apiKey.limitMicros / 1_000_000 : 0)
+  let budgetTokens = $state(apiKey.limitTokens ?? 0)
+  let budgetPeriod = $state(apiKey.budgetPeriod ?? '')
+  let alertPct = $state(apiKey.alertPct ?? 0)
+  let hardCutoff = $state(apiKey.hardCutoff ?? false)
+
   // expiresAt is stored as RFC3339. The input is a plain datetime-local because
   // the browser needs a local time and the server needs UTC; convert at the edge
   // instead of asking the operator to type a timezone.
@@ -175,6 +185,11 @@
         // deliberate detach, and the server refuses an id that does not exist
         // rather than storing a dangling one.
         planId,
+        limitMicros: Math.round((Number.isFinite(budgetUsd) ? budgetUsd : 0) * 1_000_000),
+        limitTokens: Math.max(0, Math.floor(budgetTokens)),
+        budgetPeriod,
+        alertPct: Math.max(0, Math.min(100, Math.floor(alertPct))),
+        hardCutoff,
       }
       await api.updateApiKeyPolicy(apiKey.id, policy)
       // The allowlist is part of the same policy the operator pressed Save for.
@@ -416,6 +431,76 @@
               Leave 0 for the server default.
             </p>
           </div>
+        </div>
+      </section>
+
+      <!-- Period budget: the ceilings the request path enforces. Rendered
+           beside the live readout so the operator edits and verifies in one
+           place. -->
+      <section class="space-y-3">
+        <div>
+          <h3 class="font-headline text-xs font-bold text-text-main">Period budget</h3>
+          <p class="text-text-subtle mt-0.5">
+            Spend ceiling per window. Leave the period empty for a key with no period budget;
+            the ceilings stay inert until a window is chosen.
+          </p>
+        </div>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label for="pol-budget-usd" class="block font-semibold text-text-muted mb-1">Spend (USD)</label>
+            <input
+              id="pol-budget-usd"
+              type="number"
+              min="0"
+              step="0.01"
+              bind:value={budgetUsd}
+              class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
+            />
+          </div>
+          <div>
+            <label for="pol-budget-tokens" class="block font-semibold text-text-muted mb-1">Tokens</label>
+            <input
+              id="pol-budget-tokens"
+              type="number"
+              min="0"
+              step="1"
+              bind:value={budgetTokens}
+              class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
+            />
+          </div>
+          <div>
+            <label for="pol-budget-period" class="block font-semibold text-text-muted mb-1">Window</label>
+            <select
+              id="pol-budget-period"
+              bind:value={budgetPeriod}
+              class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-xs text-text-main focus:outline-none focus:border-brand-500"
+            >
+              <option value="">No period budget</option>
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+              <option value="total">Total (lifetime)</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label for="pol-alert" class="block font-semibold text-text-muted mb-1">Alert at %</label>
+            <input
+              id="pol-alert"
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              bind:value={alertPct}
+              class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
+            />
+            <p class="text-text-subtle mt-1">0 disables the warning threshold.</p>
+          </div>
+          <label class="flex items-center gap-2 self-end pb-2 text-xs text-text-main">
+            <input type="checkbox" bind:checked={hardCutoff} class="size-4 rounded border-border" />
+            Hard cutoff — refuse with 402 when the budget is exhausted
+          </label>
         </div>
       </section>
 

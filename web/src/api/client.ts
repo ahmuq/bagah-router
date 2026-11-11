@@ -262,6 +262,12 @@ export interface APIKey {
   metadata?: string
   /** Plan template this key inherits from. Empty means no plan. */
   planId?: string
+  /** Per-period budget columns (F-2). Empty period = no period budget. */
+  limitMicros?: number
+  limitTokens?: number
+  budgetPeriod?: string
+  alertPct?: number
+  hardCutoff?: boolean
   /** Share provenance: the link that minted this key, its parent key, and the
    * client address that claimed it (reference's issued-child columns). */
   parentKeyId?: string
@@ -284,6 +290,16 @@ export interface APIKeyPolicy {
   name?: string
   /** Plan template to inherit. An empty string detaches the key. */
   planId?: string
+  /** Per-period spend ceiling in USD micros. 0 disables the axis. */
+  limitMicros?: number
+  /** Per-period token ceiling. 0 disables the axis. */
+  limitTokens?: number
+  /** Budget window: daily | weekly | monthly | total. "" disables it. */
+  budgetPeriod?: string
+  /** Percentage of a ceiling at which the response carries a warning. */
+  alertPct?: number
+  /** Refuse with 402 once the period budget is exhausted. */
+  hardCutoff?: boolean
 }
 
 /** A reusable policy template (F-3). Keys inherit its limits as defaults. */
