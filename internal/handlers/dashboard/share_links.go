@@ -1017,22 +1017,148 @@ func linkKind(link shareLink) string {
 // shareModelInfo gives the recipient the two numbers they budget against,
 // resolved from the same capability chain the catalog uses. An empty provider
 // asks for the model-only resolution: the link is not provider-scoped.
+// shareGrantedModels reports the model list a link's public page advertises.
+// For an enrollment link that is the link's own policy; for a handoff it is the
+// revealed key's allowlist, because the key's policy is what the page renders
+// and what the request path enforces. The stats read must scope by the same
+// list the page shows, or a public breakdown names models the link never
+// granted.
+func (h *DashboardHandler) shareGrantedModels(link shareLink) []string {
+	if linkKind(link) != "handoff" {
+		return link.Models
+	}
+	key, ok := h.shareKey(link.KeyID)
+	if !ok {
+		return nil
+	}
+	allowed, err := h.Repo.GetAllowedModels(key.ID)
+	if err != nil {
+		return nil
+	}
+	return allowed
+}
+
+// resolveShareModelTarget follows the alias chain to the model a ledger row
+// would have been recorded as. Bounded like every other chain walk in this
+// file: an alias that cycles back on itself terminates instead of hanging.
+func (h *DashboardHandler) resolveShareModelTarget(model string) string {
+	target := model
+	for hop := 0; hop < 8; hop++ {
+		resolved, err := h.Repo.GetModelAlias(target)
+		if err != nil || resolved == "" || resolved == target {
+			break
+		}
+		target = resolved
+	}
+	return target
+}
+
 // publicizeShareModels maps ledger model ids onto the public names a prefixed
-// link advertises and merges rows that collapse to the same public name. The
-// target is resolved through the alias chain, so an edited prefix that left
-// alias-to-alias hops still renders one honest name.
-func (h *DashboardHandler) publicizeShareModels(prefix string, models []db.ShareFamilyModelRow) []db.ShareFamilyModelRow {
-	merged := make(map[string]db.ShareFamilyModelRow, len(models))
-	for _, row := range models {
-		target := row.ModelID
+// link advertises and merges rows that collapse to the same public name.
+//
+// Only the link's own models are published. The ledger's model column carries
+// whatever the upstream actually served, which is not the same thing: a relay
+// behind an alias can answer from a combo, several spellings name the same
+// model, and a handed-off key may also be used by its owner. Renaming any of
+// those into the link's namespace is precisely the leak the prefix exists to
+// prevent — a share page promised two models printed eight, exposing the
+// combo's members by name.
+//
+// A row is published only when it resolves to one of the link's models: the
+// alias itself, its target after any number of hops, or (for a link whose
+// model is a combo) one of that combo's members, which fold into the combo's
+// single public name. Anything else is dropped rather than renamed.
+func (h *DashboardHandler) publicizeShareModels(prefix string, promised []string, models []db.ShareFamilyModelRow) []db.ShareFamilyModelRow {
+	if len(promised) == 0 {
+		return models
+	}
+	// target -> the public name it is published under, and the patterns the
+	// link allows verbatim (a pattern is a permission, never a name).
+	owners := make(map[string]string, len(promised)*2)
+	patterns := make([]string, 0, len(promised))
+	claim := func(target, public string) {
+		if target == "" {
+			return
+		}
+		owners[target] = public
+		resolved := target
 		for hop := 0; hop < 8; hop++ {
-			resolved, err := h.Repo.GetModelAlias(target)
-			if err != nil || resolved == "" || resolved == target {
+			next, err := h.Repo.GetModelAlias(resolved)
+			if err != nil || next == "" || next == resolved {
 				break
 			}
-			target = resolved
+			resolved = next
+			owners[resolved] = public
 		}
-		public := prefix + "/" + shareModelShortName(target)
+		// The ledger records the model the upstream answered with, and an
+		// OpenAI-shaped provider reports the bare id ("deepseek-chat") rather
+		// than the gateway's "provider/model" path. Claim that spelling too, or
+		// a correctly-routed request is dropped from the page it was granted.
+		// A short name only ever claimed once: two granted models can share
+		// one, and folding both into whichever was listed last would bill the
+		// wrong row.
+		if short := shareModelShortName(resolved); short != resolved {
+			if _, taken := owners[short]; !taken {
+				owners[short] = public
+			}
+		}
+	}
+	for _, p := range promised {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if strings.Contains(p, "*") {
+			patterns = append(patterns, p)
+			continue
+		}
+		public := p
+		if prefix != "" && !strings.HasPrefix(p, prefix+"/") {
+			public = prefix + "/" + shareModelShortName(p)
+		}
+		claim(p, public)
+		// A link may be granted a combo by name. The ledger records the member
+		// the combo picked, never the combo, so the members are claimed too —
+		// otherwise a working combo link would publish an empty breakdown.
+		if combo, err := h.Repo.GetComboByName(h.resolveShareModelTarget(p)); err == nil && combo != nil {
+			for _, member := range combo.ModelNames() {
+				claim(member, public)
+			}
+		}
+	}
+
+	merged := make(map[string]db.ShareFamilyModelRow, len(promised))
+	for _, row := range models {
+		target := h.resolveShareModelTarget(row.ModelID)
+		public, ok := owners[row.ModelID]
+		if !ok {
+			public, ok = owners[target]
+		}
+		if !ok {
+			// A patterned grant publishes the ledger's own id: there is no
+			// single name to fold it onto, and inventing one would be a lie
+			// about which model served the turn.
+			// The pattern is written in the link's public namespace
+			// ("bansos/claude-*"), so it is matched against the public
+			// spelling of the served model; the ledger's own id is matched
+			// too, for a link granted a bare pattern without a prefix.
+			publicName := shareModelShortName(target)
+			if prefix != "" {
+				publicName = prefix + "/" + publicName
+			}
+			for _, pattern := range patterns {
+				if providers.MatchAllowPattern(pattern, publicName) ||
+					providers.MatchAllowPattern(pattern, row.ModelID) ||
+					providers.MatchAllowPattern(pattern, target) {
+					public = row.ModelID
+					ok = true
+					break
+				}
+			}
+		}
+		if !ok {
+			continue
+		}
 		acc := merged[public]
 		acc.ModelID = public
 		acc.Requests += row.Requests
@@ -1328,9 +1454,11 @@ func (h *DashboardHandler) HandleShareStats(w http.ResponseWriter, r *http.Reque
 	// Public model names: the ledger records the real model, but the share page
 	// promised "<prefix>/<short>" — showing the provider path there leaks
 	// exactly what the prefix exists to hide.
-	if link.ModelPrefix != "" {
-		family.Models = h.publicizeShareModels(link.ModelPrefix, family.Models)
-	}
+	// Only the models this link grants belong on its public page. A handoff key
+	// is also the owner's own key, so the ledger behind it carries their other
+	// traffic, and a combo answers under its members' names — neither is part of
+	// what the recipient was promised.
+	family.Models = h.publicizeShareModels(link.ModelPrefix, h.shareGrantedModels(link), family.Models)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"keys":             len(link.IssuedKeys),
 		"requests":         requests,
