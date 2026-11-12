@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
@@ -59,6 +61,11 @@ const (
 	// the provider's chat base URL).
 	v1mProbeURL   = "https://v1m.ir/v1/systemone"
 	v1mProbeModel = "rev-latest"
+	// Nace Drex answers the same System One shape on its own host. The
+	// cheapest call that proves a key is a single-token noul evaluation,
+	// exactly as v1m (upstream v0.5.112, f7f6f5e).
+	naceProbeURL   = "https://console.nace.ai/v1/systemone"
+	naceProbeModel = "drex-max"
 	// MiniMax Code publishes its model catalogue on the agent gateway (the
 	// same endpoint the dashboard imports from), so a connection probe is a
 	// plain bearer call there: a 401/403 is the only invalid answer.
@@ -90,6 +97,7 @@ type connectionProbeData struct {
 	ConnectionProxyEnabled bool           `json:"connectionProxyEnabled"`
 	ConnectionProxyURL     string         `json:"connectionProxyUrl"`
 	ConnectionNoProxy      string         `json:"connectionNoProxy"`
+	AllowPrivateNetworking bool           `json:"allowPrivateNetworking"`
 }
 
 // probeOutcome is one connection-test result. valid=false + message mirrors
@@ -107,6 +115,11 @@ type probeOutcome struct {
 var connectionProbeDo = func(ctx context.Context, client *http.Client, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectionProbeTimeout)
 	defer cancel()
+
+	// Same identity rule as validateProbeDo: an unset User-Agent would go out
+	// as the Go default and be refused by an edge WAF (Nous Research's
+	// Cloudflare answers the probe's own /v1/chat/completions with 403).
+	headers = handlerutil.WithDefaultUserAgent(headers)
 
 	var reader io.Reader
 	if len(body) > 0 {
@@ -230,7 +243,7 @@ var oauthProbeConfigs = map[string]oauthProbeConfig{
 		authHeader:   "Authorization",
 		authPrefix:   "Bearer ",
 		extraHeaders: map[string]string{"Content-Type": "application/json"},
-		body:         `{"model":"` + providers.NousValidationModel + `","messages":[{"role":"user","content":"ping"}],"max_tokens":1,"stream":false}`,
+		body:         `{"model":"` + providers.NousValidationModel + `","messages":[{"role":"user","content":"` + probeMessageContent + `"}],"max_tokens":1,"stream":false}`,
 		refreshable:  true,
 	},
 	"cursor":         {tokenExists: true},
@@ -349,6 +362,9 @@ func (h *DashboardHandler) testSingleConnection(ctx context.Context, conn *model
 	if conn != nil && providers.IsLocalByDesign(conn.Provider) {
 		ctx = proxy.WithAllowLoopback(ctx)
 	}
+	if data.AllowPrivateNetworking {
+		ctx = proxy.WithAllowPrivateNetworking(ctx)
+	}
 	client, proxyURL := h.probeHTTPClient(data, raw)
 	if proxyURL != "" {
 		if err := probeProxyURL(ctx, proxyURL); err != nil {
@@ -356,7 +372,7 @@ func (h *DashboardHandler) testSingleConnection(ctx context.Context, conn *model
 		}
 	}
 
-	if conn.AuthType == "apikey" || conn.AuthType == "cookie" || conn.AuthType == "compatible" {
+	if conn.AuthType == "apikey" || conn.AuthType == "cookie" || conn.AuthType == "compatible" || conn.AuthType == "none" || (conn != nil && providers.KnownProviders[providers.ResolveAlias(conn.Provider)].NoAuth) {
 		return h.probeAPIKeyConnection(ctx, conn, data, raw, client)
 	}
 	return h.probeOAuthConnection(ctx, conn, data, client)
@@ -408,12 +424,10 @@ func (h *DashboardHandler) probeHTTPClient(data connectionProbeData, raw map[str
 		return newProbeRelayClient(proxyURLStr, probeUpstreamURL(data, raw)), ""
 	}
 
-	parsed, err := url.Parse(proxyURLStr)
-	if err != nil {
+	if _, err := url.Parse(proxyURLStr); err != nil {
 		return nil, ""
 	}
-	tr := proxy.NewSafeTransport()
-	tr.Proxy = http.ProxyURL(parsed)
+	tr := proxy.NewSafeTransportForProxy(proxyURLStr)
 	return &http.Client{
 		Transport: tr,
 		Timeout:   connectionProbeTimeout,
@@ -441,15 +455,13 @@ func probeUpstreamURL(data connectionProbeData, raw map[string]any) string {
 // probeProxyURL pre-checks a proxy before probing through it (upstream runs
 // testProxyUrl and marks the connection broken when the proxy itself is down).
 func probeProxyURL(ctx context.Context, proxyURLStr string) error {
-	parsed, err := url.Parse(proxyURLStr)
-	if err != nil {
+	if _, err := url.Parse(proxyURLStr); err != nil {
 		return fmt.Errorf("invalid proxy URL format")
 	}
 	ctx, cancel := context.WithTimeout(ctx, connectionProxyProbeTimeout)
 	defer cancel()
 
-	tr := proxy.NewSafeTransport()
-	tr.Proxy = http.ProxyURL(parsed)
+	tr := proxy.NewSafeTransportForProxy(proxyURLStr)
 	client := &http.Client{
 		Transport: tr,
 		Timeout:   connectionProxyProbeTimeout,
@@ -495,7 +507,14 @@ func (h *DashboardHandler) probeAPIKeyConnection(ctx context.Context, conn *mode
 	}
 
 	ctx = withProbeClient(ctx, client)
-	out := validateProviderKey(ctx, provider, cfg, data.APIKey, data.ProviderSpecificData)
+	psd := data.ProviderSpecificData
+	if psd == nil {
+		psd = make(map[string]any)
+	}
+	if data.DefaultModel != "" && psd["defaultModel"] == nil {
+		psd["defaultModel"] = data.DefaultModel
+	}
+	out := validateProviderKey(ctx, provider, cfg, data.APIKey, psd)
 	if !out.supported {
 		return probeOutcome{message: "Provider test not supported"}
 	}
@@ -540,7 +559,7 @@ func (h *DashboardHandler) probeCompatibleConnection(ctx context.Context, conn *
 		body, _ := json.Marshal(map[string]any{
 			"model":      model,
 			"max_tokens": 1,
-			"messages":   []map[string]string{{"role": "user", "content": "test"}},
+			"messages":   []map[string]string{{"role": "user", "content": probeMessageContent}},
 		})
 		status, _, err := connectionProbeDo(ctx, client, http.MethodPost, anthropicProbeMessagesURL(base), map[string]string{
 			"x-api-key":         data.APIKey,
@@ -556,7 +575,7 @@ func (h *DashboardHandler) probeCompatibleConnection(ctx context.Context, conn *
 		}
 		return probeOutcome{valid: true}
 	}
-	status, _, err := connectionProbeDo(ctx, client, http.MethodGet, base+"/models", map[string]string{
+	status, _, err := connectionProbeDo(ctx, client, http.MethodGet, chat.CompatibleNodeModelsURL(base), map[string]string{
 		"Authorization": "Bearer " + data.APIKey,
 	}, nil)
 	if err != nil {
@@ -769,7 +788,7 @@ func (h *DashboardHandler) probeFreebuff(ctx context.Context, conn *models.Provi
 		return probeOutcome{message: fmt.Sprintf("create probe request failed: %v", err)}
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("User-Agent", "codebuff-cli/0.0.138")
+	req.Header.Set("User-Agent", "Freebuff-CLI/0.2.36")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := executor.DoFreebuffHTTP(ctx, client, req)
@@ -898,7 +917,6 @@ func probeCloudCodeAssist(ctx context.Context, client *http.Client, provider, ac
 	}
 	message := providers.RedactAppealURLs(probeProviderErrorMessage(body, fmt.Sprintf("API returned %d", status)))
 	if providers.IsAntigravityTOSViolation(status, body) {
-		providers.TriggerProtectivePause(providers.DefaultProtectivePauseDuration)
 		if appealURL, _ := providers.ExtractAppealURL(body); appealURL != "" {
 			return oauthProbeAttempt{status: status, message: message, appealURL: appealURL}
 		}
@@ -932,8 +950,9 @@ func probeProviderErrorMessage(body []byte, fallback string) string {
 }
 
 // refreshConnectionToken refreshes a connection's OAuth token through the
-// shared refresher registry. A nil result means "cannot refresh", which the
-// callers surface exactly like upstream's failed refresh.
+// shared refresher registry, holding a per-connection lock so two callers
+// can never race the same refresh token. A nil result means "cannot refresh",
+// which the callers surface exactly like upstream's failed refresh.
 func (h *DashboardHandler) refreshConnectionToken(ctx context.Context, connectionID, provider string, data connectionProbeData, client *http.Client) *oauth.TokenResult {
 	if data.RefreshToken == "" {
 		return nil
@@ -941,9 +960,6 @@ func (h *DashboardHandler) refreshConnectionToken(ctx context.Context, connectio
 	if client == nil {
 		client = &http.Client{Timeout: connectionProbeTimeout}
 	}
-	// Hold the per-connection refresh lock so a manual test can never race a
-	// live request: refresh tokens are single-use, and the loser of that race
-	// is parked as reauth_required until the operator signs in again.
 	var result *oauth.TokenResult
 	err := oauth.WithRefreshLock(connectionID, func() error {
 		res, err := oauth.Refresh(ctx, &oauth.Params{
@@ -991,6 +1007,17 @@ func (h *DashboardHandler) persistProbeResult(conn *models.ProviderConnection, r
 		} else {
 			raw["lastError"] = nil
 			raw["lastErrorAt"] = nil
+		}
+		// A successful test connection proves the account is usable again, so
+		// drop the account-ban failure streak: the next ban starts from the
+		// base cooldown rather than climbing the ladder.
+		if conn != nil {
+			if clearErr := h.Repo.ClearConnectionAccountBanLock(conn.ID); clearErr != nil {
+				log.Warn("dashboard", "account ban clear failed", "conn", conn.ID, "error", clearErr)
+			}
+		}
+		if conn != nil && conn.Provider == "codex" {
+			chat.ClearCodexQuotaBlock(conn.ID)
 		}
 	} else if out.message == "Provider test not supported" {
 		// Do not mark connection as broken in DB when probe is unsupported
