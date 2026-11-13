@@ -30,6 +30,7 @@
   import Icon from '../lib/ui/Icon.svelte'
   import Button from '../lib/ui/Button.svelte'
   import { api, type PublicShareLink, type ShareFamilyStats } from '../api/client'
+  import { familyLabels, groupModelsByFamily } from '../lib/modelFamilies'
 
   interface Props {
     code: string
@@ -276,17 +277,10 @@
     return Math.max(0, Math.round(value ?? 0)).toLocaleString()
   }
 
-  const modelGroups = $derived.by(() => {
-    const groups = new Map<string, string[]>()
-    for (const model of activeModels) {
-      const slash = model.indexOf('/')
-      const provider = slash > 0 ? model.slice(0, slash) : 'Other'
-      const list = groups.get(provider) ?? []
-      list.push(model)
-      groups.set(provider, list)
-    }
-    return [...groups].sort((a, b) => a[0].localeCompare(b[0]))
-  })
+  // Grouped by model family, not by connection prefix: a share link that
+  // grants a custom provider hands out `prefix/family/model` ids, and bucketing
+  // those by `prefix` put every lab in one card.
+  const modelGroups = $derived(groupModelsByFamily(activeModels))
 
   const notesVisible = $derived.by(() => {
     const n = policy?.notes
@@ -804,15 +798,16 @@
           </div>
         {:else}
           <div class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {#each modelGroups as [provider, models] (provider)}
+            {#each modelGroups as group (group.family)}
+              {@const labels = familyLabels(group.ids)}
               <div class="min-w-0 overflow-hidden rounded-[12px] border border-border-subtle bg-surface-2">
                 <div class="flex items-center justify-between gap-3 border-b border-border-subtle px-4 py-3">
-                  <h3 class="min-w-0 truncate font-code text-[11px] font-bold text-text-main">{provider}</h3>
-                  <span class="rounded-full bg-accent-soft px-2 py-0.5 font-code text-[10px] font-bold text-accent">{models.length}</span>
+                  <h3 class="min-w-0 truncate font-code text-[11px] font-bold text-text-main">{group.family}</h3>
+                  <span class="rounded-full bg-accent-soft px-2 py-0.5 font-code text-[10px] font-bold text-accent">{group.ids.length}</span>
                 </div>
                 <div class="grid max-h-72 grid-cols-1 gap-3 overflow-y-auto p-3 custom-scrollbar">
-                  {#each models as model (model)}
-                    {@render modelCard(model, provider === 'Other' ? model : model.slice(provider.length + 1))}
+                  {#each group.ids as model (model)}
+                    {@render modelCard(model, labels.get(model) ?? model)}
                   {/each}
                 </div>
               </div>

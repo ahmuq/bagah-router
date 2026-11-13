@@ -10,6 +10,7 @@
    */
   import Modal from '../../lib/ui/Modal.svelte'
   import Icon from '../../lib/ui/Icon.svelte'
+  import { groupModelsByFamily } from '../../lib/modelFamilies'
 
   interface Props {
     isOpen?: boolean
@@ -22,6 +23,10 @@
   let { isOpen = false, onClose = () => {}, models, selected, onSelect }: Props = $props()
 
   let search = $state('')
+  // Grouped is the default because the catalog is long and the family is what
+  // an operator is looking for; raw is there for the case where they already
+  // know the exact id and want the list in the order the gateway published.
+  let view = $state<'grouped' | 'raw'>('grouped')
   // Focus lands in the filter, not on the list: typing is the reason the
   // dialog exists, and a list of hundreds cannot be reached any other way.
   let searchEl = $state<HTMLInputElement | null>(null)
@@ -43,17 +48,10 @@
     })
   })
 
-  const groups = $derived.by(() => {
-    const map = new Map<string, string[]>()
-    for (const id of filtered) {
-      const slash = id.indexOf('/')
-      const group = slash > 0 ? id.slice(0, slash) : 'other'
-      const list = map.get(group)
-      if (list) list.push(id)
-      else map.set(group, [id])
-    }
-    return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b))
-  })
+  // Grouped by model family, not by the first path segment: for a custom
+  // provider the first segment is its own prefix, so every lab collapsed into
+  // one bucket named after the connection.
+  const groups = $derived(groupModelsByFamily(filtered))
 
   function pick(id: string) {
     onSelect(id)
@@ -73,6 +71,21 @@
   }
 </script>
 
+{#snippet row(id: string, label: string)}
+  <button
+    type="button"
+    onclick={() => pick(id)}
+    class="flex w-full cursor-pointer items-center gap-2 rounded-[7px] border px-2 py-1.5 text-left transition-colors {id === selected
+      ? 'border-brand-500/50 bg-accent-soft'
+      : 'border-transparent hover:border-border-subtle hover:bg-surface-3'}"
+  >
+    <span class="min-w-0 flex-1 truncate font-code text-[11.5px] text-text-main">{label}</span>
+    {#if id === selected}
+      <Icon name="check" size={13} class="shrink-0 text-accent" />
+    {/if}
+  </button>
+{/snippet}
+
 <Modal {isOpen} {onClose} title="Choose a model" icon="science" size="lg">
   <div class="flex flex-col gap-2.5">
     <div class="relative">
@@ -90,8 +103,34 @@
       />
     </div>
 
-    <div class="flex items-center justify-between px-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle">
-      <span>{filtered.length} of {models.length} models</span>
+    <div class="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-text-subtle">
+      <div class="flex items-center gap-2">
+        <span>{filtered.length} of {models.length} models</span>
+        <div class="inline-flex items-center gap-0.5 rounded-full border border-border-subtle bg-surface-2 p-0.5" role="tablist" aria-label="Model layout">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'grouped'}
+            onclick={() => (view = 'grouped')}
+            class="cursor-pointer rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] transition-colors {view === 'grouped'
+              ? 'bg-accent text-accent-fg'
+              : 'text-text-muted hover:text-text-main'}"
+          >
+            Grouped
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'raw'}
+            onclick={() => (view = 'raw')}
+            class="cursor-pointer rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] transition-colors {view === 'raw'
+              ? 'bg-accent text-accent-fg'
+              : 'text-text-muted hover:text-text-main'}"
+          >
+            Raw
+          </button>
+        </div>
+      </div>
       {#if selected}<span class="normal-case tracking-normal text-text-muted">current: <code class="font-code">{selected}</code></span>{/if}
     </div>
 
@@ -101,27 +140,24 @@
       {:else if filtered.length === 0}
         <p class="m-auto text-[12px] text-text-muted">No model matches “{search.trim()}”.</p>
       {:else}
-        {#each groups as [group, ids] (group)}
+        {#if view === 'raw'}
           <div class="flex flex-col gap-1">
-            <p class="px-1 text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">
-              {group} <span class="font-normal normal-case tracking-normal text-text-subtle/70">· {ids.length}</span>
-            </p>
-            {#each ids as id (id)}
-              <button
-                type="button"
-                onclick={() => pick(id)}
-                class="flex w-full cursor-pointer items-center gap-2 rounded-[7px] border px-2 py-1.5 text-left transition-colors {id === selected
-                  ? 'border-brand-500/50 bg-accent-soft'
-                  : 'border-transparent hover:border-border-subtle hover:bg-surface-3'}"
-              >
-                <span class="min-w-0 flex-1 truncate font-code text-[11.5px] text-text-main">{id}</span>
-                {#if id === selected}
-                  <Icon name="check" size={13} class="shrink-0 text-accent" />
-                {/if}
-              </button>
+            {#each filtered as id (id)}
+              {@render row(id, id)}
             {/each}
           </div>
-        {/each}
+        {:else}
+          {#each groups as group (group.family)}
+            <div class="flex flex-col gap-1">
+              <p class="px-1 text-[10px] font-bold uppercase tracking-[0.08em] text-text-subtle">
+                {group.family} <span class="font-normal normal-case tracking-normal text-text-subtle/70">· {group.ids.length}</span>
+              </p>
+              {#each group.ids as id (id)}
+                {@render row(id, id)}
+              {/each}
+            </div>
+          {/each}
+        {/if}
       {/if}
     </div>
   </div>

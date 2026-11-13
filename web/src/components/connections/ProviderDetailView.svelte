@@ -75,6 +75,7 @@
     type ModelRowView,
   } from './modelListFilter'
   import ModelSearchBar from './ModelSearchBar.svelte'
+  import { groupByFamily } from '../../lib/modelFamilies'
   import ModelFilterChips from './ModelFilterChips.svelte'
   import ModelBatchBar from './ModelBatchBar.svelte'
   import {
@@ -364,6 +365,11 @@
   // and compatible nodes now share the same rule: the full row set is
   // filtered, and a disabled row stays visible only while the operator is
   // asking to see disabled or unavailable ones.
+  // Raw keeps the toolbar's order; grouped files the rows under the model family
+  // they came from. A custom node with one prefix can serve several labs
+  // (deepseek, glm, qwen, minimax), and its rows are indistinguishable in a flat
+  // list because the prefix is identical on every one of them.
+  let modelView = $state<'raw' | 'grouped'>('grouped')
   let toolbarRows = $derived<ModelRowView[]>(isCompatibleNode ? compatibleRowViews : registeredRows)
   let filteredRows = $derived(applyModelListFilter(toolbarRows, modelListFilter))
   // The grid iterates in the toolbar's order — a Set would silently fall
@@ -382,6 +388,10 @@
             !disabledModelIds.includes(m.id))
       )
   )
+  // Grouped over whichever row set this provider actually renders: a compatible
+  // node builds its list from the toolbar rows, a registered provider from the
+  // grid, and grouping the wrong one leaves the toggle doing nothing.
+  let familyGroups = $derived(groupByFamily(toolbarRows, (r) => r.id))
   let currentSelection = $derived(selectionState(selectedModelIds, filteredRows))
   // Which capabilities the current rows actually carry, so the chips can
   // hide the ones that would empty the list. Computed from toolbarRows —
@@ -3382,6 +3392,340 @@
 </script>
 
 <div class="flex min-w-0 flex-col gap-6 px-1 sm:gap-8 sm:px-0">
+
+{#snippet compatibleRow(row: ModelRowView)}
+            {@const tStatus = compatibleTestResults[row.id]}
+            {@const tError = compatibleTestErrors[row.id]}
+            {@const isTestingRow = compatibleTesting[row.id]}
+            <div class="flex items-start gap-3 p-3 rounded-lg border {tStatus === 'ok' ? 'border-green-500/40' : tStatus === 'blocked' ? 'border-amber-500/40' : tStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50">
+              <input
+                type="checkbox"
+                checked={selectedModelIds.has(row.id)}
+                onchange={() => toggleModelSelected(row.id)}
+                class="mt-1.5 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
+                aria-label="Select {row.id}"
+              />
+              <Icon name={tStatus === 'ok' ? 'check_circle' : tStatus === 'blocked' ? 'schedule' : tStatus === 'error' ? 'cancel' : 'smart_toy'} size={14} class="text-text-muted mt-0.5" style={tStatus === 'ok' ? 'color:#22c55e' : tStatus === 'blocked' ? 'color:#f59e0b' : tStatus === 'error' ? 'color:#ef4444' : undefined} />
+              <div class="flex-1 min-w-0">
+                <p class="text-sm font-medium truncate">{row.id}</p>
+                <div class="flex items-center gap-1 mt-1">
+                  <code class="text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded">{displayAlias()}/{row.id}</code>
+                  <!-- Capability icons, mirroring the registered grid's row:
+                       the same model id can be imported into a compatible
+                       node, and a row that shows nothing there reads as a
+                       model with no capabilities at all. -->
+                  {#if row.caps.vision}
+                    <div class="relative inline-flex group/tt">
+                      <Icon name="visibility" size={12} class="leading-none cursor-help text-text-muted/70" />
+                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+                        Vision — Supports image input
+                      </div>
+                    </div>
+                  {/if}
+                  {#if row.caps.reasoning}
+                    <div class="relative inline-flex group/tt">
+                      <Icon name="neurology" size={12} class="leading-none cursor-help text-text-muted/70" />
+                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+                        Reasoning — Supports reasoning / thinking
+                      </div>
+                    </div>
+                  {/if}
+                  {#if row.caps.jailbreak}
+                    <div class="relative inline-flex group/tt">
+                      <Icon name="local_fire_department" size={12} class="leading-none cursor-help text-red-500/80" />
+                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+                        Jailbreak — Uncensored / unrestricted
+                      </div>
+                    </div>
+                  {/if}
+                  <!-- Ceilings for an imported model: the same pair the
+                       registry rows show, and the same editor. Without it a
+                       compatible node's context window could only be changed
+                       by deleting and re-adding the row. -->
+                  <span class="shrink-0 whitespace-nowrap font-code text-[10px] tabular-nums text-text-subtle">
+                    {#if row.caps.contextWindow}
+                      <span title="Context window — maximum input tokens the model accepts">{fmtModelTokens(row.caps.contextWindow)} ctx</span>
+                    {:else}
+                      <span class="text-text-subtle/70" title="No context window declared for this model">n/a ctx</span>
+                    {/if}
+                    <span class="px-0.5 text-text-subtle/50">·</span>
+                    {#if row.caps.maxOutput}
+                      <span title="Max output — maximum completion tokens">{fmtModelTokens(row.caps.maxOutput)} out</span>
+                    {:else}
+                      <span class="text-text-subtle/70" title="No output limit declared for this model">n/a out</span>
+                    {/if}
+                  </span>
+                  <button
+                    type="button"
+                    onclick={() => openModelLimits({ id: row.id }, row.caps)}
+                    class="shrink-0 cursor-pointer rounded-[5px] p-0.5 text-text-subtle transition-colors hover:bg-surface-2 hover:text-text-main"
+                    title={row.caps.limitsOverridden
+                      ? 'Edit limits — an operator override is active for this model'
+                      : 'Edit these limits'}
+                    aria-label="Edit context and output limits for {row.id}"
+                  >
+                    <Icon name={row.caps.limitsOverridden ? 'edit_notifications' : 'edit'} size={13} />
+                  </button>
+                  <div class="relative group/btn">
+                    <button
+                      type="button"
+                      onclick={() => copyCompatibleModel(row.id)}
+                      class="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary cursor-pointer"
+                    >
+                      <Icon name={copiedModelId === row.id ? 'check' : 'content_copy'} size={13} />
+                    </button>
+                    <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
+                      {copiedModelId === row.id ? 'Copied!' : 'Copy'}
+                    </span>
+                  </div>
+                  {#if providerConnections.length > 0}
+                    <button
+                      type="button"
+                      onclick={() => handleTestCompatibleModel(row.id)}
+                      disabled={isTestingRow}
+                      class="flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-text-muted transition-colors hover:border-border hover:text-text-main disabled:opacity-60"
+                      title={compatibleTestErrors[row.id] ||
+                        (tStatus === 'ok'
+                          ? `Last probe OK in ${formatProbeDuration(compatibleTestLatency[row.id])} — click to re-test`
+                          : 'Test this model through the gateway')}
+                      aria-label="Test {displayAlias()}/{row.id}"
+                    >
+                      {#if isTestingRow}
+                        <Icon name="progress_activity" size={11} class="animate-spin text-primary" />
+                        <span>Testing…</span>
+                      {:else if tStatus === 'ok'}
+                        <Icon name="check" size={11} class="text-green-500" />
+                        <span class="tabular-nums">{formatProbeDuration(compatibleTestLatency[row.id])}</span>
+                      {:else if tStatus === 'blocked'}
+                        <Icon name="schedule" size={11} class="text-amber-500" />
+                        <span>Blocked</span>
+                      {:else if tStatus === 'error'}
+                        <Icon name="error" size={11} class="text-red-500" />
+                        <span>Fail</span>
+                      {:else}
+                        <Icon name="science" size={11} />
+                        <span>Test</span>
+                      {/if}
+                    </button>
+                  {/if}
+                  <!-- Enable/disable this one row. A disabled row stops being
+                       published by /v1/models and disappears from the pickers,
+                       which is the difference between this and Delete: the row
+                       stays here, reversible, and the import that wrote it is
+                       left alone. -->
+                  <div class="relative group/btn">
+                    <button
+                      type="button"
+                      onclick={() => (row.disabled ? handleEnableModel(row.id) : handleDisableModel(row.id))}
+                      class="p-0.5 rounded text-text-muted transition-colors hover:text-primary cursor-pointer {row.disabled ? 'text-amber-500' : ''}"
+                      title={row.disabled ? 'Enable this model — it returns to /v1/models and the pickers' : 'Disable this model — it stops appearing in /v1/models and the pickers'}
+                    >
+                      <Icon name={row.disabled ? 'visibility_off' : 'visibility'} size={13} />
+                    </button>
+                    <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
+                      {row.disabled ? 'Disabled — enable' : 'Disable'}
+                    </span>
+                  </div>
+                </div>
+                {#if row.disabled}
+                  <div class="mt-2 flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1.5 rounded-md border border-amber-500/20">
+                    <Icon name="visibility_off" size={13} class="shrink-0 mt-0.5" />
+                    <span class="font-medium leading-relaxed">Disabled — hidden from <code class="font-mono">/v1/models</code> and every model picker. The row stays here so you can enable it again.</span>
+                  </div>
+                {/if}
+                {#if tError}
+                  <div class="mt-2 flex items-start gap-1.5 text-xs text-red-500 bg-red-500/10 px-2.5 py-1.5 rounded-md border border-red-500/20">
+                    <Icon name="error" size={13} class="shrink-0 mt-0.5" />
+                    <span class="break-words font-medium leading-relaxed">{tError}</span>
+                  </div>
+                {/if}
+              </div>
+              <button
+                type="button"
+                onclick={() => handleDeleteCompatibleModel(row)}
+                class="p-1 hover:bg-red-50 rounded text-red-500 cursor-pointer"
+                title="Remove model"
+              >
+                <Icon name="delete" size={13} />
+              </button>
+            </div>
+{/snippet}
+
+{#snippet modelCard(model: ModelItem)}
+        {@const level = resolveThinkingSuffix(model.id)}
+        {@const fullModelId = `${storageAlias}/${model.id}${level ? `(${level})` : ''}`}
+        {@const rowCaps = modelCaps[model.id] ?? model.caps}
+        {@const testStatus = modelTestStatuses[model.id]}
+        {@const isTestingThis = testStatus === 'testing'}
+        {@const isSessionActive = checkIsActiveSession(model.id)}
+        <div
+          class="group min-w-0 max-w-full rounded-lg border px-3 py-2 {testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50 transition-colors"
+        >
+          <div class="flex min-w-0 items-start gap-2 sm:items-center">
+            <input
+              type="checkbox"
+              checked={selectedModelIds.has(model.id)}
+              onchange={() => toggleModelSelected(model.id)}
+              class="mt-1 sm:mt-0 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
+              aria-label="Select {model.id}"
+            />
+            <Icon name="smart_toy" size={14} class="shrink-0 text-text-muted" />
+            <div class="flex min-w-0 flex-1 flex-col gap-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <code class="max-w-[72vw] truncate rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted sm:max-w-[360px]">
+                  {fullModelId}
+                </code>
+                {#if rowCaps?.free}
+                  <span class="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                    FREE
+                  </span>
+                {/if}
+                {#if isSessionActive}
+                  <span class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                    Active Session
+                  </span>
+                {/if}
+                <DeprecatedBadge provider={providerId} model={model.id} />
+              </div>
+              <span class="flex min-w-0 items-center text-[9px] gap-1 pl-1">
+                <span class="truncate text-[9px] italic text-text-muted/70">{model.name}</span>
+                <span class="inline-flex items-center gap-0.5">
+                  {#if rowCaps?.vision}
+                    <div class="relative inline-flex group/tt">
+                      <Icon name="visibility" size={12} class="leading-none cursor-help text-text-muted/70" />
+                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+                        Vision — Supports image input
+                      </div>
+                    </div>
+                  {/if}
+                  {#if rowCaps?.reasoning}
+                    <div class="relative inline-flex group/tt">
+                      <Icon name="neurology" size={12} class="leading-none cursor-help text-text-muted/70" />
+                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+                        Reasoning — Supports reasoning / thinking
+                      </div>
+                    </div>
+                  {/if}
+                  {#if rowCaps?.jailbreak}
+                    <div class="relative inline-flex group/tt">
+                      <Icon name="local_fire_department" size={12} class="leading-none cursor-help text-red-500/80" />
+                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+                        Jailbreak — Uncensored / unrestricted
+                      </div>
+                    </div>
+                  {/if}
+                </span>
+                <!-- Context window and output ceiling: the two numbers a model
+                     is chosen on, so they sit on the row instead of behind a
+                     click. `n/a` means this catalog declares no limit — the
+                     gateway still enforces whatever the upstream reports. -->
+                <span class="shrink-0 whitespace-nowrap font-code text-[10px] tabular-nums text-text-subtle">
+                  {#if rowCaps?.contextWindow}
+                    <span title="Context window — maximum input tokens the model accepts">{fmtModelTokens(rowCaps.contextWindow)} ctx</span>
+                  {:else}
+                    <span class="text-text-subtle/70" title="No context window declared for this model">n/a ctx</span>
+                  {/if}
+                  <span class="px-0.5 text-text-subtle/50">·</span>
+                  {#if rowCaps?.maxOutput}
+                    <span title="Max output — maximum completion tokens">{fmtModelTokens(rowCaps.maxOutput)} out</span>
+                  {:else}
+                    <span class="text-text-subtle/70" title="No output limit declared for this model">n/a out</span>
+                  {/if}
+                </span>
+                <button
+                  type="button"
+                  onclick={() => openModelLimits(model, rowCaps)}
+                  class="shrink-0 cursor-pointer rounded-[5px] p-0.5 text-text-subtle transition-colors hover:bg-surface-2 hover:text-text-main"
+                  title={rowCaps?.limitsOverridden
+                    ? 'Edit limits — an operator override is active for this model'
+                    : 'Edit these limits'}
+                  aria-label="Edit context and output limits for {model.id}"
+                >
+                  <Icon name={rowCaps?.limitsOverridden ? 'edit_notifications' : 'edit'} size={13} />
+                </button>
+              </span>
+            </div>
+              {#if modelTestErrors[model.id]}
+                <span class="text-[9px] {testStatus === 'blocked' ? 'text-amber-500 dark:text-amber-400' : 'text-red-500 dark:text-red-400'} font-medium pl-1 truncate max-w-[280px]" title={modelTestErrors[model.id]}>
+                  {modelTestErrors[model.id]}
+                </span>
+              {/if}
+
+            <!-- Test: the verdict stays on the row, and the same verdict is
+                 spoken as a toast — a list of dozens hides one red icon. -->
+            <button
+              type="button"
+              onclick={() => testModel(model.id)}
+              disabled={isTestingThis}
+              class="flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-text-muted transition-colors hover:border-border hover:text-text-main disabled:opacity-60"
+              title={modelTestErrors[model.id] ||
+                (testStatus === 'ok'
+                  ? `Last probe OK in ${formatProbeDuration(modelTestLatency[model.id])} — click to re-test`
+                  : 'Test this model through the gateway')}
+              aria-label="Test {fullModelId}"
+            >
+              {#if isTestingThis}
+                <Icon name="progress_activity" size={11} class="animate-spin text-primary" />
+                <span>Testing…</span>
+              {:else if testStatus === 'ok'}
+                <Icon name="check" size={11} class="text-green-500" />
+                <span class="tabular-nums">{formatProbeDuration(modelTestLatency[model.id])}</span>
+              {:else if testStatus === 'blocked'}
+                <Icon name="schedule" size={11} class="text-amber-500" />
+                <span>Blocked</span>
+              {:else if testStatus === 'error'}
+                <Icon name="error" size={11} class="text-red-500" />
+                <span>Fail</span>
+              {:else}
+                <Icon name="science" size={11} />
+                <span>Test</span>
+              {/if}
+            </button>
+            <!-- Copy button -->
+            <div class="relative shrink-0 group/btn">
+              <button
+                type="button"
+                onclick={() => copyModelId(model.id)}
+                class="rounded p-0.5 text-text-muted hover:bg-sidebar hover:text-primary cursor-pointer"
+              >
+                {#if copiedModelId === model.id}
+                  <Icon name="check" size={13} class="text-green-500" />
+                {:else}
+                  <Icon name="content_copy" size={13} />
+                {/if}
+              </button>
+              <span class="pointer-events-none absolute mt-1 top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
+                Copy
+              </span>
+            </div>
+
+            <!-- Disable button -->
+            <button
+              type="button"
+              onclick={() => handleDisableModel(model.id)}
+              class="ml-auto rounded p-0.5 text-text-muted opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
+              title="Disable this model"
+            >
+              <Icon name="close" size={13} />
+            </button>
+            {#if testStatus === 'error'}
+              <!-- Unusable model: delete it. Custom models are removed from the
+                   store; built-in registry models are static, so those are
+                   disabled instead (the closest equivalent). -->
+              <button
+                type="button"
+                onclick={() => handleDeleteModel(model.id)}
+                class="rounded p-0.5 text-red-500 opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
+                title={model.isCustom ? 'Delete unusable model' : 'Unusable — disable this registry model'}
+              >
+                <Icon name="delete" size={13} />
+              </button>
+            {/if}
+          </div>
+        </div>
+{/snippet}
+
   <!-- 0. Header: Back button + Provider Icon & Name -->
   <div class="min-w-0">
     <button
@@ -4378,7 +4722,33 @@
            Same bordered panel as the registered branch, so the two lists
            read as the same control surface rather than two inventions. -->
       <div class="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-2/40 p-2.5">
-        <ModelSearchBar bind:value={modelListFilter.query} onSearch={(q) => (modelListFilter = { ...modelListFilter, query: q })} />
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="min-w-0 flex-1">
+            <ModelSearchBar bind:value={modelListFilter.query} onSearch={(q) => (modelListFilter = { ...modelListFilter, query: q })} />
+          </div>
+          {#if familyGroups.length > 1}
+            <div class="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border-subtle bg-surface-2 p-0.5" role="tablist" aria-label="Model layout">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={modelView === 'grouped'}
+                onclick={() => (modelView = 'grouped')}
+                class="cursor-pointer rounded-full px-2.5 py-0.5 font-code text-[10px] font-bold uppercase tracking-[0.08em] transition-colors {modelView === 'grouped' ? 'bg-accent text-accent-fg' : 'text-text-muted hover:text-text-main'}"
+              >
+                Grouped
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={modelView === 'raw'}
+                onclick={() => (modelView = 'raw')}
+                class="cursor-pointer rounded-full px-2.5 py-0.5 font-code text-[10px] font-bold uppercase tracking-[0.08em] transition-colors {modelView === 'raw' ? 'bg-accent text-accent-fg' : 'text-text-muted hover:text-text-main'}"
+              >
+                Raw
+              </button>
+            </div>
+          {/if}
+        </div>
         <ModelFilterChips
           filter={modelListFilter}
           onChange={(f) => (modelListFilter = f)}
@@ -4401,165 +4771,29 @@
         <p class="text-xs text-text-muted">No models match the current search and filters.</p>
       {/if}
       {#if compatibleRows.length > 0}
-        <div class="flex flex-col gap-3">
-          {#each filteredRows as row (row.id)}
-            {@const tStatus = compatibleTestResults[row.id]}
-            {@const tError = compatibleTestErrors[row.id]}
-            {@const isTestingRow = compatibleTesting[row.id]}
-            <div class="flex items-start gap-3 p-3 rounded-lg border {tStatus === 'ok' ? 'border-green-500/40' : tStatus === 'blocked' ? 'border-amber-500/40' : tStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50">
-              <input
-                type="checkbox"
-                checked={selectedModelIds.has(row.id)}
-                onchange={() => toggleModelSelected(row.id)}
-                class="mt-1.5 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
-                aria-label="Select {row.id}"
-              />
-              <Icon name={tStatus === 'ok' ? 'check_circle' : tStatus === 'blocked' ? 'schedule' : tStatus === 'error' ? 'cancel' : 'smart_toy'} size={14} class="text-text-muted mt-0.5" style={tStatus === 'ok' ? 'color:#22c55e' : tStatus === 'blocked' ? 'color:#f59e0b' : tStatus === 'error' ? 'color:#ef4444' : undefined} />
-              <div class="flex-1 min-w-0">
-                <p class="text-sm font-medium truncate">{row.id}</p>
-                <div class="flex items-center gap-1 mt-1">
-                  <code class="text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded">{displayAlias()}/{row.id}</code>
-                  <!-- Capability icons, mirroring the registered grid's row:
-                       the same model id can be imported into a compatible
-                       node, and a row that shows nothing there reads as a
-                       model with no capabilities at all. -->
-                  {#if row.caps.vision}
-                    <div class="relative inline-flex group/tt">
-                      <Icon name="visibility" size={12} class="leading-none cursor-help text-text-muted/70" />
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Vision — Supports image input
-                      </div>
-                    </div>
-                  {/if}
-                  {#if row.caps.reasoning}
-                    <div class="relative inline-flex group/tt">
-                      <Icon name="neurology" size={12} class="leading-none cursor-help text-text-muted/70" />
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Reasoning — Supports reasoning / thinking
-                      </div>
-                    </div>
-                  {/if}
-                  {#if row.caps.jailbreak}
-                    <div class="relative inline-flex group/tt">
-                      <Icon name="local_fire_department" size={12} class="leading-none cursor-help text-red-500/80" />
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Jailbreak — Uncensored / unrestricted
-                      </div>
-                    </div>
-                  {/if}
-                  <!-- Ceilings for an imported model: the same pair the
-                       registry rows show, and the same editor. Without it a
-                       compatible node's context window could only be changed
-                       by deleting and re-adding the row. -->
-                  <span class="shrink-0 whitespace-nowrap font-code text-[10px] tabular-nums text-text-subtle">
-                    {#if row.caps.contextWindow}
-                      <span title="Context window — maximum input tokens the model accepts">{fmtModelTokens(row.caps.contextWindow)} ctx</span>
-                    {:else}
-                      <span class="text-text-subtle/70" title="No context window declared for this model">n/a ctx</span>
-                    {/if}
-                    <span class="px-0.5 text-text-subtle/50">·</span>
-                    {#if row.caps.maxOutput}
-                      <span title="Max output — maximum completion tokens">{fmtModelTokens(row.caps.maxOutput)} out</span>
-                    {:else}
-                      <span class="text-text-subtle/70" title="No output limit declared for this model">n/a out</span>
-                    {/if}
-                  </span>
-                  <button
-                    type="button"
-                    onclick={() => openModelLimits({ id: row.id }, row.caps)}
-                    class="shrink-0 cursor-pointer rounded-[5px] p-0.5 text-text-subtle transition-colors hover:bg-surface-2 hover:text-text-main"
-                    title={row.caps.limitsOverridden
-                      ? 'Edit limits — an operator override is active for this model'
-                      : 'Edit these limits'}
-                    aria-label="Edit context and output limits for {row.id}"
-                  >
-                    <Icon name={row.caps.limitsOverridden ? 'edit_notifications' : 'edit'} size={13} />
-                  </button>
-                  <div class="relative group/btn">
-                    <button
-                      type="button"
-                      onclick={() => copyCompatibleModel(row.id)}
-                      class="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary cursor-pointer"
-                    >
-                      <Icon name={copiedModelId === row.id ? 'check' : 'content_copy'} size={13} />
-                    </button>
-                    <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
-                      {copiedModelId === row.id ? 'Copied!' : 'Copy'}
-                    </span>
+          {#if modelView === 'grouped' && familyGroups.length > 1}
+            <div class="flex flex-col gap-4">
+              {#each familyGroups as group (group.family)}
+                <section class="min-w-0">
+                  <div class="mb-2 flex items-center gap-2">
+                    <h4 class="font-code text-[11px] font-bold uppercase tracking-[0.08em] text-text-muted">{group.family}</h4>
+                    <span class="rounded-full bg-surface-3 px-1.5 py-0.5 font-code text-[10px] font-bold text-text-muted">{group.items.length}</span>
                   </div>
-                  {#if providerConnections.length > 0}
-                    <button
-                      type="button"
-                      onclick={() => handleTestCompatibleModel(row.id)}
-                      disabled={isTestingRow}
-                      class="flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-text-muted transition-colors hover:border-border hover:text-text-main disabled:opacity-60"
-                      title={compatibleTestErrors[row.id] ||
-                        (tStatus === 'ok'
-                          ? `Last probe OK in ${formatProbeDuration(compatibleTestLatency[row.id])} — click to re-test`
-                          : 'Test this model through the gateway')}
-                      aria-label="Test {displayAlias()}/{row.id}"
-                    >
-                      {#if isTestingRow}
-                        <Icon name="progress_activity" size={11} class="animate-spin text-primary" />
-                        <span>Testing…</span>
-                      {:else if tStatus === 'ok'}
-                        <Icon name="check" size={11} class="text-green-500" />
-                        <span class="tabular-nums">{formatProbeDuration(compatibleTestLatency[row.id])}</span>
-                      {:else if tStatus === 'blocked'}
-                        <Icon name="schedule" size={11} class="text-amber-500" />
-                        <span>Blocked</span>
-                      {:else if tStatus === 'error'}
-                        <Icon name="error" size={11} class="text-red-500" />
-                        <span>Fail</span>
-                      {:else}
-                        <Icon name="science" size={11} />
-                        <span>Test</span>
-                      {/if}
-                    </button>
-                  {/if}
-                  <!-- Enable/disable this one row. A disabled row stops being
-                       published by /v1/models and disappears from the pickers,
-                       which is the difference between this and Delete: the row
-                       stays here, reversible, and the import that wrote it is
-                       left alone. -->
-                  <div class="relative group/btn">
-                    <button
-                      type="button"
-                      onclick={() => (row.disabled ? handleEnableModel(row.id) : handleDisableModel(row.id))}
-                      class="p-0.5 rounded text-text-muted transition-colors hover:text-primary cursor-pointer {row.disabled ? 'text-amber-500' : ''}"
-                      title={row.disabled ? 'Enable this model — it returns to /v1/models and the pickers' : 'Disable this model — it stops appearing in /v1/models and the pickers'}
-                    >
-                      <Icon name={row.disabled ? 'visibility_off' : 'visibility'} size={13} />
-                    </button>
-                    <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
-                      {row.disabled ? 'Disabled — enable' : 'Disable'}
-                    </span>
+                  <div class="flex flex-col gap-2">
+                    {#each group.items as row (row.id)}
+                      {@render compatibleRow(row)}
+                    {/each}
                   </div>
-                </div>
-                {#if row.disabled}
-                  <div class="mt-2 flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1.5 rounded-md border border-amber-500/20">
-                    <Icon name="visibility_off" size={13} class="shrink-0 mt-0.5" />
-                    <span class="font-medium leading-relaxed">Disabled — hidden from <code class="font-mono">/v1/models</code> and every model picker. The row stays here so you can enable it again.</span>
-                  </div>
-                {/if}
-                {#if tError}
-                  <div class="mt-2 flex items-start gap-1.5 text-xs text-red-500 bg-red-500/10 px-2.5 py-1.5 rounded-md border border-red-500/20">
-                    <Icon name="error" size={13} class="shrink-0 mt-0.5" />
-                    <span class="break-words font-medium leading-relaxed">{tError}</span>
-                  </div>
-                {/if}
-              </div>
-              <button
-                type="button"
-                onclick={() => handleDeleteCompatibleModel(row)}
-                class="p-1 hover:bg-red-50 rounded text-red-500 cursor-pointer"
-                title="Remove model"
-              >
-                <Icon name="delete" size={13} />
-              </button>
+                </section>
+              {/each}
             </div>
-          {/each}
-        </div>
+          {:else}
+            <div class="flex flex-col gap-3">
+              {#each filteredRows as row (row.id)}
+                {@render compatibleRow(row)}
+              {/each}
+            </div>
+          {/if}
       {/if}
     </div>
   </div>
@@ -4656,12 +4890,40 @@
         />
       </div>
     {/if}
+
+
     <!-- Toolbar: search / filter / batch selection over the grid below.
          One bordered panel instead of three loose blocks: the search field,
          the two chip rows and the batch bar are one control surface, and
          separating them made the grid look like it started twice. -->
     <div class="mb-3 flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-2/40 p-2.5">
-      <ModelSearchBar bind:value={modelListFilter.query} onSearch={(q) => (modelListFilter = { ...modelListFilter, query: q })} />
+            <div class="flex flex-wrap items-center gap-2">
+            <div class="min-w-0 flex-1">
+              <ModelSearchBar bind:value={modelListFilter.query} onSearch={(q) => (modelListFilter = { ...modelListFilter, query: q })} />
+            </div>
+            {#if familyGroups.length > 1}
+              <div class="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border-subtle bg-surface-2 p-0.5" role="tablist" aria-label="Model layout">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={modelView === 'grouped'}
+                  onclick={() => (modelView = 'grouped')}
+                  class="cursor-pointer rounded-full px-2.5 py-0.5 font-code text-[10px] font-bold uppercase tracking-[0.08em] transition-colors {modelView === 'grouped' ? 'bg-accent text-accent-fg' : 'text-text-muted hover:text-text-main'}"
+                >
+                  Grouped
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={modelView === 'raw'}
+                  onclick={() => (modelView = 'raw')}
+                  class="cursor-pointer rounded-full px-2.5 py-0.5 font-code text-[10px] font-bold uppercase tracking-[0.08em] transition-colors {modelView === 'raw' ? 'bg-accent text-accent-fg' : 'text-text-muted hover:text-text-main'}"
+                >
+                  Raw
+                </button>
+              </div>
+            {/if}
+      </div>
       <ModelFilterChips filter={modelListFilter} onChange={(f) => (modelListFilter = f)} {availableCaps} />
       <ModelBatchBar
         selection={currentSelection}
@@ -4681,180 +4943,29 @@
     {/if}
     <!-- Models flex-wrap list matching upstream -->
     <div class="flex flex-wrap gap-3">
-      {#each gridModels as model (model.id)}
-        {@const level = resolveThinkingSuffix(model.id)}
-        {@const fullModelId = `${storageAlias}/${model.id}${level ? `(${level})` : ''}`}
-        {@const rowCaps = modelCaps[model.id] ?? model.caps}
-        {@const testStatus = modelTestStatuses[model.id]}
-        {@const isTestingThis = testStatus === 'testing'}
-        {@const isSessionActive = checkIsActiveSession(model.id)}
-        <div
-          class="group min-w-0 max-w-full rounded-lg border px-3 py-2 {testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50 transition-colors"
-        >
-          <div class="flex min-w-0 items-start gap-2 sm:items-center">
-            <input
-              type="checkbox"
-              checked={selectedModelIds.has(model.id)}
-              onchange={() => toggleModelSelected(model.id)}
-              class="mt-1 sm:mt-0 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
-              aria-label="Select {model.id}"
-            />
-            <Icon name="smart_toy" size={14} class="shrink-0 text-text-muted" />
-            <div class="flex min-w-0 flex-1 flex-col gap-1">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <code class="max-w-[72vw] truncate rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted sm:max-w-[360px]">
-                  {fullModelId}
-                </code>
-                {#if rowCaps?.free}
-                  <span class="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                    FREE
-                  </span>
-                {/if}
-                {#if isSessionActive}
-                  <span class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                    Active Session
-                  </span>
-                {/if}
-                <DeprecatedBadge provider={providerId} model={model.id} />
+      {#if modelView === 'grouped' && familyGroups.length > 1}
+        <div class="flex flex-col gap-4">
+          {#each familyGroups as group (group.family)}
+            <section class="min-w-0">
+              <div class="mb-2 flex items-center gap-2">
+                <h4 class="font-code text-[11px] font-bold uppercase tracking-[0.08em] text-text-muted">{group.family}</h4>
+                <span class="rounded-full bg-surface-3 px-1.5 py-0.5 font-code text-[10px] font-bold text-text-muted">{group.items.length}</span>
               </div>
-              <span class="flex min-w-0 items-center text-[9px] gap-1 pl-1">
-                <span class="truncate text-[9px] italic text-text-muted/70">{model.name}</span>
-                <span class="inline-flex items-center gap-0.5">
-                  {#if rowCaps?.vision}
-                    <div class="relative inline-flex group/tt">
-                      <Icon name="visibility" size={12} class="leading-none cursor-help text-text-muted/70" />
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Vision — Supports image input
-                      </div>
-                    </div>
-                  {/if}
-                  {#if rowCaps?.reasoning}
-                    <div class="relative inline-flex group/tt">
-                      <Icon name="neurology" size={12} class="leading-none cursor-help text-text-muted/70" />
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Reasoning — Supports reasoning / thinking
-                      </div>
-                    </div>
-                  {/if}
-                  {#if rowCaps?.jailbreak}
-                    <div class="relative inline-flex group/tt">
-                      <Icon name="local_fire_department" size={12} class="leading-none cursor-help text-red-500/80" />
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Jailbreak — Uncensored / unrestricted
-                      </div>
-                    </div>
-                  {/if}
-                </span>
-                <!-- Context window and output ceiling: the two numbers a model
-                     is chosen on, so they sit on the row instead of behind a
-                     click. `n/a` means this catalog declares no limit — the
-                     gateway still enforces whatever the upstream reports. -->
-                <span class="shrink-0 whitespace-nowrap font-code text-[10px] tabular-nums text-text-subtle">
-                  {#if rowCaps?.contextWindow}
-                    <span title="Context window — maximum input tokens the model accepts">{fmtModelTokens(rowCaps.contextWindow)} ctx</span>
-                  {:else}
-                    <span class="text-text-subtle/70" title="No context window declared for this model">n/a ctx</span>
-                  {/if}
-                  <span class="px-0.5 text-text-subtle/50">·</span>
-                  {#if rowCaps?.maxOutput}
-                    <span title="Max output — maximum completion tokens">{fmtModelTokens(rowCaps.maxOutput)} out</span>
-                  {:else}
-                    <span class="text-text-subtle/70" title="No output limit declared for this model">n/a out</span>
-                  {/if}
-                </span>
-                <button
-                  type="button"
-                  onclick={() => openModelLimits(model, rowCaps)}
-                  class="shrink-0 cursor-pointer rounded-[5px] p-0.5 text-text-subtle transition-colors hover:bg-surface-2 hover:text-text-main"
-                  title={rowCaps?.limitsOverridden
-                    ? 'Edit limits — an operator override is active for this model'
-                    : 'Edit these limits'}
-                  aria-label="Edit context and output limits for {model.id}"
-                >
-                  <Icon name={rowCaps?.limitsOverridden ? 'edit_notifications' : 'edit'} size={13} />
-                </button>
-              </span>
-            </div>
-              {#if modelTestErrors[model.id]}
-                <span class="text-[9px] {testStatus === 'blocked' ? 'text-amber-500 dark:text-amber-400' : 'text-red-500 dark:text-red-400'} font-medium pl-1 truncate max-w-[280px]" title={modelTestErrors[model.id]}>
-                  {modelTestErrors[model.id]}
-                </span>
-              {/if}
-
-            <!-- Test: the verdict stays on the row, and the same verdict is
-                 spoken as a toast — a list of dozens hides one red icon. -->
-            <button
-              type="button"
-              onclick={() => testModel(model.id)}
-              disabled={isTestingThis}
-              class="flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-text-muted transition-colors hover:border-border hover:text-text-main disabled:opacity-60"
-              title={modelTestErrors[model.id] ||
-                (testStatus === 'ok'
-                  ? `Last probe OK in ${formatProbeDuration(modelTestLatency[model.id])} — click to re-test`
-                  : 'Test this model through the gateway')}
-              aria-label="Test {fullModelId}"
-            >
-              {#if isTestingThis}
-                <Icon name="progress_activity" size={11} class="animate-spin text-primary" />
-                <span>Testing…</span>
-              {:else if testStatus === 'ok'}
-                <Icon name="check" size={11} class="text-green-500" />
-                <span class="tabular-nums">{formatProbeDuration(modelTestLatency[model.id])}</span>
-              {:else if testStatus === 'blocked'}
-                <Icon name="schedule" size={11} class="text-amber-500" />
-                <span>Blocked</span>
-              {:else if testStatus === 'error'}
-                <Icon name="error" size={11} class="text-red-500" />
-                <span>Fail</span>
-              {:else}
-                <Icon name="science" size={11} />
-                <span>Test</span>
-              {/if}
-            </button>
-            <!-- Copy button -->
-            <div class="relative shrink-0 group/btn">
-              <button
-                type="button"
-                onclick={() => copyModelId(model.id)}
-                class="rounded p-0.5 text-text-muted hover:bg-sidebar hover:text-primary cursor-pointer"
-              >
-                {#if copiedModelId === model.id}
-                  <Icon name="check" size={13} class="text-green-500" />
-                {:else}
-                  <Icon name="content_copy" size={13} />
-                {/if}
-              </button>
-              <span class="pointer-events-none absolute mt-1 top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
-                Copy
-              </span>
-            </div>
-
-            <!-- Disable button -->
-            <button
-              type="button"
-              onclick={() => handleDisableModel(model.id)}
-              class="ml-auto rounded p-0.5 text-text-muted opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-              title="Disable this model"
-            >
-              <Icon name="close" size={13} />
-            </button>
-            {#if testStatus === 'error'}
-              <!-- Unusable model: delete it. Custom models are removed from the
-                   store; built-in registry models are static, so those are
-                   disabled instead (the closest equivalent). -->
-              <button
-                type="button"
-                onclick={() => handleDeleteModel(model.id)}
-                class="rounded p-0.5 text-red-500 opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-                title={model.isCustom ? 'Delete unusable model' : 'Unusable — disable this registry model'}
-              >
-                <Icon name="delete" size={13} />
-              </button>
-            {/if}
-          </div>
+              <div class="flex flex-wrap gap-3">
+                {#each group.items as model (model.id)}
+                  {@render modelCard(model)}
+                {/each}
+              </div>
+            </section>
+          {/each}
         </div>
-      {/each}
+      {:else}
+        <div class="flex flex-wrap gap-3">
+          {#each gridModels as model (model.id)}
+            {@render modelCard(model)}
+          {/each}
+        </div>
+      {/if}
 
       <!-- Add Model button inside the same flex-wrap -->
       <button
