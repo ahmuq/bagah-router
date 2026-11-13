@@ -149,19 +149,22 @@ func ParseClaudeUsage(body []byte) *OpenAIUsage {
 		return nil
 	}
 	var u struct {
-		InputTokens              int `json:"input_tokens"`
-		OutputTokens             int `json:"output_tokens"`
-		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+		InputTokens              int                  `json:"input_tokens"`
+		OutputTokens             int                  `json:"output_tokens"`
+		CacheCreationInputTokens int                  `json:"cache_creation_input_tokens"`
+		CacheCreation            *claudeCacheCreation `json:"cache_creation"`
 	}
 	if err := json.Unmarshal(raw.Usage, &u); err != nil {
 		return nil
 	}
-	return NormalizeClaudeUsage(&OpenAIUsage{
+	usage := NormalizeClaudeUsage(&OpenAIUsage{
 		PromptTokens:             u.InputTokens,
 		CompletionTokens:         u.OutputTokens,
 		CachedTokens:             CachedTokensFromJSON(raw.Usage),
 		CacheCreationInputTokens: u.CacheCreationInputTokens,
 	})
+	u.CacheCreation.apply(usage)
+	return usage
 }
 
 // ParseResponseUsage extracts usage from an OpenAI or Claude response body.
@@ -182,6 +185,53 @@ func ParseResponseUsage(body []byte) *OpenAIUsage {
 	usage.CachedTokens = CachedTokensFromJSON(raw.Usage)
 	usage.PromptCacheIncluded = true
 	return &usage
+}
+
+// AccumulateClaudeStreamUsage parses usage from Claude SSE chunks (message_start, message_delta).
+// It returns a NEW OpenAIUsage on a recognised event (a copy of curr with the
+// event's fields applied), and curr unchanged otherwise. The new pointer is what
+// lets callers tell "this chunk changed the usage" apart from a no-op by identity.
+func AccumulateClaudeStreamUsage(curr *OpenAIUsage, chunk []byte) *OpenAIUsage {
+	var raw struct {
+		Type    string `json:"type"`
+		Message *struct {
+			Usage *struct {
+				InputTokens              int                  `json:"input_tokens"`
+				CacheCreationInputTokens int                  `json:"cache_creation_input_tokens"`
+				CacheReadInputTokens     int                  `json:"cache_read_input_tokens"`
+				CacheCreation            *claudeCacheCreation `json:"cache_creation"`
+			} `json:"usage"`
+		} `json:"message"`
+		Usage *struct {
+			OutputTokens int `json:"output_tokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(chunk, &raw) != nil {
+		return curr
+	}
+	if raw.Type != "message_start" && raw.Type != "message_delta" {
+		return curr
+	}
+	next := OpenAIUsage{PromptCacheIncluded: true}
+	if curr != nil {
+		next = *curr
+		next.PromptCacheIncluded = true
+	}
+	switch raw.Type {
+	case "message_start":
+		if raw.Message != nil && raw.Message.Usage != nil {
+			u := raw.Message.Usage
+			next.CachedTokens = u.CacheReadInputTokens
+			next.CacheCreationInputTokens = u.CacheCreationInputTokens
+			next.PromptTokens = u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+			u.CacheCreation.apply(&next)
+		}
+	case "message_delta":
+		if raw.Usage != nil {
+			next.CompletionTokens = raw.Usage.OutputTokens
+		}
+	}
+	return &next
 }
 
 // ParseOllamaUsage extracts usage from an Ollama native response body, whose

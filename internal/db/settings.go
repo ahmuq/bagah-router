@@ -113,13 +113,19 @@ type SettingsData struct {
 	// in, so "a URL exists" cannot stand in for "the operator turned this on".
 	// Off by default: an unconfigured proxy must not be a slow path on every
 	// request.
-	HeadroomEnabled            bool                            `json:"headroomEnabled"`
-	HeadroomCodeAware          bool                            `json:"headroomCodeAware"`
-	HeadroomKompress           bool                            `json:"headroomKompress"`
-	HeadroomTimeoutMs          int                             `json:"headroomTimeoutMs"`
-	SemanticCacheEnabled       bool                            `json:"semanticCacheEnabled"`
-	SemanticCacheTTL           int                             `json:"semanticCacheTTL,omitempty"`
-	SemanticCacheMaxEntries    int                             `json:"semanticCacheMaxEntries,omitempty"`
+	HeadroomEnabled         bool `json:"headroomEnabled"`
+	HeadroomCodeAware       bool `json:"headroomCodeAware"`
+	HeadroomKompress        bool `json:"headroomKompress"`
+	HeadroomTimeoutMs       int  `json:"headroomTimeoutMs"`
+	SemanticCacheEnabled    bool `json:"semanticCacheEnabled"`
+	SemanticCacheTTL        int  `json:"semanticCacheTTL,omitempty"`
+	SemanticCacheMaxEntries int  `json:"semanticCacheMaxEntries,omitempty"`
+	// ClaudeCacheTTL picks the prompt-cache window for the head anchors 9router
+	// writes onto Claude requests: "5m" (default) or "1h". The two are billed
+	// differently — a cache write costs 1.25x at 5m and 2x at 1h — and which is
+	// cheaper depends on how long the operator's sessions pause between turns.
+	// Empty means "5m", so a row that never set it keeps the default.
+	ClaudeCacheTTL             string                          `json:"claudeCacheTtl,omitempty"`
 	AutoUpdate                 bool                            `json:"autoUpdate"`
 	FallbackStrategy           string                          `json:"fallbackStrategy,omitempty"`
 	StickyRoundRobinLimit      int                             `json:"stickyRoundRobinLimit,omitempty"`
@@ -360,6 +366,11 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 	}
 	if v, ok := raw["semanticCacheMaxEntries"].(float64); ok && v > 0 {
 		s.SemanticCacheMaxEntries = int(v)
+	}
+	// Only the two known windows are accepted: an unknown value would leave the
+	// head anchors on the default 5m while the dashboard showed something else.
+	if v := handlerutil.GetString(raw, "claudeCacheTtl"); v == "5m" || v == "1h" {
+		s.ClaudeCacheTTL = v
 	}
 	if v, ok := raw["autoUpdate"].(bool); ok {
 		s.AutoUpdate = v

@@ -7,6 +7,7 @@
   // bulk turn off empty / on available, quota hide/show via settings,
   // and per-connection refresh/toggle/delete actions.
   import { onMount } from 'svelte'
+  import ClaudeCacheTtl from './quota/ClaudeCacheTtl.svelte'
   import {
     api,
     type CodexResetCredit,
@@ -1166,6 +1167,11 @@
       <p class="mx-auto mt-2 max-w-md text-sm text-text-muted">{emptyState.description}</p>
     </div>
   {:else}
+    {#if sortedConnections.some((conn) => conn.provider === 'claude')}
+      <div class="mb-3">
+        <ClaudeCacheTtl />
+      </div>
+    {/if}
     <!-- Provider cards: 2 columns, compact -->
     <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
       {#each sortedConnections as conn (conn.id)}

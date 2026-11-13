@@ -1,6 +1,7 @@
 package db
 
 import (
+	json "encoding/json/v2"
 	"testing"
 )
 
@@ -352,5 +353,37 @@ func TestSetComboStrategy_FallbackCombosRoundTrip(t *testing.T) {
 	parsed := s.ComboStrategies["parsed-combo"].FallbackCombos
 	if len(parsed) != 1 || parsed[0] != "real" {
 		t.Errorf("FallbackCombos = %v, want [real]", parsed)
+	}
+}
+
+// TestGetSettings_ClaudeCacheTTL pins the operator knob: only the two known
+// windows survive a read, and a row that never set it reads as the default 5m.
+func TestGetSettings_ClaudeCacheTTL(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+	for _, tc := range []struct{ raw, want string }{
+		{``, ""},
+		{`{"claudeCacheTtl":"1h"}`, "1h"},
+		{`{"claudeCacheTtl":"5m"}`, "5m"},
+		{`{"claudeCacheTtl":"bogus"}`, ""},
+		{`{"claudeCacheTtl":42}`, ""},
+	} {
+		if tc.raw != "" {
+			var blob map[string]any
+			if err := json.Unmarshal([]byte(tc.raw), &blob); err != nil {
+				t.Fatalf("decode %s: %v", tc.raw, err)
+			}
+			if err := repo.UpdateSettingsRaw(blob); err != nil {
+				t.Fatalf("UpdateSettingsRaw %s: %v", tc.raw, err)
+			}
+		}
+		s, err := repo.GetSettings()
+		if err != nil {
+			t.Fatalf("GetSettings: %v", err)
+		}
+		if s.ClaudeCacheTTL != tc.want {
+			t.Errorf("%s: ClaudeCacheTTL = %q, want %q", tc.raw, s.ClaudeCacheTTL, tc.want)
+		}
 	}
 }
