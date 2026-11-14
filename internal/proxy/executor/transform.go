@@ -267,8 +267,7 @@ func buildResponsesBody(body []byte) ([]byte, string, error) {
 				}
 			}
 
-			applyCodexModelShape(m, cleanModel)
-			out, err := json.Marshal(m)
+			out, err := marshalStable(m)
 			return out, cleanModel, err
 		}
 	}
@@ -285,6 +284,8 @@ func buildResponsesBody(body []byte) ([]byte, string, error) {
 		ReasoningEffort     string         `json:"reasoning_effort,omitempty"`
 		Reasoning           any            `json:"reasoning,omitempty"`
 		Tools               jsontext.Value `json:"tools,omitempty"`
+		ToolChoice          jsontext.Value `json:"tool_choice,omitempty"`
+		ParallelToolCalls   *bool          `json:"parallel_tool_calls,omitempty"`
 		ResponseFormat      jsontext.Value `json:"response_format,omitempty"`
 		// ServiceTier is carried through unchanged. Upstream does the same in
 		// open-sse/translator/request/openai-responses.js, and the Chat
@@ -537,8 +538,13 @@ func buildResponsesBody(body []byte) ([]byte, string, error) {
 		respReq["service_tier"] = oreq.ServiceTier
 	}
 
-	applyCodexModelShape(respReq, cleanModel)
-	reqBody, err := json.Marshal(respReq)
+	// A parallel tool call is a client request, not a provider preference: the
+	// Responses backend needs the flag forwarded verbatim, and dropping it made
+	// every turn serialise its tool calls.
+	if oreq.ParallelToolCalls != nil {
+		respReq["parallel_tool_calls"] = *oreq.ParallelToolCalls
+	}
+	reqBody, err := marshalStable(respReq)
 	return reqBody, cleanModel, err
 }
 

@@ -77,6 +77,17 @@ func ForwardCodex(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return fmt.Errorf("transform body: %w", err)
 	}
+	// The Lite shape and the header that announces it are decided together:
+	// the shaping function is the one place that knows whether hosted search
+	// took precedence, and a header that disagrees with the body makes the
+	// backend parse it as the other shape.
+	responsesLite := false
+	if req.Provider != "perplexity-agent" {
+		transformedBody, responsesLite, err = shapeCodexResponsesBody(transformedBody, codexLiteRequested(req.Ctx))
+		if err != nil {
+			return fmt.Errorf("shape Codex body: %w", err)
+		}
+	}
 	// The ChatGPT Codex backend rejects a max_output_tokens it did not ask
 	// for; every chat-completions client sends one, so drop it here (#48).
 	transformedBody = stripCodexUnsupportedTokenParams(transformedBody)
@@ -88,7 +99,7 @@ func ForwardCodex(w http.ResponseWriter, req *Request) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	resp, err := proxy.ForwardCodex(ctx, req.Client, cfg, req.APIKey, transformedBody, req.IsStream, req.ConnData, codexResponsesLiteBody(transformedBody))
+	resp, err := proxy.ForwardCodex(ctx, req.Client, cfg, req.APIKey, transformedBody, req.IsStream, req.ConnData, responsesLite)
 	if err != nil {
 		return fmt.Errorf("ForwardCodex: %w", err)
 	}
