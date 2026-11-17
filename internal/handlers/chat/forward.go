@@ -197,8 +197,14 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 			if flusher != nil {
 				flusher.Flush()
 			}
-			if usage := translator.ParseResponseUsage(payload); usage != nil {
-				translator.SetUsage(ctx, usage)
+			// Only a chunk carrying the JSON `"usage"` key can yield usage:
+			// every parser below unmarshals a struct with a `json:"usage"`
+			// field. The guard skips a full unmarshal per content chunk — the
+			// vast majority of a stream — for one substring search.
+			if bytes.Contains(payload, []byte(`"usage"`)) {
+				if usage := translator.ParseResponseUsage(payload); usage != nil {
+					translator.SetUsage(ctx, usage)
+				}
 			}
 		})
 		if err != nil {

@@ -126,6 +126,7 @@ func DowngradeJsonSchemaToJSONObject(body []byte) []byte {
 	}
 	return body
 }
+
 // normalizeGroqGPTOSSRequest patches a Groq gpt-oss request so strict JSON
 // validation survives the model's Harmony reasoning channel. Groq answers
 // 400 json_validate_failed ("Failed to validate JSON") when a structured
@@ -172,7 +173,6 @@ func isGroqGPTOSSModel(model string) bool {
 	lower := strings.ToLower(strings.TrimSpace(model))
 	return strings.Contains(lower, "gpt-oss")
 }
-
 
 // ForwardOpenAI sends an OpenAI-format request and writes the response.
 func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
@@ -455,6 +455,13 @@ func captureUsageFromSSEChunk(ctx context.Context, chunk []byte) {
 		trimmed = trimmed[:maxUsageFrame]
 	}
 	if !bytes.Contains(trimmed, []byte("data:")) {
+		return
+	}
+	// Every parser the scan feeds requires the JSON `"usage"` key, so a chunk
+	// without the substring cannot yield usage. The check is what keeps this
+	// cheap: without it, each read pays a fresh ScanStream — a new 64KB
+	// scanner buffer per call — on content chunks that never carry usage.
+	if !bytes.Contains(trimmed, []byte(`"usage"`)) {
 		return
 	}
 	_ = proxy.ScanStream(bytes.NewReader(trimmed), func(payload []byte) {
