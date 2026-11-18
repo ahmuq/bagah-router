@@ -56,6 +56,14 @@ func CodexUpstreamModelID(model string) string {
 	return base + suffix
 }
 
+// StripThinkingSuffix removes a trailing "(level)" override from a model id.
+// The suffix is a 9router request modifier, so any table keyed by the wire id —
+// the capability tables, the pricing rows — must be looked up with it gone.
+func StripThinkingSuffix(model string) string {
+	base, _ := splitThinkingSuffix(model)
+	return base
+}
+
 // splitThinkingSuffix separates the trailing "(level)" thinking override from a
 // model id. It is a 9router request modifier, never part of the wire id.
 func splitThinkingSuffix(model string) (base, suffix string) {

@@ -1036,6 +1036,10 @@ func (h *ChatHandler) comboSeatCapabilities(seat string, connMap ...map[string]*
 		modelID = seat[slash+1:]
 		providerID = providers.ResolveAlias(prefix)
 	}
+	// Strip a trailing thinking suffix like "(max)" before the capability
+	// lookup: the tables are keyed by the bare model id, and a suffixed seat
+	// would resolve to the floor capability instead of the model's own block.
+	modelID = providers.StripThinkingSuffix(modelID)
 	return providers.GetCapabilitiesDetailForModel(providerID, modelID)
 }
 
