@@ -74,6 +74,10 @@ var patternThinking = []thinkingPattern{
 	// Gemini 4 (Argon) rejects "minimal" with 400 — LOW is the floor, and
 	// thinking cannot be disabled. Upstream carries the same override
 	// (thinkingLevels.js:44).
+	// Gemini Omni accepts one level only, and must stay above the numbered
+	// patterns: an omni id with a series number would otherwise advertise a
+	// "medium" the model rejects.
+	{Pattern: "*gemini*omni*", Levels: []string{"high"}},
 	{Pattern: "*gemini*argon*", Levels: []string{"low", "medium", "high"}},
 	{Pattern: "*gemini-4*", Levels: []string{"low", "medium", "high"}},
 	// Gemini 3.8 tiered ids carry the tier in the model id
