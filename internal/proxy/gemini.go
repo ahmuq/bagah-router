@@ -75,7 +75,7 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 		// Wrap for antigravity if needed
 		sendBody = geminiBody
 		if projectID != "" {
-			wrapped, err := translator.WrapForAntigravity(geminiBody, projectID, modelName)
+			wrapped, err := translator.WrapForAntigravity(geminiBody, projectID, modelName, handlerutil.GetSessionID(ctx))
 			if err != nil {
 				return nil, fmt.Errorf("wrap for antigravity: %w", err)
 			}

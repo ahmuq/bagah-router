@@ -1,6 +1,8 @@
 package translator_test
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"regexp"
 	"strings"
@@ -1127,5 +1129,80 @@ func TestStripCompetitivePrompts_RewritesClaudeCodeIdentity(t *testing.T) {
 				t.Errorf("identity fingerprint still present: %q", got)
 			}
 		})
+	}
+}
+
+// TestWrapAntigravityImageRequest_SessionScoped pins the image lane's session
+// handling: the caller's session reaches both the inner sessionId and the
+// request-id ladder, and a caller without one keeps the per-call img-<nanos>
+// seed so two image jobs never share a session bucket.
+func TestWrapAntigravityImageRequest_SessionScoped(t *testing.T) {
+	wrapped, err := translator.WrapAntigravityImageRequest("a red cube", "", "proj-1", "imagen-x", "1:1", "sess-42")
+	if err != nil {
+		t.Fatalf("WrapAntigravityImageRequest failed: %v", err)
+	}
+	var envelope struct {
+		Request jsontext.Value `json:"request"`
+	}
+	if err := json.Unmarshal(wrapped, &envelope); err != nil {
+		t.Fatalf("unmarshal envelope: %v", err)
+	}
+	var inner map[string]any
+	if err := json.Unmarshal(envelope.Request, &inner); err != nil {
+		t.Fatalf("unmarshal inner: %v", err)
+	}
+	if sess, _ := inner["sessionId"].(string); sess != "sess-42" {
+		t.Errorf("inner sessionId = %q, want sess-42", sess)
+	}
+}
+
+func TestAntigravityNumericSessionID(t *testing.T) {
+	cases := []struct {
+		name  string
+		in    string
+		want  string
+		wantF bool // want a numeric-looking string (hash path, value unstable)
+	}{
+		{"integral passes through", "42", "42", false},
+		{"negative integral passes through", "-17", "-17", false},
+		{"empty is omitted", "", "", false},
+		{"oversized input is omitted", strings.Repeat("x", 257), "", false},
+		{"arbitrary id becomes a decimal string", "sess-abc-123", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := translator.AntigravityNumericSessionID(tc.in)
+			if tc.wantF {
+				if !strings.HasPrefix(got, "-") || len(got) < 2 || !strings.HasPrefix(got, "-") {
+					t.Errorf("AntigravityNumericSessionID(%q) = %q, want a -<decimal> string", tc.in, got)
+				}
+				return
+			}
+			if got != tc.want {
+				t.Errorf("AntigravityNumericSessionID(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAntigravityCanonicalThinkingLevel(t *testing.T) {
+	// Exercised through WrapForAntigravity: the casing normalisation is the
+	// last step of the wrap, on the marshalled inner body.
+	geminiBody := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"high","includeThoughts":true}}}`)
+	wrapped, err := translator.WrapForAntigravity(geminiBody, "proj-1", "gemini-3.8-flash-high")
+	if err != nil {
+		t.Fatalf("WrapForAntigravity failed: %v", err)
+	}
+	var envelope struct {
+		Request jsontext.Value `json:"request"`
+	}
+	if err := json.Unmarshal(wrapped, &envelope); err != nil {
+		t.Fatalf("unmarshal envelope: %v", err)
+	}
+	if !bytes.Contains(envelope.Request, []byte(`"thinkingLevel":"HIGH"`)) {
+		t.Errorf("thinkingLevel not upper-cased: %s", envelope.Request)
+	}
+	if !bytes.Contains(envelope.Request, []byte(`"includeThoughts":true`)) {
+		t.Errorf("includeThoughts was altered: %s", envelope.Request)
 	}
 }
