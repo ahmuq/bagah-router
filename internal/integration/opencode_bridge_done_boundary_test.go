@@ -12,8 +12,6 @@ import (
 	"testing"
 
 	json "encoding/json/v2"
-
-	"9router/proxy/internal/proxy/executor"
 )
 
 // Regression for the free-tier-model-watch cron failures of 2026-11-19:
@@ -28,9 +26,6 @@ import (
 // the OpenAI SDK does: data lines of one event join with \n, each event must
 // be either [DONE] or a single valid JSON document.
 func TestOpenCodeBridgeDoneBoundary_StrictClientParsesStream(t *testing.T) {
-	executor.ResetOpenCodeRetryCooldownForTesting()
-	t.Cleanup(executor.ResetOpenCodeRetryCooldownForTesting)
-
 	// The upstream frames mirror the live capture: the execute call, the
 	// terminal tool_calls chunk, then `data: [DONE]` with NO blank line in
 	// between — the exact shape the real gate emits on hy4-flash-free.
