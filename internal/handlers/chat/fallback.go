@@ -421,6 +421,24 @@ func opencodeClosureError(provider, model string, err error) error {
 }
 
 // tryForwardWithConnection attempts a single upstream request using the given connection data.
+// stripContentTypesJSON applies translator.StripContentTypes to raw bytes and
+// reports the body unchanged when nothing was stripped, so a request the model
+// accepts pays no re-serialisation.
+func stripContentTypesJSON(body []byte, strip []string) []byte {
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
+		return body
+	}
+	if !translator.StripContentTypes(obj, strip) {
+		return body
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
 // stripToolsForNonToolModel drops tool definitions and converts tool turns to
 // prose. A tool-capable client can land on a model that cannot emit tool_calls
 // (a combo fallback, for example); sending the raw tool history there answers
@@ -808,6 +826,12 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 		if filtered, filterErr := translator.FilterToOpenAIFormatJSON(pipedBody, opts); filterErr == nil {
 			pipedBody = filtered
+		}
+		// A model that cannot accept a content type gets those parts removed
+		// before it is forwarded, rather than sending an image to a lane that
+		// answers 400 on it.
+		if strip := providers.ModelStrip(provider, model); len(strip) > 0 {
+			pipedBody = stripContentTypesJSON(pipedBody, strip)
 		}
 		// Cloudflare's OpenAI-compatible endpoint rejects tool-call rounds for a
 		// model it does not declare tool-capable. The gateway's default is

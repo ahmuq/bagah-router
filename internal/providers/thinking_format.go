@@ -1,5 +1,7 @@
 package providers
 
+import "strings"
+
 // ThinkingFormatFor reports the wire dialect a provider expects for reasoning
 // fields ("" = the model's own capability decides). It mirrors the upstream
 // registry's transport.thinkingFormat and is consumed by the thinking package
@@ -34,4 +36,29 @@ func StrictReasoningRemoving(provider string) bool {
 		return true
 	}
 	return false
+}
+
+// modelStripLists ports the `strip:[…]` declarations in the provider registry —
+// the only two that exist. A model that cannot accept a content type gets those
+// parts removed before translation instead of forwarded to a 400.
+var modelStripLists = map[string]map[string][]string{
+	"kiro": {
+		"deepseek-3.2":     {"image", "audio"},
+		"qwen3-coder-next": {"image", "audio"},
+	},
+}
+
+// ModelStrip returns the content types to strip from messages for a model, or
+// nil when the model accepts everything. A vendor prefix ("zai-org/…") is cut
+// before lookup; the caller passes the alias-resolved provider.
+func ModelStrip(provider, model string) []string {
+	lists, ok := modelStripLists[provider]
+	if !ok {
+		return nil
+	}
+	bare := model
+	if i := strings.LastIndexByte(model, '/'); i >= 0 {
+		bare = model[i+1:]
+	}
+	return lists[bare]
 }
