@@ -801,7 +801,11 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// tool declares input_schema where OpenAI declares parameters — because a
 	// Messages client can reach here with both flags unset.
 	if !claudeNative && !upstreamClaude && !bytes.Contains(pipedBody, []byte(`"input_schema"`)) {
-		opts := translator.FilterOptions{FlattenContent: provider == "cloudflare-ai"}
+		opts := translator.FilterOptions{
+			PreserveCacheControl:    providers.PreservesCacheControl(provider),
+			StrictReasoningRemoving: providers.StrictReasoningRemoving(provider),
+			FlattenContent:          provider == "cloudflare-ai",
+		}
 		if filtered, filterErr := translator.FilterToOpenAIFormatJSON(pipedBody, opts); filterErr == nil {
 			pipedBody = filtered
 		}

@@ -27,6 +27,10 @@ type ProviderConfig struct {
 	SearchURL     string            // /v1/search endpoint. Empty means the provider has no search lane.
 	SearchMethod  string            // HTTP method for search: GET or POST (default POST)
 	UsageURL      string            // override /usage endpoint (quota tracker)
+	// PreserveCacheControl marks a provider that implements cache_control on
+	// content blocks. The OpenAI format filter strips those markers everywhere
+	// else, because a provider that does not implement them rejects the field.
+	PreserveCacheControl bool
 	// ThinkingFormat is the wire dialect this provider expects for reasoning
 	// fields, declared once per provider rather than once per model: an
 	// OpenAI-compatible gateway usually has no per-model capability row, and
@@ -656,11 +660,13 @@ var KnownProviders = map[string]ProviderConfig{
 		},
 	},
 	"alicode": {
-		BaseURL:    "https://coding.dashscope.aliyuncs.com/v1/chat/completions",
-		AuthHeader: "Authorization",
-		AuthScheme: "bearer",
+		PreserveCacheControl: true,
+		BaseURL:              "https://coding.dashscope.aliyuncs.com/v1/chat/completions",
+		AuthHeader:           "Authorization",
+		AuthScheme:           "bearer",
 	},
 	"alicode-intl": {
+		PreserveCacheControl: true,
 		// Coding Plan keys live on the coding-intl host; dashscope-intl is the
 		// Model Studio (alims-intl) host and rejects them
 		// (upstream registry/alicode-intl.js:17).
@@ -743,6 +749,7 @@ var KnownProviders = map[string]ProviderConfig{
 		Hidden:         true,
 	},
 	"alitp-intl": {
+		PreserveCacheControl: true,
 		// Token Plan is served from the .maas host under the compatible-mode
 		// path, not the bare /v1 path (upstream registry/alitp-intl.js:23).
 		BaseURL:    "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
@@ -1251,9 +1258,10 @@ var KnownProviders = map[string]ProviderConfig{
 		SearchMethod: "GET",
 	},
 	"alims-intl": {
-		BaseURL:    "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
-		AuthHeader: "Authorization",
-		AuthScheme: "bearer",
+		PreserveCacheControl: true,
+		BaseURL:              "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+		AuthHeader:           "Authorization",
+		AuthScheme:           "bearer",
 	},
 	"api-airforce": {
 		BaseURL:    "https://api.airforce/v1/chat/completions",
