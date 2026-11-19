@@ -4803,6 +4803,13 @@
         <p class="text-xs text-text-muted">No models match the current search and filters.</p>
       {/if}
       {#if compatibleRows.length > 0}
+          {#if modelView === 'grouped' && familyGroups.length > 1}
+            <div class="flex flex-col gap-4">
+              {#each familyGroups as group (group.family)}
+                <section class="min-w-0">
+                  <div class="mb-2 flex items-center gap-2">
+                    <h4 class="font-code text-[11px] font-bold uppercase tracking-[0.08em] text-text-muted">{group.family}</h4>
+                    <span class="rounded-full bg-surface-3 px-1.5 py-0.5 font-code text-[10px] font-bold text-text-muted">{group.items.length}</span>
                   </div>
                   <div class="flex flex-col gap-2">
                     {#each group.items as row (row.id)}
