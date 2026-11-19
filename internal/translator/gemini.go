@@ -13,8 +13,8 @@ import (
 
 // GeminiStreamState holds translation state for Gemini stream chunks.
 type GeminiStreamState struct {
-	MessageStartSent     bool
-	MessageId            string
+	MessageStartSent bool
+	MessageId        string
 	// SessionID is the conversation this stream belongs to, taken from the
 	// client's session header. A thought signature is only valid for the call
 	// it was issued for, so the store is namespaced by the conversation that
@@ -639,7 +639,7 @@ func (u *toolCallIDUniquifier) next(id string) string {
 // readability and the call's index for uniqueness — two parts in one chunk are
 // emitted inside a single clock tick, so UnixNano alone collides and the client
 // cannot match a result to its call.
-// Parity with `functionCall.id || \`${name}-${Date.now()}-${index}\`` in
+// Parity with `functionCall.id || \`${name}-${Date.now()}-${index}\“ in
 // open-sse/translator/response/gemini-to-openai.js.
 func geminiToolCallID(geminiID, name string, index int) string {
 	if geminiID != "" {
