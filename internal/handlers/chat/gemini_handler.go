@@ -20,6 +20,13 @@ import (
 	"9router/proxy/internal/translator"
 )
 
+// maxLongDecodeHops is the maximum number of continuation hops for long
+// decode responses (finishReason CONTINUATION with a continuationToken).
+// Hydrogen (Gemini 4) models can produce ~1M output tokens; each hop
+// continues from the last token until the response is complete or the
+// hop limit is reached.
+const maxLongDecodeHops = 16
+
 // forwardGeminiNativeRequest handles forwarding for gemini-native providers (antigravity).
 func (h *ChatHandler) forwardGeminiNativeRequest(
 	ctx context.Context,
@@ -133,6 +140,25 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 		return fmt.Errorf("ForwardGemini (%s/%s): %w", provider, modelName, err)
 	}
 	recordAntigravityOutcome(connectionID, resp.StatusCode, nil)
+
+	// Long-decode continuation hops: when the model is Hydrogen and the
+	// response carries a finishReason CONTINUATION with a continuationToken,
+	// chain requests to continue the decode until the response is complete
+	// or the hop limit is reached. Hydrogen models can emit ~1M output
+	// tokens; each hop continues from the last token.
+	if isLongDecodeModel(modelName) && !isStream && projectID != "" {
+		contResp, contErr := h.followLongDecodeContinuation(ctx, httpClient, cfg, refreshedKey, body, modelName, projectID, resp)
+		// contResp is nil on every error path, so a plain
+		// `defer contResp.Body.Close()` would panic exactly where bodyclose
+		// wants a Close — release the connection safely instead.
+		if contResp != nil && contResp.Body != nil {
+			defer func() { _ = contResp.Body.Close() }()
+		}
+		if contErr != nil {
+			return contErr
+		}
+		resp = contResp
+	}
 
 	var bodyCloser io.Closer = resp.Body
 	defer func() {
@@ -493,6 +519,119 @@ func (h *ChatHandler) forceRefreshOAuthToken(connectionID string) (string, strin
 		return "", "", nil
 	}
 	return r.token, r.projectID, nil
+}
+
+// isLongDecodeModel reports whether the model participates in long decode:
+// Hydrogen (Gemini 4) models chain CONTINUATION responses via a token.
+func isLongDecodeModel(modelName string) bool {
+	return strings.Contains(strings.ToLower(modelName), "hydrogen")
+}
+
+// followLongDecodeContinuation follows finishReason=CONTINUATION responses by
+// chaining requests with continuationToken until the response is complete or
+// maxLongDecodeHops is reached. It returns the final *http.Response and an
+// error; on an intermediate failure it returns the best response it has so
+// far, because a truncated answer beats no answer.
+func (h *ChatHandler) followLongDecodeContinuation(
+	ctx context.Context,
+	httpClient *http.Client,
+	cfg *providers.ProviderConfig,
+	apiKey string,
+	body []byte,
+	modelName string,
+	projectID string,
+	resp *http.Response,
+) (*http.Response, error) {
+	for hop := 0; hop < maxLongDecodeHops; hop++ {
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("long-decode: read response body: %w", readErr)
+		}
+
+		inner := translator.UnwrapAntigravityResponse(raw)
+
+		var geminiResp struct {
+			Candidates []struct {
+				FinishReason string `json:"finishReason"`
+			} `json:"candidates"`
+			ContinuationToken string `json:"continuationToken"`
+		}
+		if jsonErr := json.Unmarshal(inner, &geminiResp); jsonErr != nil {
+			// Cannot parse: treat as complete, return the original body.
+			return rawResponse(resp, raw), nil
+		}
+
+		finished := false
+		for _, c := range geminiResp.Candidates {
+			if c.FinishReason != "" && c.FinishReason != "CONTINUATION" {
+				finished = true
+				break
+			}
+		}
+		if geminiResp.ContinuationToken == "" || finished {
+			return rawResponse(resp, raw), nil
+		}
+
+		log.Info("gemini", "long-decode continuation hop", "hop", hop+1, "model", modelName)
+
+		contReq, buildErr := buildContinuationRequest(body, geminiResp.ContinuationToken)
+		if buildErr != nil {
+			log.Warn("gemini", "long-decode: build continuation request failed", "error", buildErr)
+			return rawResponse(resp, raw), nil
+		}
+
+		nextResp, fwdErr := proxy.ForwardGemini(ctx, httpClient, cfg, apiKey, contReq, false, projectID, modelName)
+		if fwdErr != nil {
+			log.Warn("gemini", "long-decode: forward continuation failed", "hop", hop+1, "error", fwdErr)
+			return rawResponse(resp, raw), nil
+		}
+		resp = nextResp
+	}
+
+	log.Info("gemini", "long-decode: reached max hops", "hops", maxLongDecodeHops, "model", modelName)
+	if resp != nil {
+		return resp, nil
+	}
+	return nil, fmt.Errorf("long-decode: no response after %d hops", maxLongDecodeHops)
+}
+
+// rawResponse rebuilds a response carrying the already-read bytes, since the
+// original body is consumed by the hop loop.
+func rawResponse(resp *http.Response, raw []byte) *http.Response {
+	return &http.Response{
+		StatusCode: resp.StatusCode,
+		Header:     resp.Header,
+		Body:       io.NopCloser(bytes.NewReader(raw)),
+	}
+}
+
+// buildContinuationRequest injects the continuationToken into the request body
+// at the appropriate location. For Gemini native (non-Antigravity) requests
+// the token goes at the top level; for Antigravity requests it goes at
+// request.continuationToken.
+func buildContinuationRequest(body []byte, token string) (string, error) {
+	var m map[string]any
+	if err := json.Unmarshal(body, &m); err != nil {
+		return "", fmt.Errorf("parse request body: %w", err)
+	}
+
+	// Antigravity envelope: {project, model, request: {..., continuationToken}}
+	if _, hasRequest := m["request"]; hasRequest {
+		if reqMap, ok := m["request"].(map[string]any); ok {
+			reqMap["continuationToken"] = token
+			m["request"] = reqMap
+		}
+	} else {
+		// Plain Gemini request: continuationToken at top level.
+		m["continuationToken"] = token
+	}
+
+	out, err := json.Marshal(m)
+	if err != nil {
+		return "", fmt.Errorf("marshal continuation request: %w", err)
+	}
+	return string(out), nil
 }
 
 // handleGeminiStream processes Gemini stream SSE chunks and translates to OpenAI format.

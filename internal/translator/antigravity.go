@@ -722,6 +722,16 @@ func antigravityUUIDFromSeed(seed string) string {
 	return fmt.Sprintf("%s-%s-%s-%s-%s", hex[0:8], hex[8:12], hex[12:16], hex[16:20], hex[20:32])
 }
 
+// sessionIDArg returns the caller's session when given, else the legacy
+// project-id seed, so the two WrapForAntigravity call shapes (plain and
+// session-scoped retry) land on the same request-id ladder.
+func sessionIDArg(projectID string, sessionID []string) string {
+	if len(sessionID) > 0 && strings.TrimSpace(sessionID[0]) != "" {
+		return strings.TrimSpace(sessionID[0])
+	}
+	return projectID
+}
+
 // antigravityBuildRequestID builds the IDE request ID in the same shape as the
 // Next.js reference: agent/<conversationId>/<ts>/<trajectoryId>/<step>.
 func antigravityBuildRequestID(sessionID, model, requestType string, contentCount int) string {
@@ -926,7 +936,7 @@ func fixAntigravityContents(req *GeminiRequest, model string) bool {
 }
 
 // WrapForAntigravity wraps a standard Gemini request in Antigravity API envelope.
-func WrapForAntigravity(geminiBody []byte, projectID, modelName string) ([]byte, error) {
+func WrapForAntigravity(geminiBody []byte, projectID, modelName string, sessionID ...string) ([]byte, error) {
 	// The wire id is the registry's upstreamModelId with 9router's own effort
 	// notation stripped, not the bare synonym the lock and quota paths share.
 	// proxy.ForwardGemini normalises the model before calling this, so the
@@ -957,7 +967,7 @@ func WrapForAntigravity(geminiBody []byte, projectID, modelName string) ([]byte,
 		// Omit RequestType (was "agent"): parity with decolua/9router#3986.
 		// Google rejects agent-bucketed requests with false 429s; requestId
 		// keeps its existing agent/<...>/<...>/<...>/<step> shape.
-		RequestID: antigravityBuildRequestID(projectID, modelName, "agent", contentCount),
+		RequestID: antigravityBuildRequestID(sessionIDArg(projectID, sessionID), modelName, "agent", contentCount),
 		Request:   geminiBody,
 	}
 	out, err := json.Marshal(wrapper)
@@ -981,6 +991,86 @@ func UnwrapAntigravityResponse(raw []byte) []byte {
 		return raw // passthrough on failure
 	}
 	return []byte(envelope.Response)
+}
+
+// MoveSystemInstructionToContents folds a bare systemInstruction into
+// contents[0] and reports whether the body changed. jsontext.Value, not
+// map[string]any: every member the rewrite does not touch keeps its original
+// bytes, so a tool call's thought signature is never re-encoded. The member is
+// looked up under both spellings — systemInstruction, the tag GeminiRequest
+// marshals today, and system_instruction, the spelling the field carried
+// before the rename that older clients and the retry's own tests still send —
+// and whichever the body used is the key the rewrite removes.
+func MoveSystemInstructionToContents(body []byte) ([]byte, bool) {
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+		return body, false
+	}
+
+	rawSystem := fields["systemInstruction"]
+	if snake, ok := fields["system_instruction"]; ok {
+		rawSystem = snake
+	}
+	if !geminiSystemInstructionWorthMoving(rawSystem) {
+		return body, false
+	}
+	var sys GeminiContent
+	if err := json.Unmarshal(rawSystem, &sys); err != nil {
+		return body, false
+	}
+
+	contents := decodeGeminiContents(fields["contents"])
+	if encoded, err := json.Marshal(foldGeminiSystemInstruction(sys.Parts, contents), json.Deterministic(true)); err == nil {
+		fields["contents"] = jsontext.Value(encoded)
+	}
+	delete(fields, "systemInstruction")
+	delete(fields, "system_instruction")
+
+	out, err := json.Marshal(fields, json.Deterministic(true))
+	if err != nil {
+		return body, false
+	}
+	return out, true
+}
+
+// geminiSystemInstructionWorthMoving reports whether a raw system-instruction
+// member carries at least one part, so an absent, null or empty member leaves
+// the body alone.
+func geminiSystemInstructionWorthMoving(raw jsontext.Value) bool {
+	if len(raw) == 0 || raw.Kind() == jsontext.KindNull {
+		return false
+	}
+	var sys GeminiContent
+	if err := json.Unmarshal(raw, &sys); err != nil {
+		return false
+	}
+	return len(sys.Parts) > 0
+}
+
+// decodeGeminiContents decodes a raw contents member, treating an absent or
+// non-array member as no contents.
+func decodeGeminiContents(raw jsontext.Value) []GeminiContent {
+	if len(raw) == 0 || raw.Kind() != '[' {
+		return nil
+	}
+	var contents []GeminiContent
+	if err := json.Unmarshal(raw, &contents); err != nil {
+		return nil
+	}
+	return contents
+}
+
+// foldGeminiSystemInstruction prepends sysParts to contents[0] as a user-role
+// turn, or creates that turn when contents is empty.
+func foldGeminiSystemInstruction(sysParts []GeminiPart, contents []GeminiContent) []GeminiContent {
+	if len(contents) == 0 {
+		return []GeminiContent{{Role: "user", Parts: sysParts}}
+	}
+	contents[0] = GeminiContent{
+		Role:  "user",
+		Parts: append(append([]GeminiPart{}, sysParts...), contents[0].Parts...),
+	}
+	return contents
 }
 
 // IsAntigravityImageModel checks if the model name is an image generation model.
