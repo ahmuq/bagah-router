@@ -545,7 +545,7 @@ func TestTranslateOpenAIToGemini_MultipleSystemMessagesPreserved(t *testing.T) {
 }
 
 func TestTranslateOpenAIToGemini_ThinkingBudgetExceedsMaxTokensGuard(t *testing.T) {
-	t.Run("reasoning effort high with small max_tokens", func(t *testing.T) {
+	t.Run("reasoning effort high with small max_tokens raises to the level floor", func(t *testing.T) {
 		openaiJSON := []byte(`{
 			"model": "gemini-3.8-flash-high",
 			"reasoning_effort": "high",
@@ -567,20 +567,30 @@ func TestTranslateOpenAIToGemini_ThinkingBudgetExceedsMaxTokensGuard(t *testing.
 		if !ok {
 			t.Fatal("expected generationConfig")
 		}
+		// A gemini-level model emits thinkingLevel, not thinkingBudget, and the
+		// level's output floor (high = 65535) lifts maxOutputTokens above the
+		// client's small value so thinking can finish.
 		tc, ok := gc["thinkingConfig"].(map[string]any)
 		if !ok {
 			t.Fatal("expected thinkingConfig")
 		}
-		budget := tc["thinkingBudget"].(float64)
+		if level := tc["thinkingLevel"]; level != "high" {
+			t.Errorf("thinkingLevel = %v, want high", level)
+		}
 		maxTokens := gc["maxOutputTokens"].(float64)
-		if maxTokens <= budget {
-			t.Errorf("expected maxOutputTokens (%v) > thinkingBudget (%v)", maxTokens, budget)
+		if maxTokens < 65535 {
+			t.Errorf("expected maxOutputTokens (%v) >= high floor 65535", maxTokens)
+		}
+		if maxTokens <= 1000 {
+			t.Errorf("expected maxOutputTokens (%v) > client max_tokens 1000", maxTokens)
 		}
 	})
 
-	t.Run("thinking budget explicit override", func(t *testing.T) {
+	t.Run("budget wire keeps the max_tokens guard", func(t *testing.T) {
+		// gemini-2.5-flash is a gemini-budget model: the client's explicit
+		// thinking_budget is kept verbatim and maxOutputTokens must exceed it.
 		openaiJSON := []byte(`{
-			"model": "gemini-3.8-flash-high",
+			"model": "gemini-2.5-flash",
 			"thinking_budget": 4096,
 			"max_tokens": 2048,
 			"messages": [{"role": "user", "content": "hi"}]

@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"9router/proxy/internal/providers"
+	"9router/proxy/internal/thinking"
 )
 
 // ─── OpenAI → Gemini Native Format ───
@@ -534,6 +537,65 @@ func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string) ([]
 		maxTokens = oreq.MaxCompletionTokens
 	}
 
+	var tc map[string]any
+	// Unified thinking intent, same precedence the old chain used
+	// (reasoning_effort, then thinking object, then thinking_budget).
+	probe := map[string]any{}
+	if oreq.ReasoningEffort != "" {
+		probe["reasoning_effort"] = oreq.ReasoningEffort
+	}
+	if oreq.Thinking != nil {
+		probe["thinking"] = map[string]any{"type": oreq.Thinking.Type, "budget_tokens": oreq.Thinking.BudgetTokens}
+	}
+	if oreq.ThinkingBudget != nil {
+		probe["thinking_budget"] = *oreq.ThinkingBudget
+		probe["enable_thinking"] = true
+	}
+	intent := thinking.Extract(probe)
+	// Parse include_thoughts / includeThoughts from the raw OpenAI body for the
+	// gemini-level wire format. includeThoughts defaults to true when thinking
+	// is active on the wire (level != "minimal" after clamping); the client can
+	// opt out with include_thoughts: false / includeThoughts: false. When the
+	// effective level is "minimal" (no thinking), GeminiConfig ignores it.
+	if intent != nil {
+		var raw map[string]any
+		if err := json.Unmarshal(openaiBody, &raw); err == nil {
+			if v, ok := raw["include_thoughts"]; ok {
+				if b, ok := v.(bool); ok {
+					intent.IncludeThoughts = &b
+				}
+			}
+			if intent.IncludeThoughts == nil {
+				if v, ok := raw["includeThoughts"]; ok {
+					if b, ok := v.(bool); ok {
+						intent.IncludeThoughts = &b
+					}
+				}
+			}
+		}
+	}
+	// The capability rows are model patterns, and the pattern table carries no
+	// provider scope, so the lookup is provider-agnostic by design: a vendor
+	// prefix on the model id is stripped and the global row for the bare id
+	// decides the wire format.
+	caps := providers.GetCapabilitiesForModel("", oreq.Model)
+	supported := providers.GetThinkingLevels("", oreq.Model)
+	if cfg2, floor := thinking.GeminiConfig(intent, caps.ThinkingFormat, caps, supported); cfg2 != nil {
+		tc = cfg2
+		genConfig["thinkingConfig"] = tc
+		if floor > 0 {
+			// Raise maxOutputTokens to the floor, never above caps.MaxOutput.
+			target := floor
+			if caps.MaxOutput > 0 && caps.MaxOutput < target {
+				target = caps.MaxOutput
+			}
+			if maxTokens == nil || *maxTokens < target {
+				maxTokens = &target
+			}
+		}
+	}
+	// A body that never asked keeps the old budget wire: thinkingConfig with
+	// the client's own budget and includeThoughts on.
 	thinkingBudget := 0
 	if oreq.ReasoningEffort != "" {
 		thinkingBudget = effortToBudget(oreq.ReasoningEffort)
@@ -542,8 +604,7 @@ func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string) ([]
 	} else if oreq.ThinkingBudget != nil && *oreq.ThinkingBudget > 0 {
 		thinkingBudget = *oreq.ThinkingBudget
 	}
-
-	if thinkingBudget > 0 {
+	if tc == nil && thinkingBudget > 0 {
 		genConfig["thinkingConfig"] = map[string]any{
 			"thinkingBudget":  thinkingBudget,
 			"includeThoughts": true,
