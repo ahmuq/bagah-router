@@ -257,3 +257,36 @@ func TestCalculateCost_OneHourCacheWritePricesHigher(t *testing.T) {
 		t.Errorf("clamped 1h = %v, want %v", over, allHour)
 	}
 }
+
+func TestGemini4PatternPricing(t *testing.T) {
+	cases := []struct {
+		name     string
+		provider string
+		model    string
+		want     ModelPricing
+	}{
+		{
+			name: "gemini-4 pattern (carbon)", provider: "commandcode", model: "google/gemini-4-carbon",
+			want: ModelPricing{InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 0.1875},
+		},
+		{
+			name: "gemini-4 pattern (carbon tier)", provider: "antigravity", model: "gemini-4-carbon-medium",
+			want: ModelPricing{InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 0.1875},
+		},
+		{
+			name: "gemini-4 argon explicit pricing", provider: "vertex", model: "gemini-4-argon",
+			want: ModelPricing{InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 0.1875},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := GetPricingForModel(tc.provider, tc.model)
+			if !ok {
+				t.Fatalf("GetPricingForModel(%s, %s) not found", tc.provider, tc.model)
+			}
+			if got != tc.want {
+				t.Errorf("pricing = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
