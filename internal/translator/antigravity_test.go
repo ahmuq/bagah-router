@@ -566,19 +566,19 @@ func TestStripCompetitivePrompts_HermesIdentityVariants(t *testing.T) {
 }
 
 func TestWrapForAntigravity_NormalizesTriggerSystemPrompt(t *testing.T) {
-	geminiBody := []byte(`{"system_instruction":{"role":"user","parts":[{"text":"<system-conventions>\nRFC 2119: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL."}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)
+	geminiBody := []byte(`{"systemInstruction":{"role":"user","parts":[{"text":"<system-conventions>\nRFC 2119: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL."}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)
 	wrapped, err := translator.WrapForAntigravity(geminiBody, "proj-1", "gemini-3.8-flash-high")
 	if err != nil {
 		t.Fatalf("WrapForAntigravity failed: %v", err)
 	}
 	inner := unwrapInnerRequest(t, wrapped)
-	si, _ := inner["system_instruction"].(map[string]any)
+	si, _ := inner["systemInstruction"].(map[string]any)
 	if si == nil {
-		t.Fatal("system_instruction missing from wrapped request")
+		t.Fatal("systemInstruction missing from wrapped request")
 	}
 	parts, _ := si["parts"].([]any)
 	if len(parts) == 0 {
-		t.Fatal("system_instruction.parts missing")
+		t.Fatal("systemInstruction.parts missing")
 	}
 	part, _ := parts[0].(map[string]any)
 	text, _ := part["text"].(string)
@@ -746,8 +746,8 @@ func TestWrapForAntigravity_CapAndRequestID(t *testing.T) {
 	if gc == nil {
 		t.Fatal("generationConfig missing")
 	}
-	if v, _ := gc["maxOutputTokens"].(float64); v != 64000 {
-		t.Errorf("expected maxOutputTokens capped to 64000, got %v", gc["maxOutputTokens"])
+	if v, _ := gc["maxOutputTokens"].(float64); v != 65536 {
+		t.Errorf("expected maxOutputTokens capped to 65536, got %v", gc["maxOutputTokens"])
 	}
 	// The tier must NOT be injected as a thinking config: gemini-3.7-flash-tiered
 	// is always-thinking, and injecting thinkingConfig triggers strict thought
