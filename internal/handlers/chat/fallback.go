@@ -421,6 +421,28 @@ func opencodeClosureError(provider, model string, err error) error {
 }
 
 // tryForwardWithConnection attempts a single upstream request using the given connection data.
+// stripToolsForNonToolModel drops tool definitions and converts tool turns to
+// prose. A tool-capable client can land on a model that cannot emit tool_calls
+// (a combo fallback, for example); sending the raw tool history there answers
+// 400 instead of an answer.
+func stripToolsForNonToolModel(body []byte) []byte {
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
+		return body
+	}
+	delete(obj, "tools")
+	delete(obj, "tool_choice")
+	delete(obj, "functions")
+	if msgs, ok := obj["messages"].([]any); ok && len(msgs) > 0 {
+		obj["messages"] = flattenToolHistory(msgs)
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
 // isAnthropicUpstream reports whether the request is headed to Anthropic's
 // native Messages API (as opposed to an anthropic-compatible custom node).
 func isAnthropicUpstream(provider string, cfg *providers.ProviderConfig) bool {
@@ -782,6 +804,16 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		opts := translator.FilterOptions{FlattenContent: provider == "cloudflare-ai"}
 		if filtered, filterErr := translator.FilterToOpenAIFormatJSON(pipedBody, opts); filterErr == nil {
 			pipedBody = filtered
+		}
+		// Cloudflare's OpenAI-compatible endpoint rejects tool-call rounds for a
+		// model it does not declare tool-capable. The gateway's default is
+		// Tools:true for unknown models, so ask the static registry instead of
+		// GetCapabilitiesForModel: only an explicit declaration keeps the tools,
+		// and everything else gets the prose flattening combo fusion already
+		// uses, so the retrieved context survives without advertising a tool the
+		// model cannot call.
+		if provider == "cloudflare-ai" && !providers.ExplicitToolSupport(provider, model) {
+			pipedBody = stripToolsForNonToolModel(pipedBody)
 		}
 	}
 	if !claudeNative && !upstreamClaude {

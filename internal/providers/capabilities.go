@@ -1519,3 +1519,27 @@ func applyCustomCaps(dst *Capabilities, custom Capabilities) {
 		dst.MaxOutput = custom.MaxOutput
 	}
 }
+
+// ExplicitToolSupport reports whether the static registry explicitly declares
+// Tools:true for provider/model. Unlike GetCapabilitiesForModel it does not
+// inherit DefaultCapabilities.Tools — which is true for every unknown model —
+// so a caller can tell "declared tool-capable" from "not declared", which is
+// what a provider-specific request filter needs.
+func ExplicitToolSupport(provider, model string) bool {
+	if provider == "" || model == "" {
+		return false
+	}
+	caps, ok := providerCapabilities[provider]
+	if !ok {
+		return false
+	}
+	if c, ok := caps[model]; ok {
+		return c.Tools
+	}
+	if i := strings.LastIndexByte(model, '/'); i >= 0 {
+		if c, ok := caps[model[i+1:]]; ok {
+			return c.Tools
+		}
+	}
+	return false
+}
