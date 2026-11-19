@@ -49,8 +49,8 @@ func TestOpenAIToGemini_HttpImageUrl_FileData(t *testing.T) {
 	if parts[1].FileData.FileUri != "https://example.com/photo.jpg" {
 		t.Errorf("expected fileUri https://example.com/photo.jpg, got %s", parts[1].FileData.FileUri)
 	}
-	if parts[1].FileData.MimeType != "image/*" {
-		t.Errorf("expected mimeType image/*, got %s", parts[1].FileData.MimeType)
+	if parts[1].FileData.MimeType != "image/jpeg" {
+		t.Errorf("expected mimeType image/jpeg, got %s", parts[1].FileData.MimeType)
 	}
 }
 
@@ -91,5 +91,29 @@ func TestOpenAIToGemini_InputAudio(t *testing.T) {
 	}
 	if parts[0].InlineData.Data != "dGVzdGF1ZGlv" {
 		t.Errorf("expected dGVzdGF1ZGlv, got %s", parts[0].InlineData.Data)
+	}
+}
+
+func TestRemoteImageMimeType(t *testing.T) {
+	cases := []struct {
+		name string
+		url  string
+		want string
+	}{
+		{"jpg extension", "https://example.com/a/b/photo.jpg", "image/jpeg"},
+		{"jpeg extension", "https://example.com/photo.JPEG", "image/jpeg"},
+		{"webp extension", "https://example.com/pic.webp?sig=1", "image/webp"},
+		{"query string stripped", "https://example.com/shot.png?width=800&token=x#frag", "image/png"},
+		{"gif extension", "https://example.com/anim.gif", "image/gif"},
+		{"bmp extension", "https://example.com/raw.bmp", "image/bmp"},
+		{"unknown extension falls back", "https://example.com/pic.avif", "image/png"},
+		{"no extension falls back", "https://example.com/image", "image/png"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := remoteImageMimeType(tc.url); got != tc.want {
+				t.Errorf("remoteImageMimeType(%q) = %q, want %q", tc.url, got, tc.want)
+			}
+		})
 	}
 }
