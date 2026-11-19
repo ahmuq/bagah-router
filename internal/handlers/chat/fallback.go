@@ -824,9 +824,17 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			StrictReasoningRemoving: providers.StrictReasoningRemoving(provider),
 			FlattenContent:          provider == "cloudflare-ai",
 		}
-		if filtered, filterErr := translator.FilterToOpenAIFormatJSON(pipedBody, opts); filterErr == nil {
-			pipedBody = filtered
+		filtered, filterErr := translator.FilterToOpenAIFormatJSON(pipedBody, opts)
+		if filterErr != nil {
+			// The request lost every message. The upstream answers an empty
+			// messages array with a 400, so the gateway says so itself instead
+			// of spending the call.
+			return &upstreamError{
+				StatusCode: http.StatusBadRequest,
+				Body:       []byte(`{"error":{"type":"invalid_request_error","message":"the request carries no messages"}}`),
+			}
 		}
+		pipedBody = filtered
 		// A model that cannot accept a content type gets those parts removed
 		// before it is forwarded, rather than sending an image to a lane that
 		// answers 400 on it.
