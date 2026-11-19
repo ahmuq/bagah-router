@@ -768,6 +768,22 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 
 	// Strict pattern validation: strip regex lookarounds and malformed patterns
 	// that OpenAI, DeepSeek, and strict JSON Schema validators reject with HTTP 400.
+	// Normalise the Chat body to the shape a strict OpenAI validator accepts
+	// before it leaves. Cloudflare AI Workers reject array content outright
+	// ("Type mismatch of '/messages/0/content'"), so that lane gets the
+	// flatten; every lane gets the block-type and tool normalisation, and a
+	// request the filter does not change is forwarded byte for byte.
+	// A Claude body must never pass through this filter: it exists to clean
+	// OpenAI shape, and normalising a tool into {type:"function"} is exactly
+	// what a Claude upstream rejects. The test is the body itself — a Claude
+	// tool declares input_schema where OpenAI declares parameters — because a
+	// Messages client can reach here with both flags unset.
+	if !claudeNative && !upstreamClaude && !bytes.Contains(pipedBody, []byte(`"input_schema"`)) {
+		opts := translator.FilterOptions{FlattenContent: provider == "cloudflare-ai"}
+		if filtered, filterErr := translator.FilterToOpenAIFormatJSON(pipedBody, opts); filterErr == nil {
+			pipedBody = filtered
+		}
+	}
 	if !claudeNative && !upstreamClaude {
 		pipedBody = sanitizeOutboundToolSchemas(pipedBody, provider)
 	}
