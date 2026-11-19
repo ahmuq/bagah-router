@@ -3440,8 +3440,8 @@
               <Icon name={tStatus === 'ok' ? 'check_circle' : tStatus === 'blocked' ? 'schedule' : tStatus === 'error' ? 'cancel' : 'smart_toy'} size={14} class="text-text-muted mt-0.5" style={tStatus === 'ok' ? 'color:#22c55e' : tStatus === 'blocked' ? 'color:#f59e0b' : tStatus === 'error' ? 'color:#ef4444' : undefined} />
               <div class="flex-1 min-w-0">
                 <p class="text-sm font-medium truncate">{row.id}</p>
-                <div class="flex items-center gap-1 mt-1">
-                  <code class="text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded">{displayAlias()}/{row.id}</code>
+                <div class="flex items-center gap-1 mt-1 flex-wrap">
+                  <code class="max-w-[72vw] truncate text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded sm:max-w-[360px]">{displayAlias()}/{row.id}</code>
                   <!-- Capability icons, mirroring the registered grid's row:
                        the same model id can be imported into a compatible
                        node, and a row that shows nothing there reads as a
@@ -4803,13 +4803,6 @@
         <p class="text-xs text-text-muted">No models match the current search and filters.</p>
       {/if}
       {#if compatibleRows.length > 0}
-          {#if modelView === 'grouped' && familyGroups.length > 1}
-            <div class="flex flex-col gap-4">
-              {#each familyGroups as group (group.family)}
-                <section class="min-w-0">
-                  <div class="mb-2 flex items-center gap-2">
-                    <h4 class="font-code text-[11px] font-bold uppercase tracking-[0.08em] text-text-muted">{group.family}</h4>
-                    <span class="rounded-full bg-surface-3 px-1.5 py-0.5 font-code text-[10px] font-bold text-text-muted">{group.items.length}</span>
                   </div>
                   <div class="flex flex-col gap-2">
                     {#each group.items as row (row.id)}
