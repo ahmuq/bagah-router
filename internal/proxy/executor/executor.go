@@ -29,7 +29,7 @@ type Request struct {
 	APIKey         string
 	Body           []byte
 	IsStream       bool
-	ClaudeClient   bool              // /v1/messages client: body is Claude Messages, response must be translated back
+	ClaudeClient   bool // /v1/messages client: body is Claude Messages, response must be translated back
 	TranslateResp  bool
 	ConnectionID   string            // for OAuth refresh by fallback
 	SessionID      string            // client session / conversation id
@@ -47,6 +47,27 @@ type Request struct {
 	ResponseBuf          io.Writer // writer to capture response text for token estimation & logging
 	StartTime            time.Time // request start time for TTFT tracking
 	TTFT                 *int64    // pointer to TTFT metric (ms to first chunk)
+	// ACPCredentials resolves the OAuth credential pair for ACP-style
+	// providers (agy-acp). Set by the chat handler so the executor can
+	// refresh/reference an antigravity connection without owning the DB.
+	ACPCredentials func(ctx context.Context, connData map[string]any, connectionID string) (accessToken, refreshToken string, expiresAt time.Time, err error)
+}
+
+// markTTFT records the time to the first client-visible frame once. The
+// semantic first token, not the first byte or an empty role-only delta; a
+// stream that never calls this records TTFT as unseen (0). startTime comes
+// from req.StartTime so the value matches what the chat handler measures.
+func markTTFT(req *Request, startTime time.Time) {
+	if req == nil || req.TTFT == nil || *req.TTFT != 0 {
+		return
+	}
+	if startTime.IsZero() {
+		startTime = req.StartTime
+	}
+	if startTime.IsZero() {
+		startTime = time.Now()
+	}
+	*req.TTFT = time.Since(startTime).Milliseconds()
 }
 
 // Executor forwards a request upstream and writes the response.
