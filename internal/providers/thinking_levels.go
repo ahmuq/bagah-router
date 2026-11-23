@@ -54,10 +54,14 @@ var formatLevels = map[string][]string{
 	"kimi":            levelMax,
 	"deepseek":        levelHiMax,
 	"commandcode":     levelCMDCode,
-	"minimax":         levelOnOff,
-	"hunyuan":         levelBase,
-	"step":            levelBase,
-	"nous":            levelBase,
+	// Same level set: the Provider API's chat lane carries the identical
+	// reasoning_effort vocabulary, and its Messages lane resolves through the
+	// claude-adaptive capability the way every Anthropic wire does.
+	"commandcode-goat": levelCMDCode,
+	"minimax":          levelOnOff,
+	"hunyuan":          levelBase,
+	"step":             levelBase,
+	"nous":             levelBase,
 }
 
 // thinkingPattern is a model-name override, more precise than the format
@@ -87,10 +91,6 @@ var patternThinking = []thinkingPattern{
 	// Gemini 4 (Argon) rejects "minimal" with 400 — LOW is the floor, and
 	// thinking cannot be disabled. Upstream carries the same override
 	// (thinkingLevels.js:44).
-	// Gemini Omni accepts one level only, and must stay above the numbered
-	// patterns: an omni id with a series number would otherwise advertise a
-	// "medium" the model rejects.
-	{Pattern: "*gemini*omni*", Levels: []string{"high"}},
 	{Pattern: "*gemini*argon*", Levels: []string{"low", "medium", "high"}},
 	// Gemini 4 Hydrogen: LOW/MEDIUM/HIGH/XHIGH — adds an xhigh tier above Argon.
 	// Thinking cannot be disabled, so "none" is stripped by CanDisableThinking.
@@ -111,6 +111,10 @@ var patternThinking = []thinkingPattern{
 	{Provider: "codex", Pattern: "*gpt-5.6-terra*", Levels: codexGPT56UltraLevels()},
 	{Provider: "codex", Pattern: "*gpt-5.6-luna*", Levels: codexGPT56Levels()},
 	{Pattern: "*codex*", Levels: []string{"low", "medium", "high", "xhigh"}}, // codex cannot disable thinking
+	// Groq gpt-oss accepts only low|medium|high (probed live: minimal/xhigh/auto/none/max
+	// all answer 400). The openai format default [none..xhigh] would let the
+	// picker and the writer emit levels Groq rejects.
+	{Provider: "groq", Pattern: "*gpt-oss*", Levels: []string{"low", "medium", "high"}},
 	// OpenCode Free (oc) MiMo rides the same OpenRouter-backed route as the
 	// rest of that lane and takes the full OpenAI effort enum verbatim (all
 	// seven values 200, anything else 400 "Invalid option"), so it owns the
@@ -193,10 +197,7 @@ func codexModelLevels(provider, model string) []string {
 	if provider != "codex" {
 		return nil
 	}
-	base := model
-	if open := strings.LastIndex(base, "("); open != -1 && strings.HasSuffix(base, ")") {
-		base = strings.TrimSpace(base[:open])
-	}
+	base, _ := splitThinkingSuffix(model)
 	return codexModelThinkingLevels[base]
 }
 
@@ -230,7 +231,7 @@ func GetThinkingLevels(provider, model string) []string {
 			}
 		}
 	}
-	if !canDisableThinking(caps) {
+	if !caps.CanDisableThinking() {
 		levels = withoutLevel(levels, "none")
 	}
 	return append([]string(nil), levels...)
