@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -30,10 +31,7 @@ func (r *Repo) ValidateApiKey(key string) (bool, error) {
 
 const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 	rateLimitRPM, rateLimitTPM, rateLimitConcurrency,
-	tokenQuota, queueTimeoutMs,
-	dailyQuota, monthlyQuota,
-	COALESCE(parentKeyId, ''), COALESCE(shareLinkCode, ''),
-	COALESCE(issuedClientIp, ''), COALESCE(issuedClientIpKey, ''),
+	tokenQuota, queueTimeoutMs, contextLimit,
 	keyHash, lookupHash, keyDisplay,
 	expiresAt, lastUsedAt, usedCount, metadata, planId,
 	COALESCE(banReason, ''), COALESCE(bannedUntil, ''),
@@ -41,7 +39,12 @@ const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 
 // apiKeyScan returns the Scan destinations for apiKeyColumns plus an applier
 // that must run after Scan has filled the nullable columns.
-func apiKeyScan(k *models.APIKey) (dest []any, apply func()) {
+//
+// withAdditive selects between the full read and the pre-F-2 one, so the
+// destination count always matches the column count of the query that produced
+// the row. Passing the full 25 destinations against a 19-column row is a scan
+// error, not a zero — which is how the legacy-schema test caught this.
+func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) {
 	var nameVal, machineVal sql.NullString
 	var rateRPM, rateTPM, rateConc sql.NullInt64
 	var tokenQuota, queueTimeout, dailyQuota, monthlyQuota sql.NullInt64
@@ -49,12 +52,12 @@ func apiKeyScan(k *models.APIKey) (dest []any, apply func()) {
 	var expiresAt, lastUsedAt, metadata sql.NullString
 	var usedCount sql.NullInt64
 	var planID sql.NullString
-	var banReason, bannedUntil sql.NullString
 	// F-2 per-period budget. limitMicros and limitTokens are plain int64 on
 	// the model rather than pointers: 0 is the meaningful "not set" value, so
 	// there is no NULL to preserve.
 	var limitMicros, limitTokens int64
 	var budgetPeriod string
+	var isActive any
 	var alertPct, hardCutoff int
 	dest = []any{&k.ID, &k.Key, &nameVal, &machineVal, &k.IsActive, &k.CreatedAt,
 		&rateRPM, &rateTPM, &rateConc, &tokenQuota, &queueTimeout, &dailyQuota, &monthlyQuota,
@@ -64,24 +67,33 @@ func apiKeyScan(k *models.APIKey) (dest []any, apply func()) {
 		&banReason, &bannedUntil,
 		&limitMicros, &limitTokens, &budgetPeriod, &alertPct, &hardCutoff}
 	apply = func() {
+		switch v := isActive.(type) {
+		case bool:
+			if v {
+				k.IsActive = 1
+			} else {
+				k.IsActive = 0
+			}
+		case int64:
+			k.IsActive = int(v)
+		}
 		applyApiKeyNulls(k, nameVal, machineVal, rateRPM, rateTPM, rateConc, tokenQuota, queueTimeout, usedCount,
 			keyHash, lookupHash, keyDisplay, expiresAt, lastUsedAt, metadata, planID)
-		k.DailyQuota = intFromNull(dailyQuota)
-		k.MonthlyQuota = intFromNull(monthlyQuota)
-		k.BanReason = banReason.String
-		k.BannedUntil = bannedUntil.String
-		k.LimitMicros = limitMicros
-		k.LimitTokens = limitTokens
-		k.BudgetPeriod = budgetPeriod
-		k.AlertPct = alertPct
-		k.HardCutoff = hardCutoff != 0
+		if withAdditive {
+			if contextLimit.Valid {
+				v := int(contextLimit.Int64)
+				k.ContextLimit = &v
+			}
+			k.LimitMicros = limitMicros
+			k.LimitTokens = limitTokens
+			k.BudgetPeriod = budgetPeriod
+			k.AlertPct = alertPct
+			k.HardCutoff = hardCutoff != 0
+		}
 	}
 	return dest, apply
 }
 
-// intFromNull is the share of the null applier the windowed budgets need;
-// applyApiKeyNulls predates them and its signature is already at the point
-// where another parameter costs more than this one-line helper.
 func intFromNull(v sql.NullInt64) *int {
 	if !v.Valid {
 		return nil
@@ -168,8 +180,9 @@ func (r *Repo) FindApiKeyByLookup(lookupHash string) (*models.APIKey, error) {
 // queryApiKey runs a single-row apiKeys read and maps the scanned columns.
 func (r *Repo) queryApiKey(whereClause string, arg string) (*models.APIKey, error) {
 	var apiKey models.APIKey
-	dest, apply := apiKeyScan(&apiKey)
-	err := r.db.QueryRow(apiKeyColumns+" "+whereClause, arg).Scan(dest...)
+	withAdditive := r.additiveColumnsPresent()
+	dest, apply := apiKeyScan(&apiKey, withAdditive)
+	err := r.db.QueryRowContext(context.Background(), r.apiKeyColumnsFor()+" "+whereClause, arg).Scan(dest...)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -260,10 +273,6 @@ func (r *Repo) SetApiKeyDisplay(id, keyDisplay string) error {
 	return nil
 }
 
-// BanApiKey marks a key as banned, optionally until a deadline. An empty
-// bannedUntil is permanent. isActive is deliberately untouched: a ban is a
-// refusal at the door with a reason, while isActive is the operator's own
-// switch, and conflating them meant an unban could silently re-enable a key the
 // operator had turned off.
 func (r *Repo) BanApiKey(id, reason, bannedUntil string) error {
 	if _, err := r.db.Exec(

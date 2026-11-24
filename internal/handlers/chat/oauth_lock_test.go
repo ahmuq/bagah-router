@@ -38,6 +38,7 @@ func (s *oauthRefresherStub) refresher() oauth.Refresher {
 
 func installRefresher(t *testing.T, stub *oauthRefresherStub) {
 	oauth.ResetRefreshCache()
+	oauth.ResetRefreshSlots()
 	t.Helper()
 	previous := oauth.Get(oauthLockTestProvider)
 	oauth.Register(oauthLockTestProvider, stub.refresher())
@@ -111,12 +112,12 @@ func TestRejectedOAuthRefreshSurfacesReauthRequired(t *testing.T) {
 	if _, parked := db.ConnectionOAuthLockUntil(string(mustConnData(t, database, "conn-dead-oauth"))); parked {
 		t.Error("a successful refresh must release the park")
 	}
-	fixed := mustConnData(t, database, "conn-dead-oauth")
-	var repaired map[string]any
-	if err := json.Unmarshal(fixed, &repaired); err != nil {
+	raw2 := mustConnData(t, database, "conn-dead-oauth")
+	var fixed map[string]any
+	if err := json.Unmarshal(raw2, &fixed); err != nil {
 		t.Fatalf("unmarshal connection data: %v", err)
 	}
-	if got, ok := repaired["testStatus"]; ok && got != nil {
+	if got, ok := fixed["testStatus"]; ok && got != nil {
 		t.Errorf("after clear testStatus = %v, want nil", got)
 	}
 }
@@ -125,7 +126,7 @@ func TestRejectedOAuthRefreshSurfacesReauthRequired(t *testing.T) {
 // whether the account was left parked.
 func parkAccount(t *testing.T, database *sql.DB, status int) *oauthRefresherStub {
 	t.Helper()
-	stub := &oauthRefresherStub{status: status, body: "invalid_grant"}
+	stub := &oauthRefresherStub{status: status}
 	installRefresher(t, stub)
 	insertOAuthConn(t, database, "conn-broken", 1, expiredOAuthData(t))
 	insertOAuthConn(t, database, "conn-healthy", 2, expiredOAuthData(t))
@@ -506,6 +507,7 @@ func TestOAuthRefresh_SharedFlightKeepsEachCallersToken(t *testing.T) {
 // with â€” the leader's token is not a fallback for anyone else.
 func TestOAuthRefresh_FailedSharedFlightKeepsEachCallersToken(t *testing.T) {
 	oauth.ResetRefreshCache()
+	oauth.ResetRefreshSlots()
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
 	dropSeededConn(t, database)

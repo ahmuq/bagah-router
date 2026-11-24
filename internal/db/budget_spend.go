@@ -22,20 +22,15 @@ import (
 // spellings in apiKey — so a row written by the upstream Next.js dashboard
 // counts here too rather than silently dropping out of the budget.
 //
-// One deliberate difference from tokenUsageSince: this reader does NOT add the
-// usageLedgerCarryover. That table holds one lifetime total per key with no
-// timestamp, so folding it into an anchored window would charge a daily budget
-// for spend that happened months ago. The consequence is that pruning the
-// ledger also prunes the spend a period budget can see; the lifetime quota
-// remains the carryover-guarded number.
-//
 // Cost is converted to integer micros exactly once, here. usageHistory.cost
 // is a float in USD; the engine that refuses a request compares integers, so
 // no float reaches the decision.
 
 // budgetSpendQuery sums cost and tokens for one key inside a window. The
 // predicate is the same OR across clientKey and apiKey the token-quota reader
-// uses; the timestamp floor narrows it to the period.
+// uses, which idx_uh_clientkey_tok and idx_uh_apikey_tok answer; the timestamp
+// floor is served by idx_uh_ts, so the statement is answered from indexes
+// rather than a ledger scan.
 const budgetSpendQuery = `SELECT
   COALESCE(SUM(CAST(ROUND(COALESCE(cost, 0.0) * 1000000) AS INTEGER)), 0),
   COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)

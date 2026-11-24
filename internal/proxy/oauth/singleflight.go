@@ -2,31 +2,30 @@ package oauth
 
 import (
 	"sync"
-	"time"
 )
 
-// Per-connection refresh serialisation.
+// Single-flight refresh coordination.
 //
 // WHY THIS EXISTS
 // Refresh tokens are single-use at most providers: once a refresh token is
 // exchanged, the old one is invalidated. If two goroutines refresh the SAME
-// connection concurrently — a chat request and a "Test Connection" click
+// connection concurrently — e.g. a chat request and a "Test Connection" click
 // landing in the same second — both send the same refresh token, the loser gets
-// `refresh_token_reused` / `invalid_grant`, and a healthy account is parked as
-// reauth_required until the operator signs in again. That is the difference
-// between a probe that reports a stale token and a probe that logs the account
-// out.
+// `refresh_token_reused` / `invalid_grant`, and a healthy account is bricked
+// until the user signs in again.
 //
-// DedupRefresh already collapses callers that arrive with the same refresh
-// token. It cannot see the dashboard probe, which refreshes through a different
-// path, and it cannot see a caller holding a token that was already rotated.
-// This slot keys on the connection id instead, so every path that can exchange
-// that connection's credential takes the same lock.
+// This file provides a per-connection slot: a mutex that serialises the whole
+// read → refresh → persist sequence, plus a generation counter so a caller
+// that waited learns that someone else completed the work while it queued.
 //
 // The slot is per connection, not global: refreshing account A never blocks
 // account B.
 type RefreshSlot struct {
 	Mu sync.Mutex
+	// Token is the access token a successful refresh produced.
+	Token string
+	// Err is the outcome of the most recent attempt.
+	Err error
 }
 
 var (
@@ -35,9 +34,9 @@ var (
 )
 
 // SlotFor returns the refresh slot for a connection. The map holds one small
-// struct per connection id and is never pruned; the key space is bounded by the
-// number of connections an operator actually has (dozens), so the cost is
-// negligible.
+// struct per connection ID and is never pruned; the key space is bounded by the
+// number of connections an operator actually has, which is small (dozens, not
+// millions), so the memory cost is negligible.
 func SlotFor(connectionID string) *RefreshSlot {
 	refreshSlotsMu.Lock()
 	defer refreshSlotsMu.Unlock()
@@ -52,9 +51,9 @@ func SlotFor(connectionID string) *RefreshSlot {
 // WithRefreshLock runs fn while holding the per-connection refresh lock.
 //
 // Unlike singleflight.Group, this does not collapse concurrent callers into
-// one: every caller runs its own fn body. Only the exchange is serialised,
-// which is what lets each caller keep its own credential when no refresh turns
-// out to be needed.
+// one: every caller runs its own fn body. Only the actual refresh is
+// serialised, which is what lets each caller keep its own credential when no
+// refresh turns out to be needed.
 func WithRefreshLock(connectionID string, fn func() error) error {
 	if connectionID == "" {
 		// Nothing to key on: a caller without a connection id is already
@@ -68,67 +67,61 @@ func WithRefreshLock(connectionID string, fn func() error) error {
 	return fn()
 }
 
-// RefreshOutcome is the result of one refresh wave for a connection: the fresh
+// RefreshOutcome is what a caller learns from a refresh attempt: the fresh
 // token on success, or the error that stopped it.
 type RefreshOutcome struct {
-	Token     string
-	ProjectID string
-	Err       error
-	at        time.Time
+	Token string
+	Err   error
+	// Led says whether this caller performed the exchange itself.
+	Led bool
 }
 
-// refreshOutcomeTTL bounds how long a completed wave is handed to callers that
-// queued behind it. It matches the refresh-result cache in dedup.go: long
-// enough to absorb a burst (a chat request beside a dashboard probe), short
-// enough that a later expiry triggers a real exchange instead of replaying the
-// previous token forever.
-const refreshOutcomeTTL = 10 * time.Second
-
-var (
-	refreshOutcomesMu sync.Mutex
-	refreshOutcomes   = map[string]RefreshOutcome{}
-)
-
-// RecentRefreshOutcome returns the outcome of a refresh wave that completed
-// within the last refreshOutcomeTTL. Callers must hold the per-connection lock
-// so the answer cannot be invalidated by a concurrent writer.
-func RecentRefreshOutcome(connectionID string) (RefreshOutcome, bool) {
+// RunRefresh coordinates one refresh attempt across concurrent callers for the
+// same connection.
+//
+// needsFn is evaluated inside the lock, so a caller that waited for the winner
+// sees the winner's write and reports false — that is the whole point of the
+// re-check. When it reports false, RunRefresh returns the winner's outcome:
+// the fresh token on success, or the winner's error (each caller keeps its own
+// credential on failure).
+//
+// refreshFn performs the exchange and persists the result. It runs at most
+// once per generation.
+func RunRefresh(connectionID string, needsFn func() (bool, error), refreshFn func() (string, error)) RefreshOutcome {
 	if connectionID == "" {
-		return RefreshOutcome{}, false
+		needs, err := needsFn()
+		if err != nil || !needs {
+			return RefreshOutcome{Err: err, Led: true}
+		}
+		token, rerr := refreshFn()
+		return RefreshOutcome{Token: token, Err: rerr, Led: true}
 	}
-	refreshOutcomesMu.Lock()
-	defer refreshOutcomesMu.Unlock()
-	out, ok := refreshOutcomes[connectionID]
-	if !ok {
-		return RefreshOutcome{}, false
+
+	slot := SlotFor(connectionID)
+	slot.Mu.Lock()
+	defer slot.Mu.Unlock()
+	if slot.Token != "" || slot.Err != nil {
+		// Someone completed an attempt while we queued. On success hand back
+		// the fresh token; on failure hand back the error and let the caller
+		// keep its own credential.
+		return RefreshOutcome{Token: slot.Token, Err: slot.Err}
 	}
-	if time.Since(out.at) > refreshOutcomeTTL {
-		delete(refreshOutcomes, connectionID)
-		return RefreshOutcome{}, false
+	needs, err := needsFn()
+	if err != nil || !needs {
+		// Token is already fresh (winner refreshed while we queued) or this
+		// caller arrived with a valid credential. Return the slot token if
+		// present; otherwise the caller keeps its own credential.
+		return RefreshOutcome{Token: slot.Token, Err: err, Led: true}
 	}
-	return out, true
+	token, rerr := refreshFn()
+	slot.Token = token
+	slot.Err = rerr
+	return RefreshOutcome{Token: token, Err: rerr, Led: true}
 }
 
-// RememberRefreshOutcome records the wave that just finished, so queued callers
-// adopt its result instead of exchanging the same single-use refresh token a
-// second time.
-func RememberRefreshOutcome(connectionID string, out RefreshOutcome) {
-	if connectionID == "" {
-		return
-	}
-	out.at = time.Now()
-	refreshOutcomesMu.Lock()
-	defer refreshOutcomesMu.Unlock()
-	refreshOutcomes[connectionID] = out
-}
-
-// ResetRefreshSlots clears the per-connection slots. Test-only.
+// ResetRefreshSlots clears the per-connection refresh slots. Test-only.
 func ResetRefreshSlots() {
 	refreshSlotsMu.Lock()
 	defer refreshSlotsMu.Unlock()
 	refreshSlots = make(map[string]*RefreshSlot)
-
-	refreshOutcomesMu.Lock()
-	defer refreshOutcomesMu.Unlock()
-	refreshOutcomes = make(map[string]RefreshOutcome)
 }

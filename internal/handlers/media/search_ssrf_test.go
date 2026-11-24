@@ -214,7 +214,7 @@ func TestResolveSearchURL_ComboRedirectToPrivateRefused(t *testing.T) {
 	}
 
 	repo := db.NewRepo(database)
-	if err := repo.CreateCombo("search-combo", "search-combo", "webSearch", `["tavily/search"]`, "fallback"); err != nil {
+	if err := repo.CreateCombo("search-combo", "search-combo", "webSearch", `["tavily/search"]`, "fallback", ""); err != nil {
 		t.Fatalf("seed combo: %v", err)
 	}
 

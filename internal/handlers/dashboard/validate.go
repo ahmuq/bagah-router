@@ -20,8 +20,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"9router/proxy/internal/browsercookies"
 	"9router/proxy/internal/customjson"
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/handlers/media"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/models"
@@ -29,6 +31,9 @@ import (
 	"9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/executor"
 )
+
+// probeMessageContent is the short natural test message sent during probe calls (~22 chars).
+const probeMessageContent = "Hi there, how are you?"
 
 // ClassifyUpstreamNetworkError classifies network errors during probe/models fetch.
 // Parity with decolua/9router#4843.
@@ -98,6 +103,10 @@ func isProxyFailure(err error, resp *http.Response) bool {
 var validateProbeDo = func(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, validateProbeTimeout)
 	defer cancel()
+	// A caller-supplied identity always wins; an unset one would go out as the
+	// Go default, which Cloudflare-fronted catalogues (Nous Research) answer
+	// with HTTP 403 "Attention Required!".
+	headers = handlerutil.WithDefaultUserAgent(headers)
 	var reader io.Reader
 	if len(body) > 0 {
 		reader = bytes.NewReader(body)
@@ -307,7 +316,7 @@ func (h *DashboardHandler) validateProviderNodeConnection(
 		payload, _ := json.Marshal(map[string]any{
 			"model":      model,
 			"max_tokens": 1,
-			"messages":   []map[string]string{{"role": "user", "content": "ping"}},
+			"messages":   []map[string]string{{"role": "user", "content": probeMessageContent}},
 		})
 		status, _, err := validateProbeDo(ctx, http.MethodPost, base+"/v1/messages", map[string]string{
 			"x-api-key":         apiKey,
@@ -357,7 +366,7 @@ func (h *DashboardHandler) validateProviderNodeConnection(
 
 	// 3. OpenAI Compatible (Default)
 	base := strings.TrimSuffix(baseURL, "/")
-	status, body, err := validateProbeDo(ctx, http.MethodGet, base+"/models", map[string]string{
+	status, body, err := validateProbeDo(ctx, http.MethodGet, chat.CompatibleNodeModelsURL(base), map[string]string{
 		"Authorization": "Bearer " + apiKey,
 	}, nil)
 	if err != nil {
@@ -398,9 +407,9 @@ func (h *DashboardHandler) validateProviderNodeConnection(
 	chatPayload, _ := json.Marshal(map[string]any{
 		"model":      model,
 		"max_tokens": 1,
-		"messages":   []map[string]string{{"role": "user", "content": "ping"}},
+		"messages":   []map[string]string{{"role": "user", "content": probeMessageContent}},
 	})
-	chatStatus, _, chatErr := validateProbeDo(ctx, http.MethodPost, base+"/chat/completions", map[string]string{
+	chatStatus, _, chatErr := validateProbeDo(ctx, http.MethodPost, chat.ChatCompletionsURL(base), map[string]string{
 		"Authorization": "Bearer " + apiKey,
 		"Content-Type":  "application/json",
 	}, chatPayload)
@@ -431,6 +440,23 @@ func (h *DashboardHandler) validateProviderNodeConnection(
 
 // (GET /models, falling back to a minimal chat request).
 func validateProviderKey(ctx context.Context, provider string, cfg providers.ProviderConfig, apiKey string, psd map[string]any) validateOutcome {
+	// A web-cookie provider whose credential is the whole site Cookie header
+	// (gemini-web) takes a paste that is often a Cookie-Editor JSON export
+	// rather than a header: render it once here so every probe below reads the
+	// header form. An empty credential stays empty (gemini-web works
+	// anonymously) and an ordinary header passes through. deepseek-web,
+	// grok-web, perplexity-web and uc-web are deliberately excluded: their
+	// apiKey is a token or a single cookie value (deepseek-web's userToken is
+	// even a JSON-wrapped localStorage value), which the JSON-cookie parser
+	// must not try to read as an export.
+	switch provider {
+	case "gemini-web":
+		if normalized, err := browsercookies.NormalizeCookieHeaderInput(apiKey); err != nil {
+			return validateOutcome{supported: true, message: err.Error()}
+		} else if normalized != "" {
+			apiKey = normalized
+		}
+	}
 	if cfg.NoAuth {
 		// gemini-web is the one NoAuth provider whose credential is optional
 		// rather than absent: the site serves an anonymous visitor, and a pasted
@@ -440,6 +466,9 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 		// error and is not probed.
 		if provider == "gemini-web" && strings.TrimSpace(apiKey) != "" {
 			return validateGeminiWeb(ctx, apiKey)
+		}
+		if provider == "opencode" {
+			return validateOpencode(ctx, cfg, psd)
 		}
 		return validateOutcome{valid: true, supported: true}
 	}
@@ -473,12 +502,47 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 		return validateGeminiWeb(ctx, apiKey)
 	case "qoder", "qoder-cn":
 		return validateQoder(ctx, provider, apiKey, psd)
+	case "runcrate":
+		// Probe the billing/balance endpoint to validate the API key.
+		headers := validateAuthHeaders(cfg, apiKey)
+		headers["Accept"] = "application/json"
+		status, _, err := validateProbeDo(ctx, http.MethodGet,
+			"https://www.runcrate.ai/api/v1/billing/balance", headers, nil)
+		if err != nil {
+			return validateOutcome{supported: true, message: err.Error()}
+		}
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return validateOutcome{supported: true, message: "Invalid API key"}
+		}
+		if status < 200 || status >= 300 {
+			return validateOutcome{supported: true, message: fmt.Sprintf("Runcrate API error (%d)", status)}
+		}
+		return validateOutcome{valid: true, supported: true}
+	case "deeprelay":
+		// The wallet endpoint proves both the key and the billing:read scope the
+		// quota tracker needs, without spending a token on a completion.
+		headers := validateAuthHeaders(cfg, apiKey)
+		headers["Accept"] = "application/json"
+		status, _, err := validateProbeDo(ctx, http.MethodGet,
+			deeprelayBalanceURL, headers, nil)
+		if err != nil {
+			return validateOutcome{supported: true, message: err.Error()}
+		}
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return validateOutcome{supported: true, message: "Invalid API key"}
+		}
+		if status < 200 || status >= 300 {
+			return validateOutcome{supported: true, message: fmt.Sprintf("DeepRelay API error (%d)", status)}
+		}
+		return validateOutcome{valid: true, supported: true}
 	case "v1m":
 		return validateV1M(ctx, apiKey)
-	case "commandcode":
-		// The registry's /alpha/generate consumes credits and needs a
-		// conversation id, so only whoami can validate a key against this
-		// upstream.
+	case "nace":
+		return validateSystemOneLane(ctx, apiKey, naceProbeURL, naceProbeModel)
+	case "commandcode", "commandcode-goat":
+		// Command Code uses the same user_... key across the CLI (/alpha/generate)
+		// and the documented Provider API. whoami validates the key without
+		// spending credits on either lane.
 		headers := validateAuthHeaders(cfg, apiKey)
 		headers["Accept"] = "application/json"
 		status, _, err := validateProbeDo(ctx, http.MethodGet,
@@ -501,6 +565,40 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 		return validateOutcome{valid: valid, supported: true, message: message}
 	case "nous":
 		return validateNous(ctx, apiKey)
+	case "fal-ai":
+		// Match saved-connection tests: check auth against the model catalog
+		// without queueing a paid image generation (upstream 0cf07ccf).
+		// fal's auth header is "Key <key>", not the registry's bearer scheme.
+		status, _, err := validateProbeDo(ctx, http.MethodGet,
+			"https://api.fal.ai/v1/models?limit=1",
+			map[string]string{"Authorization": "Key " + apiKey}, nil)
+		if err != nil {
+			return validateOutcome{supported: true, message: err.Error()}
+		}
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return validateOutcome{supported: true, message: "Invalid API key"}
+		}
+		if status < 200 || status >= 300 {
+			return validateOutcome{supported: true, message: fmt.Sprintf("Unable to verify API key (Fal returned %d)", status)}
+		}
+		return validateOutcome{valid: true, supported: true}
+	case "synthetic":
+		// /openai/v1/models is public and answers 200 for any Bearer value, so
+		// it cannot tell a bad key from a good one; quotas can (upstream
+		// registry/synthetic.js validateUrl, wired by 402230ed).
+		status, _, err := validateProbeDo(ctx, http.MethodGet,
+			"https://api.synthetic.new/v2/quotas",
+			map[string]string{"Authorization": "Bearer " + apiKey, "Accept": "application/json"}, nil)
+		if err != nil {
+			return validateOutcome{supported: true, message: err.Error()}
+		}
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return validateOutcome{supported: true, message: "Invalid API key"}
+		}
+		if status < 200 || status >= 300 {
+			return validateOutcome{supported: true, message: fmt.Sprintf("Unable to verify API key (Synthetic returned %d)", status)}
+		}
+		return validateOutcome{valid: true, supported: true}
 	}
 
 	if isAnthropicProbe(cfg) {
@@ -524,7 +622,7 @@ func validateAnthropicStyle(ctx context.Context, provider string, cfg providers.
 	payload, _ := json.Marshal(map[string]any{
 		"model":      validateDefaultModel(provider),
 		"max_tokens": 1,
-		"messages":   []map[string]string{{"role": "user", "content": "test"}},
+		"messages":   []map[string]string{{"role": "user", "content": probeMessageContent}},
 	})
 	headers := validateAuthHeaders(cfg, apiKey)
 	headers["anthropic-version"] = "2023-06-01"
@@ -561,7 +659,7 @@ func validateGeneric(ctx context.Context, provider string, cfg providers.Provide
 	// Ambiguous /models answer (404, 405, 429…) — fall back to a chat probe.
 	payload, _ := json.Marshal(map[string]any{
 		"model":      validateDefaultModel(provider),
-		"messages":   []map[string]string{{"role": "user", "content": "ping"}},
+		"messages":   []map[string]string{{"role": "user", "content": probeMessageContent}},
 		"max_tokens": 1,
 	})
 	status, _, err = validateProbeDo(ctx, http.MethodPost, cfg.BaseURL, headers, payload)
@@ -577,7 +675,7 @@ func validateGeneric(ctx context.Context, provider string, cfg providers.Provide
 func validateNous(ctx context.Context, apiKey string) validateOutcome {
 	payload, _ := json.Marshal(map[string]any{
 		"model":      providers.NousValidationModel,
-		"messages":   []map[string]string{{"role": "user", "content": "ping"}},
+		"messages":   []map[string]string{{"role": "user", "content": probeMessageContent}},
 		"max_tokens": 1,
 		"stream":     false,
 	})
@@ -607,7 +705,7 @@ func validateCloudflareAI(ctx context.Context, cfg providers.ProviderConfig, api
 	}
 	payload, _ := json.Marshal(map[string]any{
 		"model":      validateDefaultModel("cloudflare-ai"),
-		"messages":   []map[string]string{{"role": "user", "content": "test"}},
+		"messages":   []map[string]string{{"role": "user", "content": probeMessageContent}},
 		"max_tokens": 1,
 	})
 	url := "https://api.cloudflare.com/client/v4/accounts/" + accountID + "/ai/v1/chat/completions"
@@ -626,17 +724,17 @@ func validateCloudflareAI(ctx context.Context, cfg providers.ProviderConfig, api
 	return out
 }
 
-// validateV1M probes v1m's only endpoint. The registry ships no /models for
-// it, so the cheapest call that proves the key works is a one-token System One
-// evaluation; a rejected body still proves the credential, so only 401/403
-// count as invalid.
-func validateV1M(ctx context.Context, apiKey string) validateOutcome {
+// validateSystemOneLane proves a key against a System One lane with the
+// cheapest call the protocol offers: one single-token noul evaluation. Both
+// v1m and Nace Drex answer exactly this shape, so the body, the auth header
+// and the rule that only a 401/403 means an invalid key are shared.
+func validateSystemOneLane(ctx context.Context, apiKey, probeURL, probeModel string) validateOutcome {
 	payload, _ := json.Marshal(map[string]any{
-		"model":     v1mProbeModel,
+		"model":     probeModel,
 		"state":     "probe",
 		"questions": map[string]any{"probe": map[string]string{"type": "noul"}},
 	})
-	status, _, err := validateProbeDo(ctx, http.MethodPost, v1mProbeURL, map[string]string{
+	status, _, err := validateProbeDo(ctx, http.MethodPost, probeURL, map[string]string{
 		"Authorization": "Bearer " + apiKey,
 		"Content-Type":  "application/json",
 	}, payload)
@@ -647,6 +745,10 @@ func validateV1M(ctx context.Context, apiKey string) validateOutcome {
 		valid:     status != http.StatusUnauthorized && status != http.StatusForbidden,
 		supported: true,
 	}
+}
+
+func validateV1M(ctx context.Context, apiKey string) validateOutcome {
+	return validateSystemOneLane(ctx, apiKey, v1mProbeURL, v1mProbeModel)
 }
 
 func validateAzure(ctx context.Context, apiKey string, psd map[string]any) validateOutcome {
@@ -670,7 +772,7 @@ func validateAzure(ctx context.Context, apiKey string, psd map[string]any) valid
 		headers["OpenAI-Organization"] = org
 	}
 	payload, _ := json.Marshal(map[string]any{
-		"messages":   []map[string]string{{"role": "user", "content": "test"}},
+		"messages":   []map[string]string{{"role": "user", "content": probeMessageContent}},
 		"max_tokens": 1,
 	})
 	url := endpoint + "/openai/deployments/" + deployment + "/chat/completions?api-version=" + apiVersion
@@ -684,6 +786,46 @@ func validateAzure(ctx context.Context, apiKey string, psd map[string]any) valid
 		out.message = "Invalid API key or Azure configuration"
 	}
 	return out
+}
+
+func validateOpencode(ctx context.Context, cfg providers.ProviderConfig, psd map[string]any) validateOutcome {
+	model := "deepseek-v4.1-flash-free"
+	if psd != nil {
+		if m, ok := psd["defaultModel"].(string); ok && strings.TrimSpace(m) != "" {
+			model = strings.TrimSpace(m)
+		} else if m, ok := psd["assignedModel"].(string); ok && strings.TrimSpace(m) != "" {
+			model = strings.TrimSpace(m)
+		}
+	}
+	model = strings.TrimPrefix(model, "oc/")
+	model = strings.TrimPrefix(model, "opencode/")
+
+	payload, _ := json.Marshal(map[string]any{
+		"model":      model,
+		"messages":   []map[string]string{{"role": "user", "content": probeMessageContent}},
+		"stream":     true,
+		"max_tokens": 1,
+	})
+	headers := map[string]string{
+		"Authorization":     "Bearer public",
+		"x-opencode-client": "cli",
+		"User-Agent":        "opencode/latest/2.1.4/cli",
+		"Content-Type":      "application/json",
+	}
+	url := strings.TrimSpace(cfg.BaseURL)
+	if url == "" {
+		url = "https://opencode.ai/inference/openai/v1/chat/completions"
+	}
+	status, body, err := validateProbeDo(ctx, http.MethodPost, url, headers, payload)
+	if err != nil {
+		return validateOutcome{supported: true, message: err.Error()}
+	}
+	if status == http.StatusOK {
+		return validateOutcome{valid: true, supported: true}
+	}
+
+	errMsg := probeProviderErrorMessage(body, fmt.Sprintf("OpenCode API error (%d)", status))
+	return validateOutcome{valid: false, supported: true, message: errMsg}
 }
 
 func validateOllamaLocal(ctx context.Context, psd map[string]any) validateOutcome {

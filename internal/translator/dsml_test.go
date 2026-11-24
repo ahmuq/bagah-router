@@ -254,14 +254,13 @@ func TestTranslateOpenAIToClaudeStreamDSML(t *testing.T) {
 		t.Errorf("expected input_json_delta with arguments, got: %s", out2s)
 	}
 
-	// This fork emits the terminal pair with the finish chunk rather than
-	// deferring it until a usage chunk arrives, so it is asserted on out2.
-	EnsureStreamClosed(session)
-	if !strings.Contains(out2s, `"stop_reason":"tool_use"`) {
-		t.Errorf("expected stop_reason tool_use in the finish chunk, got: %s", out2s)
+	// Terminal pair is deferred when no usage arrived; EnsureStreamClosed emits it.
+	tail := EnsureStreamClosed(session)
+	if !strings.Contains(string(tail), `"stop_reason":"tool_use"`) {
+		t.Errorf("expected stop_reason tool_use in terminal, got: %s", tail)
 	}
-	if !strings.Contains(out2s, `"type":"message_stop"`) {
-		t.Errorf("expected message_stop in the finish chunk, got: %s", out2s)
+	if !strings.Contains(string(tail), `"type":"message_stop"`) {
+		t.Errorf("expected message_stop in terminal, got: %s", tail)
 	}
 }
 
@@ -320,9 +319,9 @@ func TestTranslateOpenAIToClaudeStreamDSMLLeadingProseNoDup(t *testing.T) {
 		t.Errorf("DSML markup leaked into final output: %s", out3s)
 	}
 
-	EnsureStreamClosed(session)
-	if !strings.Contains(out3s, `"stop_reason":"tool_use"`) {
-		t.Errorf("expected stop_reason tool_use in the finish chunk, got: %s", out3s)
+	tail := EnsureStreamClosed(session)
+	if !strings.Contains(string(tail), `"stop_reason":"tool_use"`) {
+		t.Errorf("expected stop_reason tool_use in terminal, got: %s", tail)
 	}
 }
 
@@ -371,9 +370,9 @@ func TestTranslateOpenAIToClaudeStreamDSMLSplitTag(t *testing.T) {
 		t.Errorf("DSML markup leaked into final output: %s", out3s)
 	}
 
-	EnsureStreamClosed(session)
-	if !strings.Contains(out3s, `"stop_reason":"tool_use"`) {
-		t.Errorf("expected stop_reason tool_use in the finish chunk, got: %s", out3s)
+	tail := EnsureStreamClosed(session)
+	if !strings.Contains(string(tail), `"stop_reason":"tool_use"`) {
+		t.Errorf("expected stop_reason tool_use in terminal, got: %s", tail)
 	}
 }
 
@@ -421,13 +420,12 @@ func TestTranslateOpenAIToClaudeStreamDSMLSplitTagFlushedAtClose(t *testing.T) {
 				t.Errorf("held-back tail %q lost at stream end, got: %s", tc.want, out2s)
 			}
 
-			// The terminal rides on the finish chunk in this fork.
-			EnsureStreamClosed(session)
-			if !strings.Contains(out2s, `"stop_reason":"end_turn"`) {
-				t.Errorf("expected end_turn in the finish chunk, got: %s", out2s)
+			tail := EnsureStreamClosed(session)
+			if !strings.Contains(string(tail), `"stop_reason":"end_turn"`) {
+				t.Errorf("expected end_turn terminal, got: %s", tail)
 			}
-			if !strings.Contains(out2s, `"type":"message_stop"`) {
-				t.Errorf("expected message_stop in the finish chunk, got: %s", out2s)
+			if !strings.Contains(string(tail), `"type":"message_stop"`) {
+				t.Errorf("expected message_stop in terminal, got: %s", tail)
 			}
 		})
 	}

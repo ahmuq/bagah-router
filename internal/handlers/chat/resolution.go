@@ -3,12 +3,14 @@ package chat
 import (
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/shared"
-	"9router/proxy/internal/log"
 	"9router/proxy/internal/middleware"
+	"9router/proxy/internal/promptcache"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/executor"
 	"9router/proxy/internal/proxy/oauth"
+	"9router/proxy/internal/resilience"
+	"9router/proxy/internal/thinking"
 	json "encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -49,15 +51,35 @@ func NewChatHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *ChatHandler 
 			SimilarityThreshold: 0.95,
 		}, store, cfg.SemanticCacheEnabled)
 	}
+	// Exact-prompt cache: keyed on an identical request body, bounded in BYTES
+	// rather than entries so its footprint stays predictable on the small host
+	// this gateway runs on. Only armed when the semantic cache is on — they are
+	// two halves of one feature and a caller that turned caching off does not
+	// want either half running.
+	var pc *promptcache.Cache
+	if cfg != nil && cfg.SemanticCacheEnabled() {
+		pc = promptcache.NewWithConfig(promptcache.Config{
+			Capacity:      cfg.SemanticCacheMaxEntries(),
+			TTL:           time.Duration(cfg.SemanticCacheTTL()) * time.Minute,
+			MaxBytes:      promptcache.DefaultMaxBytes,
+			MaxEntryBytes: promptcache.DefaultMaxEntryBytes,
+		})
+	}
+	// Provider-level admission control. Defaults only: the breaker is
+	// per-provider and the semaphore per provider:account:proxy, so neither
+	// needs per-connection configuration to be useful.
 	return &ChatHandler{
 		Repo: repo,
 		Client: &http.Client{
 			Transport: transport,
 			Timeout:   0, // no timeout for streaming support
 		},
-		TokenSaver:    cfg,
-		SemanticCache: sc,
-		stickyState:   make(map[string]*comboStickyState),
+		TokenSaver:      cfg,
+		SemanticCache:   sc,
+		PromptCache:     pc,
+		Resilience:      resilience.DefaultController(),
+		stickyState:     make(map[string]*comboStickyState),
+		SessionAffinity: NewSessionAffinityStore(10000, 2*time.Hour),
 	}
 }
 
@@ -91,6 +113,45 @@ func resolveProviderAlias(alias string) string {
 // without combo or alias resolution (used when iterating combo entries).
 // If the entry has no "/" (i.e. it's a combo name), it resolves the combo
 // and returns its first concrete model with the combined model list.
+// resolveAliasChain follows exact model aliases to their final target (max 16
+// hops, cycles refused), mirroring the reference's routing alias resolution.
+// A cycle is a mapping an operator made by mistake; breaking it with a hard
+// stop is better than an infinite loop on the request path, and the failed
+// request is itself the diagnostic.
+func (h *ChatHandler) resolveAliasChain(modelStr string) (string, bool, error) {
+	if h.Repo == nil {
+		return "", false, nil
+	}
+	current := modelStr
+	resolved := false
+	seen := make(map[string]bool, 4)
+	const maxHops = 16
+	for i := 0; i < maxHops; i++ {
+		target, err := h.Repo.GetModelAlias(current)
+		if err != nil {
+			// Fail closed: treating an unreadable alias table as "no alias"
+			// forwarded the alias name itself as a literal model id.
+			return "", false, fmt.Errorf("read model alias %q: %w", current, err)
+		}
+		if target == "" || target == current {
+			return current, resolved, nil
+		}
+		if seen[current] {
+			// A cycle is a mapping an operator made by mistake. Resolving it
+			// to one of its own members would hand chat a provider that does
+			// not exist; say what is wrong instead.
+			return "", false, fmt.Errorf("routing alias cycle at %q (requested %q)", current, modelStr)
+		}
+		seen[current] = true
+		current = target
+		resolved = true
+	}
+	// Exhausting the ladder means the chain is longer than this gateway is
+	// willing to walk; answering with an intermediate alias would forward a
+	// name no provider knows.
+	return "", false, fmt.Errorf("routing alias chain exceeds %d hops (requested %q)", maxHops, modelStr)
+}
+
 func (h *ChatHandler) resolveModelEntry(entry string) *ModelInfo {
 	return h.resolveModelEntryGuarded(entry, nil, nil)
 }
@@ -147,6 +208,10 @@ func (h *ChatHandler) resolveModelEntryGuarded(entry string, visiting map[string
 		if connInfo, ok := connMap[prefix]; ok && connInfo != nil {
 			return &ModelInfo{Provider: connInfo.Provider, Model: model, ConnectionID: connInfo.ConnectionID}
 		}
+		normPrefix := strings.ToLower(strings.ReplaceAll(prefix, " ", "-"))
+		if connInfo, ok := connMap[normPrefix]; ok && connInfo != nil {
+			return &ModelInfo{Provider: connInfo.Provider, Model: model, ConnectionID: connInfo.ConnectionID}
+		}
 	}
 
 	provider := resolveProviderAlias(prefix)
@@ -162,103 +227,78 @@ func (h *ChatHandler) resolveModelEntryGuarded(entry string, visiting map[string
 				}
 			}
 		}
+		return &ModelInfo{Provider: provider, Model: model}
+	}
+
+	if _, ok := providers.KnownProviders[prefix]; ok {
+		return &ModelInfo{Provider: prefix, Model: model}
+	}
+
+	if connMap == nil && h.Repo != nil {
+		if prov, connID, ok := h.Repo.ResolveConnectionRoutingByPrefix(prefix); ok {
+			return &ModelInfo{Provider: prov, Model: model, ConnectionID: connID}
+		}
 	}
 
 	return &ModelInfo{Provider: provider, Model: model}
 }
 
-// resolveAliasChain follows exact model aliases to their final target (max 16
-// hops, cycles refused), mirroring the reference's routing alias resolution.
-// A cycle is a mapping an operator made by mistake; breaking it with a hard
-// stop is better than an infinite loop on the request path, and the failed
-// request is itself the diagnostic.
-func (h *ChatHandler) resolveAliasChain(modelStr string) (string, bool, error) {
-	if h.Repo == nil {
-		return "", false, nil
+// normalizeWebComboSeats auto-appends /search or /fetch for bare provider names
+// in webSearch and webFetch combos, preserving compatibility with legacy combo definitions.
+func normalizeWebComboSeats(kind *string, seats []string) {
+	if kind == nil {
+		return
 	}
-	current := modelStr
-	resolved := false
-	seen := make(map[string]bool, 4)
-	const maxHops = 16
-	for i := 0; i < maxHops; i++ {
-		target, err := h.Repo.GetModelAlias(current)
-		if err != nil {
-			// Fail closed: treating an unreadable alias table as "no alias"
-			// forwarded the alias name itself as a literal model id.
-			return "", false, fmt.Errorf("read model alias %q: %w", current, err)
-		}
-		if target == "" || target == current {
-			return current, resolved, nil
-		}
-		if seen[current] {
-			// A cycle is a mapping an operator made by mistake. Resolving it
-			// to one of its own members would hand chat a provider that does
-			// not exist; say what is wrong instead.
-			return "", false, fmt.Errorf("routing alias cycle at %q (requested %q)", current, modelStr)
-		}
-		seen[current] = true
-		current = target
-		resolved = true
+	suffix := ""
+	switch *kind {
+	case "webSearch":
+		suffix = "/search"
+	case "webFetch":
+		suffix = "/fetch"
+	default:
+		return
 	}
-	// Exhausting the ladder means the chain is longer than this gateway is
-	// willing to walk; answering with an intermediate alias would forward a
-	// name no provider knows.
-	return "", false, fmt.Errorf("routing alias chain exceeds %d hops (requested %q)", maxHops, modelStr)
+	for i, seat := range seats {
+		if !strings.Contains(seat, "/") {
+			seats[i] = seat + suffix
+		}
+	}
 }
 
-// maxNestedComboDepth bounds combo-in-combo expansion. A cycle is already
-// refused by the visiting set; the depth cap also stops a pathological (but
-// acyclic) ladder of distinct combos from spending the request path walking an
-// operator's accidental chain. Upstream uses the same limit (#5307).
-const maxNestedComboDepth = 5
-
-// expandComboModels recursively expands combo-name entries into concrete
-// "provider/model" leaves, keeping order and deduping consecutive identical
-// leaves so a nested combo can't create pointless rotation slots. A combo
-// already being expanded on this path is skipped (cycle guard), and expansion
-// stops past maxNestedComboDepth. Inner-combo strategies are not applied here;
-// the top-level combo's strategy governs the flattened list.
+// expandComboModels recursively expands combo names into concrete model leaves
+// with cycle detection (visiting map) and max depth guard (max 5).
 func (h *ChatHandler) expandComboModels(models []string, visiting map[string]bool, depth int) []string {
-	if depth > maxNestedComboDepth {
+	if depth > 5 {
 		return nil
 	}
-	out := make([]string, 0, len(models))
+	var out []string
 	for _, m := range models {
 		if !strings.Contains(m, "/") {
-			if h.Repo == nil {
+			if h.Repo == nil || visiting[m] {
 				continue
 			}
-			if visiting[m] {
-				log.Warn("combo", "cyclic combo reference detected, skipping", "combo", m)
-				continue
-			}
-			expanded := false
 			if combo, err := h.Repo.GetComboByName(m); err == nil && combo != nil && combo.Models != "" {
 				subModels := combo.ModelNames()
 				if len(subModels) == 0 {
 					_ = json.Unmarshal([]byte(combo.Models), &subModels)
 				}
 				if len(subModels) > 0 {
+					normalizeWebComboSeats(combo.Kind, subModels)
 					if visiting == nil {
 						visiting = make(map[string]bool, 4)
 					}
 					visiting[m] = true
-					out = append(out, h.expandComboModels(subModels, visiting, depth+1)...)
+					expanded := h.expandComboModels(subModels, visiting, depth+1)
 					delete(visiting, m)
-					expanded = true
+					out = append(out, expanded...)
+					continue
 				}
 			}
-			if expanded {
+			if aliasTarget, err := h.Repo.GetModelAlias(m); err == nil && aliasTarget != "" && strings.Contains(aliasTarget, "/") {
+				m = aliasTarget
+			} else {
 				continue
 			}
-			aliasTarget, err := h.Repo.GetModelAlias(m)
-			if err != nil || aliasTarget == "" || !strings.Contains(aliasTarget, "/") {
-				// A bare name that is neither a combo nor an alias has no
-				// provider/model leaves behind it; forwarding it would only
-				// fail resolution later.
-				continue
-			}
-			m = aliasTarget
 		}
 		if len(out) == 0 || out[len(out)-1] != m {
 			out = append(out, m)
@@ -267,11 +307,15 @@ func (h *ChatHandler) expandComboModels(models []string, visiting map[string]boo
 	return out
 }
 
-// flattenComboModels resolves a combo's stored members into the concrete
-// "provider/model" list the fallback loop iterates. See expandComboModels for
-// the nesting rules.
+// flattenComboModels recursively expands combo-name entries into concrete
+// "provider/model" leaves, keeping order and deduping consecutive identical
+// leaves so a nested combo can't create pointless rotation slots. Guards
+// against cyclic combo references by skipping recursive cycles. Inner-combo
+// strategies are not applied here; the top-level combo's strategy governs
+// the flattened list.
 func (h *ChatHandler) flattenComboModels(models []string) ([]string, error) {
-	expanded := h.expandComboModels(models, make(map[string]bool), 0)
+	seen := make(map[string]bool)
+	expanded := h.expandComboModels(models, seen, 0)
 	if len(expanded) == 0 {
 		return nil, fmt.Errorf("combo has no valid leaf models")
 	}
@@ -304,6 +348,10 @@ func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
 	}
 	// Strip [1m] context marker before resolution (PR #3691)
 	modelStr = stripModelContextMarker(modelStr)
+	// A "(level)" thinking suffix is a request override, not part of the model
+	// id, so it comes off before the name is resolved against the aliases and
+	// the combos — otherwise "mycombo(high)" resolves to neither.
+	modelStr, _ = thinking.ParseSuffix(modelStr)
 
 	// 0. Exact alias, BEFORE the provider/model split. An alias like
 	// "bansos/DeepSeek-V4.1" contains a slash but is not a provider path —
@@ -393,6 +441,7 @@ func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
 				_ = json.Unmarshal([]byte(combo.Models), &modelStrings)
 			}
 			if len(modelStrings) > 0 {
+				normalizeWebComboSeats(combo.Kind, modelStrings)
 				// Flatten nested combos into concrete leaves so rotation covers
 				// every reachable model (a nested combo entry used to collapse to
 				// its first leaf, so combo-wombo -> free-tier never rotated).
@@ -434,6 +483,24 @@ func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
 	// Outside the Repo guard so it resolves with nil Repo / an empty DB.
 	if codexOnlyModelSlug(modelStr) {
 		return &ModelInfo{Provider: "codex", Model: modelStr}, nil
+	}
+
+	// A bare `claude-*` id infers provider "anthropic" (API key). When no
+	// anthropic connection is active but a Claude OAuth connection is, switch to
+	// "claude" instead of failing with "No active credentials for provider:
+	// anthropic" (upstream 29f3db11 parity, src/sse/services/model.js fallbackToClaudeOAuth).
+	if strings.HasPrefix(strings.ToLower(modelStr), "claude-") {
+		provider := "anthropic"
+		if h.Repo != nil {
+			anthropicConns, _ := h.Repo.GetProviderConnections("anthropic", true)
+			if len(anthropicConns) == 0 {
+				claudeConns, _ := h.Repo.GetProviderConnections("claude", true)
+				if len(claudeConns) > 0 {
+					provider = "claude"
+				}
+			}
+		}
+		return &ModelInfo{Provider: provider, Model: modelStr}, nil
 	}
 
 	// 3.5 Check if it's a bare provider alias (e.g., "ag" -> "antigravity")
@@ -591,4 +658,10 @@ func (h *ChatHandler) resolveComboRouting(comboName string, fallbackStrategy str
 	}
 
 	return strategy, stickyLimit, ""
+}
+
+// isCopilotResponsesModel reports whether a resolved GitHub Copilot model id is
+// served by the Responses-native upstream (GPT-6.x / GPT-5.5+).
+func isCopilotResponsesModel(provider, model string) bool {
+	return executor.IsCopilotResponsesModel(provider, model)
 }

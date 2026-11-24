@@ -22,6 +22,7 @@ import (
 	internalproxy "9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/oauth"
 	"9router/proxy/internal/translator"
+	"9router/proxy/internal/updater"
 )
 
 // CredentialFallbacks maps search/tool providers to the primary chat provider whose API key can be reused.
@@ -62,7 +63,25 @@ func (h *ChatHandler) resolveProviderProxyPoolID(provider string, excluded map[s
 		return "", nil
 	}
 	settings, err := h.Repo.GetSettings()
-	if err != nil || settings == nil || settings.ProviderStrategies == nil {
+	if err != nil {
+		return "", nil
+	}
+	return h.resolveProviderProxyPoolIDFrom(provider, excluded, settings)
+}
+
+// resolveProviderProxyPoolIDFrom is resolveProviderProxyPoolID against an
+// already-read settings row.
+//
+// The pool walk advances once per egress, and a bulk-imported pool is one
+// row per proxy, so re-reading settings per step is 1+N statements over a
+// pool that can hold hundreds of entries (AGENTS.md §4.A). The walk reads the
+// row once and passes it down.
+func (h *ChatHandler) resolveProviderProxyPoolIDFrom(
+	provider string,
+	excluded map[string]bool,
+	settings *db.SettingsData,
+) (string, error) {
+	if settings == nil || settings.ProviderStrategies == nil {
 		return "", nil
 	}
 	var singleID, rotate string
@@ -122,30 +141,94 @@ func (h *ChatHandler) rotatedActiveProxyPoolWithin(provider, strategy string, ex
 	if h.Repo == nil {
 		return "", nil
 	}
-	ids := h.Repo.ActivePoolIDs()
-	if len(ids) == 0 {
+	allIDs := h.Repo.ActivePoolIDs()
+	if len(allIDs) == 0 {
 		return "", nil
 	}
-	if len(excluded) > 0 {
-		usable := make([]string, 0, len(ids))
-		for _, id := range ids {
-			if !excluded[id] {
-				usable = append(usable, id)
+
+	hasCooling := hasProxyCooldownSupport(provider)
+	now := time.Now()
+
+	if strings.ToLower(strings.TrimSpace(strategy)) == "random" {
+		usable := make([]string, 0, len(allIDs))
+		fresh := make([]string, 0, len(allIDs))
+		for _, id := range allIDs {
+			if excluded[id] {
+				continue
+			}
+			usable = append(usable, id)
+			if !hasCooling || !poolCoolingDown(provider, id, now) {
+				fresh = append(fresh, id)
 			}
 		}
 		if len(usable) == 0 {
 			return "", errNoUsablePool
 		}
-		ids = usable
+		if len(fresh) > 0 {
+			return fresh[rand.IntN(len(fresh))], nil
+		}
+		return usable[rand.IntN(len(usable))], nil
 	}
-	if strings.ToLower(strings.TrimSpace(strategy)) == "random" {
-		return ids[rand.IntN(len(ids))], nil
-	}
+
 	// Keyed on the resolved alias so `oc` and `opencode` share one cursor: they
 	// are the same provider and must advance together.
-	cursor, _ := poolRotationCursors.LoadOrStore(providers.ResolveAlias(provider), new(atomic.Uint64))
-	idx := cursor.(*atomic.Uint64).Add(1) - 1
-	return ids[idx%uint64(len(ids))], nil
+	//
+	// Scan forward over the stable allIDs list from the cursor position rather
+	// than indexing into a pre-filtered slice: removing an excluded or cooled
+	// entry from a filtered slice shifts every subsequent index by -1 while the
+	// cursor also advances by +1, skipping every second pool.
+	raw, _ := poolRotationCursors.LoadOrStore(providers.ResolveAlias(provider), new(atomic.Uint64))
+	cursor := raw.(*atomic.Uint64)
+	n := uint64(len(allIDs))
+
+	// Claim the starting position with Add(1)-1, never Load followed by a later
+	// Store: Load/Store is a read-then-write, so two concurrent callers read the
+	// same cursor and both hand back the pool that one of them should have
+	// taken. Add(1)-1 gives every caller its own index, which is what makes the
+	// rotation advance under concurrency at all.
+	start := cursor.Add(1) - 1
+
+	// Pass 1: pick the next unexcluded, non-cooling pool in exact 1-by-1 order.
+	if hasCooling {
+		for offset := uint64(0); offset < n; offset++ {
+			id := allIDs[(start+offset)%n]
+			if excluded[id] || poolCoolingDown(provider, id, now) {
+				continue
+			}
+			advancePoolCursorPast(cursor, start+offset+1)
+			return id, nil
+		}
+	}
+
+	// Pass 2: either provider has no cooldown tracking or every unexcluded pool
+	// is currently cooling — pick the next unexcluded pool in 1-by-1 order.
+	for offset := uint64(0); offset < n; offset++ {
+		id := allIDs[(start+offset)%n]
+		if excluded[id] {
+			continue
+		}
+		advancePoolCursorPast(cursor, start+offset+1)
+		return id, nil
+	}
+
+	return "", errNoUsablePool
+}
+
+// advancePoolCursorPast records that every position below target has been
+// considered, so the next request starts at the first pool this one did not
+// look at rather than re-scanning a run of parked egresses.
+//
+// It only ever moves the cursor forward. The claim above already advanced it by
+// one, and a slower caller whose scan landed earlier must not pull the cursor
+// back over positions a faster caller has since consumed — that would hand the
+// same pool out twice, which is the bug this exists to prevent.
+func advancePoolCursorPast(cursor *atomic.Uint64, target uint64) {
+	for {
+		current := cursor.Load()
+		if current >= target || cursor.CompareAndSwap(current, target) {
+			return
+		}
+	}
 }
 
 // providerStrategyKeys lists the settings keys a provider's pool may be stored
@@ -241,9 +324,6 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 	var conn *models.ProviderConnection
 	var err error
 	isProbe := handlerutil.IsProbeContext(ctx)
-	// The service kind rides on the context for media lanes (image, video, tts,
-	// stt, embedding, search, fetch). An empty kind is a text chat, which every
-	// active connection can serve.
 	serviceKind := handlerutil.GetServiceKind(ctx)
 
 	if connectionID != "" {
@@ -269,9 +349,20 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 		// enable/disable toggle a no-op for every pinned request.
 		ineligible, reason := h.pinnedConnectionIneligible(conn, excludeIDs, model, serviceKind)
 		if ineligible && isProbe && conn.IsActive == 1 && !slices.Contains(excludeIDs, conn.ID) {
-			if strings.HasPrefix(reason, "account cooldown") || strings.HasPrefix(reason, "model lock") || reason == "quota cache" {
+			// A reauth_required account whose park has run out returns as a
+			// normal probe candidate; while parked it stays ineligible.
+			parked := false
+			if db.ConnectionRequiresReauth(conn.Data) {
+				if until, ok := db.ConnectionOAuthLockUntil(conn.Data); ok && until.After(time.Now()) {
+					parked = true
+				}
+			}
+			if !parked &&
+				(strings.HasPrefix(reason, "account cooldown") || strings.HasPrefix(reason, "model lock") || reason == "quota cache") {
 				// Probes bypass cooldown / locks to test actual upstream reachability,
 				// but must still honor model enablement, disabled accounts, and strict assignment.
+				// A parked dead grant stays ineligible even under a probe: the
+				// upstream answer is already known (401 invalid access token).
 				ineligible = false
 			}
 		}
@@ -297,16 +388,6 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 		connections, queryErr := h.Repo.GetProviderConnections(provider, true)
 		if queryErr != nil {
 			return nil, nil, fmt.Errorf("failed to query connections for %s: %w", provider, queryErr)
-		}
-		// A media request must not rotate into an account the operator disabled
-		// for that kind: a healthy text account is not necessarily a healthy
-		// image or voice account, and the failure downstream is a provider
-		// error the operator cannot act on.
-		if serviceKind != "" {
-			connections = filterConnectionsForServiceKind(connections, serviceKind)
-			if len(connections) == 0 {
-				return nil, nil, fmt.Errorf("no active connections for provider: %s", provider)
-			}
 		}
 		if len(connections) == 0 {
 			if fallbackProvider, ok := CredentialFallbacks[provider]; ok {
@@ -352,6 +433,26 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			return nil, nil, fmt.Errorf("no connection for provider %s has model %s enabled", provider, model)
 		}
 
+		// Qoder has no refresh grant: an expired device token is terminal, so a
+		// credential past its persisted expiresAt must be skipped here rather
+		// than handed to the executor to fail upstream. Only qoder/qoder-cn are
+		// affected; a legacy row with a null expiry stays usable.
+		connections = filterExpiredQoderConnections(provider, connections)
+		if len(connections) == 0 {
+			return nil, nil, fmt.Errorf("no active connections for provider: %s", provider)
+		}
+
+		// Service-kind and media eligibility filter: connections with
+		// media disabled are excluded from media requests (image, video,
+		// tts, stt, embedding, search, fetch). Text chat requests (empty
+		// serviceKind) keep all active connections.
+		if serviceKind != "" {
+			connections = filterConnectionsForServiceKind(connections, serviceKind)
+			if len(connections) == 0 {
+				return nil, nil, fmt.Errorf("no active connections for provider: %s", provider)
+			}
+		}
+
 		// Node state before rotation: a node whose contract has ended, or whose
 		// lifetime token quota is spent, must not receive the request at all — and
 		// the verdict comes from the same helper the dispatch path asks, so a node
@@ -365,56 +466,119 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			return nil, nil, h.providerLimitError(ctx, provider, refusal)
 		}
 
-		// Rotate only connections eligible for the requested model.
-		if len(connections) > 1 && settingsErr == nil && settings != nil {
-			strat := connRotationStrategy(settings, provider)
-			if strat.RotateStrategy != "" && strat.RotateStrategy != "none" {
-				connections = h.applyConnectionStrategy(connections, strat)
-			}
-		}
-
 		excludeSet := make(map[string]bool, len(excludeIDs))
 		for _, id := range excludeIDs {
 			excludeSet[id] = true
 		}
 
+		sessionID := handlerutil.GetSessionID(ctx)
 		conn = nil
 		var cooldownUntil time.Time
 		var inCooldown []*models.ProviderConnection
 		now := time.Now()
-		for _, c := range connections {
-			if excludeSet[c.ID] {
-				continue
-			}
-			// The strategy sweep reorders the whole candidate list, so the
-			// account filter runs again on the row actually reached.
-			if !codexAccountServesModel(c, model) {
-				continue
-			}
-			// Per-model lock and quota cache first: an account parked for
-			// this model carries no cooldown to shorten, so it must not enter
-			// the forced pool either (h.connectionModelBlocked).
-			if !isProbe {
-				if h.connectionModelBlocked(c, provider, model) {
-					continue
-				}
-				// Account-scoped cooldown. An account whose quota is spent, or
-				// whose OAuth grant the provider already rejected, is skipped
-				// before it is selected — round-robin otherwise kept handing out
-				// dead accounts until a live 429/401 locked them, and a rejected
-				// grant cost a token-endpoint call on every request until the IP
-				// was rate limited. Upstream parity: filterAvailableAccounts.
-				if until, ok := db.ConnectionBlockedUntil(c.Data); ok && until.After(now) {
-					inCooldown = append(inCooldown, c)
-					if cooldownUntil.IsZero() || until.Before(cooldownUntil) {
-						cooldownUntil = until
-					}
-					continue
-				}
-			}
-			conn = c
-			break
+
+		var strat db.ProviderStrategy
+		hasStrat := false
+		affinityEligible := false
+		if settingsErr == nil && settings != nil {
+			strat = connRotationStrategy(settings, provider)
+			hasStrat = strat.RotateStrategy != "" && strat.RotateStrategy != "none"
+			affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
 		}
+
+		// Check session affinity if rotation is configured and a session is identified
+		if !isProbe && sessionID != "" && affinityEligible {
+			if boundID, ok := h.getSessionAffinity().Get(provider, model, sessionID); ok && boundID != "" {
+				var boundConn *models.ProviderConnection
+				for _, c := range connections {
+					if c.ID == boundID {
+						boundConn = c
+						break
+					}
+				}
+				if boundConn != nil && !excludeSet[boundConn.ID] && codexAccountServesModel(boundConn, model) {
+					if serviceKind == "" || boundConn.IsMediaActive(serviceKind) {
+						if !h.connectionModelBlocked(boundConn, provider, model) {
+							if until, ok := db.ConnectionBlockedUntil(boundConn.Data); !ok || !until.After(now) {
+								conn = boundConn
+							}
+						}
+					}
+				}
+				// If bound connection is no longer eligible (in cooldown, blocked, or not in candidate list),
+				// evict the dead binding so rotation can advance to an eligible account.
+				if conn == nil {
+					h.getSessionAffinity().Evict(provider, model, sessionID)
+				}
+			}
+		}
+
+		if conn == nil {
+			// Rotate only connections eligible for the requested model.
+			// New session distribution uses round-robin with effective stickyLimit = 1 across
+			// candidate accounts so distinct sessions alternate evenly.
+			// Same reason as the failover loop: the strategy stamps the row it
+			// picks, so a Codex account parked until its quota reset must not
+			// consume the rotation slot before this loop skips it again.
+			connections = filterCodexQuotaExhausted(provider, connections)
+			if len(connections) > 1 && hasStrat {
+				effectiveStrat := strat
+				if sessionID != "" && affinityEligible {
+					effectiveStrat.StickyLimit = 1
+				}
+				connections = h.applyConnectionStrategy(connections, effectiveStrat)
+			}
+
+			for _, c := range connections {
+				if excludeSet[c.ID] {
+					continue
+				}
+				// The strategy sweep reorders the whole candidate list, so the
+				// account filter runs again on the row actually reached.
+				if !codexAccountServesModel(c, model) {
+					continue
+				}
+				// Per-model lock and quota cache first: an account parked for
+				// this model carries no cooldown to shorten, so it must not enter
+				// the forced pool either (h.connectionModelBlocked).
+				// A parked dead grant is terminal only while its park is active:
+				// once oauthLockedUntil runs out the account returns as a
+				// normal candidate (the park is a cooldown, not a disable).
+				// While parked even a probe (which otherwise bypasses cooldowns
+				// to test live reachability) must not re-pick it — the upstream
+				// answer is already known (401 invalid token).
+				if db.ConnectionRequiresReauth(c.Data) {
+					if until, ok := db.ConnectionOAuthLockUntil(c.Data); ok && until.After(now) {
+						inCooldown = append(inCooldown, c)
+						if cooldownUntil.IsZero() || until.Before(cooldownUntil) {
+							cooldownUntil = until
+						}
+						continue
+					}
+				}
+				if !isProbe {
+					if h.connectionModelBlocked(c, provider, model) {
+						continue
+					}
+					// Account-scoped cooldown. An account whose quota is spent, or
+					// whose OAuth grant the provider already rejected, is skipped
+					// before it is selected — round-robin otherwise kept handing out
+					// dead accounts until a live 429/401 locked them, and a rejected
+					// grant cost a token-endpoint call on every request until the IP
+					// was rate limited. Upstream parity: filterAvailableAccounts.
+					if until, ok := db.ConnectionBlockedUntil(c.Data); ok && until.After(now) {
+						inCooldown = append(inCooldown, c)
+						if cooldownUntil.IsZero() || until.Before(cooldownUntil) {
+							cooldownUntil = until
+						}
+						continue
+					}
+				}
+				conn = c
+				break
+			}
+		}
+
 		if conn == nil && forceFallbackEnabled(settings) {
 			// The operator asked for traffic to keep flowing while every
 			// account is cooling down, so take the account that frees up
@@ -426,6 +590,11 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 				log.Warn("connections", "all accounts in cooldown, forcing the soonest to reset",
 					"provider", provider, "conn", forced.ID, "reset", until.UTC().Format(time.RFC3339))
 			}
+		}
+
+		// Optimistically bind session to the selected connection
+		if conn != nil && !isProbe && sessionID != "" && affinityEligible {
+			h.getSessionAffinity().Bind(provider, model, sessionID, conn.ID)
 		}
 		if conn == nil {
 			// Every candidate was in cooldown, so say when the first one comes
@@ -445,6 +614,7 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			return nil, nil, fmt.Errorf("failed to parse connection data: %w", err)
 		}
 	}
+	connData.AuthType = conn.AuthType
 	// The dashboard's proxy assignment endpoint (upstream parity) stores the
 	// binding in providerSpecificData.proxyPoolId, while the top-level field is
 	// what this resolver reads. Accept both so a pool bound from either writer
@@ -530,14 +700,17 @@ func (h *ChatHandler) pinnedConnectionIneligible(conn *models.ProviderConnection
 	if conn == nil {
 		return true, "nil connection"
 	}
-	if len(serviceKind) > 0 && serviceKind[0] != "" && !conn.IsMediaActive(serviceKind[0]) {
-		return true, "media disabled for " + serviceKind[0]
-	}
 	if conn.IsActive != 1 {
 		return true, "disabled"
 	}
 	if slices.Contains(excludeIDs, conn.ID) {
 		return true, "excluded"
+	}
+	if len(serviceKind) > 0 && serviceKind[0] != "" {
+		kind := serviceKind[0]
+		if !conn.IsMediaActive(kind) {
+			return true, "media disabled for " + kind
+		}
 	}
 	if until, ok := db.ConnectionBlockedUntil(conn.Data); ok && until.After(time.Now()) {
 		return true, "account cooldown until " + until.UTC().Format(time.RFC3339)
@@ -611,6 +784,47 @@ func filterConnectionsByEnabledModels(provider string, conns []*models.ProviderC
 	return kept
 }
 
+// filterExpiredQoderConnections drops qoder/qoder-cn connections whose persisted
+// token expiry has passed. Qoder device tokens carry no refresh grant, so an
+// expired credential is terminal and must not be selected for a request. Rows
+// with no expiry (legacy logins) are kept; every other provider is untouched.
+func filterExpiredQoderConnections(provider string, conns []*models.ProviderConnection) []*models.ProviderConnection {
+	if provider != "qoder" && provider != "qoder-cn" {
+		return conns
+	}
+	kept := make([]*models.ProviderConnection, 0, len(conns))
+	for _, c := range conns {
+		if c == nil {
+			continue
+		}
+		var data map[string]any
+		if err := json.Unmarshal([]byte(c.Data), &data); err != nil {
+			// Unreadable blob: keep the row rather than drop it on a parse error.
+			kept = append(kept, c)
+			continue
+		}
+		if oc := providers.ParseOAuthConnection(data); oc != nil && oc.IsExpired() {
+			continue
+		}
+		kept = append(kept, c)
+	}
+	return kept
+}
+
+// filterConnectionsForServiceKind keeps only connections whose media capability allows serviceKind.
+func filterConnectionsForServiceKind(conns []*models.ProviderConnection, serviceKind string) []*models.ProviderConnection {
+	if serviceKind == "" {
+		return conns
+	}
+	out := make([]*models.ProviderConnection, 0, len(conns))
+	for _, c := range conns {
+		if c != nil && c.IsMediaActive(serviceKind) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // quotaCacheBlocked reports whether a provider's in-memory quota cache says
 // this connection must not serve the request. Each provider keeps its own
 // cache, so this dispatches per provider and never crosses them (AGENTS.md
@@ -630,6 +844,18 @@ func quotaCacheBlocked(provider, connectionID, model string) bool {
 	return false
 }
 
+func (h *ChatHandler) getSessionAffinity() *SessionAffinityStore {
+	if h == nil {
+		return nil
+	}
+	h.sessionAffinityMu.Lock()
+	defer h.sessionAffinityMu.Unlock()
+	if h.SessionAffinity == nil {
+		h.SessionAffinity = NewSessionAffinityStore(10000, 2*time.Hour)
+	}
+	return h.SessionAffinity
+}
+
 // GetProviderConfig returns the upstream configuration for a provider.
 func (h *ChatHandler) GetProviderConfig(provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
 	return h.getProviderConfig(provider, connData)
@@ -647,7 +873,7 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 		//
 		// A custom node's baseUrl is a PREFIX rather than an endpoint the
 		// operator named, so it is completed by a different rule (#768).
-		baseURL := compatibleNodeLaneURL(provider, connectionAPIType(connData), connData.BaseURL)
+		baseURL := CompatibleNodeLaneURL(provider, connectionAPIType(connData), connData.BaseURL)
 		if cfg, ok := providers.KnownProviders[provider]; ok {
 			cloned := cfg
 			cloned.BaseURL = baseURL
@@ -670,7 +896,7 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 		}
 		if node != nil && nodeData != nil && nodeData.BaseURL != "" {
 			baseCfg = &providers.ProviderConfig{
-				BaseURL:    compatibleNodeLaneURL(provider, nodeData.APIType, nodeData.BaseURL),
+				BaseURL:    CompatibleNodeLaneURL(provider, nodeData.APIType, nodeData.BaseURL),
 				AuthHeader: constants.HeaderAuthorization,
 				AuthScheme: constants.AuthSchemeBearer,
 			}
@@ -703,38 +929,96 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 		return nil, fmt.Errorf("provider %q has no baseUrl in connection data and is not in KnownProviders", provider)
 	}
 
-	// Check if this connection uses an Edge Relay Proxy Pool (Vercel, Cloudflare, Deno)
+	// A compatible node's wire format comes from the same table its lane comes
+	// from (providers.CompatibleNodeWires), so the two cannot drift apart —
+	// that drift was the "no choices in OpenAI response" bug: the lane sent
+	// the request to /messages while the format machinery still treated the
+	// upstream as Chat Completions.
+	if format := compatibleNodeFormat(provider); format != "" && baseCfg.Format == "" {
+		cloned := *baseCfg
+		cloned.Format = format
+		baseCfg = &cloned
+	}
+
+	// An edge relay pool (vercel/cloudflare/deno/netlify) is not a CONNECT proxy:
+	// it forwards on x-relay-target / x-relay-path. It used to be applied here by
+	// rewriting BaseURL to the relay host and stamping those headers into
+	// StaticHeaders, which made relay support a per-provider convention — every
+	// executor that built its own request had to re-apply it by hand, and the
+	// ones that did not (trae, zed, windsurf, the embeddings lane) leaked the
+	// operator's real IP or sent a provider path to the relay's root.
+	//
+	// The relay now travels with the connection's client (proxy.RelayTransport),
+	// which moves the dial and names the URL the caller actually built. BaseURL
+	// therefore stays the real provider endpoint, and this function only records
+	// which relay fronts the connection so an executor can opt out of a transport
+	// the relay cannot carry.
 	if connData != nil {
-		var relayURL string
-		var noProxy string
-
-		if connData.ProxyPoolID != "" {
-			if pool, err := h.Repo.GetProxyPool(connData.ProxyPoolID); err == nil && pool != nil && pool.IsActive {
-				if pool.IsEdgeRelay() {
-					relayURL = pool.NextURL()
-					noProxy = pool.NoProxy
-					logProxyOnce(connData.ProxyPoolID, relayURL, pool.Type)
-				}
-			}
-		}
-		if relayURL == "" && connData.ProviderSpecificData != nil {
-			if u, ok := connData.ProviderSpecificData["vercelRelayUrl"].(string); ok && u != "" {
-				relayURL = u
-				if np, ok := connData.ProviderSpecificData["connectionNoProxy"].(string); ok {
-					noProxy = np
-				}
-			}
-		}
-
+		relayURL, noProxy := h.resolveEdgeRelay(connData)
 		if relayURL != "" && !internalproxy.ShouldBypassNoProxy(baseCfg.BaseURL, noProxy) {
 			cloned := *baseCfg
-			cloned.StaticHeaders = internalproxy.BuildEdgeRelayHeaders(baseCfg.BaseURL, cloned.StaticHeaders)
-			cloned.BaseURL = relayURL
-			return h.applyProviderOverrides(provider, &cloned), nil
+			cloned.RelayURL = relayURL
+			baseCfg = &cloned
 		}
 	}
 
-	return h.applyProviderOverrides(provider, baseCfg), nil
+	// Stamp the pool this connection routed through onto the config, so
+	// resilienceProxyKey reads it back and the breaker and semaphore key on
+	// provider+pool rather than on the provider alone.
+	//
+	// Without this the egress component was always "direct": nothing in the
+	// production path recorded the pool, only tests fabricated it, so one dead
+	// pool still opened the provider's single breaker and took every other
+	// egress with it.
+	//
+	// This is a field on ProviderConfig rather than a HeaderOverrides entry,
+	// which is where it used to be expected to live: that map is applied to the
+	// outbound request (internal/proxy/openai.go), so an internal key written
+	// there is sent to every upstream provider. It follows RelayURL — a
+	// gateway-internal value the executors read, never one they forward.
+	if connData != nil && connData.ProxyPoolID != "" {
+		cloned := *baseCfg
+		cloned.ProxyPoolID = connData.ProxyPoolID
+		baseCfg = &cloned
+	}
+	return h.applyProviderOverrides(provider, h.withClaudeIdentity(provider, h.withClineIdentity(provider, baseCfg))), nil
+}
+
+// resolveEdgeRelay returns the edge relay an assigned pool puts in front of a
+// connection, plus the pool's noProxy list. An inactive or non-relay pool
+// answers "", which leaves the request direct.
+func (h *ChatHandler) resolveEdgeRelay(connData *ConnectionData) (relayURL, noProxy string) {
+	if connData.ProxyPoolID != "" && h.Repo != nil {
+		if pool, err := h.Repo.GetProxyPool(connData.ProxyPoolID); err == nil && pool != nil && pool.IsActive {
+			if pool.IsEdgeRelay() {
+				relayURL = pool.NextURL()
+				noProxy = pool.NoProxy
+				logProxyOnce(connData.ProxyPoolID, relayURL, pool.Type)
+			}
+		}
+	}
+	if relayURL == "" && connData.ProviderSpecificData != nil {
+		if u, ok := connData.ProviderSpecificData["vercelRelayUrl"].(string); ok && u != "" {
+			relayURL = u
+			if np, ok := connData.ProviderSpecificData["connectionNoProxy"].(string); ok {
+				noProxy = np
+			}
+		}
+	}
+	return relayURL, noProxy
+}
+
+// withClineIdentity stamps the 9Router client identity onto cline/clinepass
+// configs (upstream buildClineHeaders). The version comes from the linked
+// binary; the registry literal cannot carry it (import cycle), so it is
+// applied here per request on the already-cloned config.
+func (h *ChatHandler) withClineIdentity(provider string, cfg *providers.ProviderConfig) *providers.ProviderConfig {
+	if cfg == nil || (provider != "cline" && provider != "clinepass") {
+		return cfg
+	}
+	cloned := *cfg
+	cloned.StaticHeaders = providers.ClineIdentityHeaders(updater.CurrentVersion, cfg.StaticHeaders)
+	return &cloned
 }
 
 // compatibleNodeLaneURL completes a custom provider node's baseUrl into the
@@ -754,9 +1038,9 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 // The two rules stay separate for that reason. The bare-host and /v1 shapes
 // resolve exactly as they did through chatCompletionsURL, so a node that
 // already worked keeps the URL it had.
-func compatibleNodeLaneURL(provider, apiType, baseURL string) string {
+func CompatibleNodeLaneURL(provider, apiType, baseURL string) string {
 	if !isCompatibleNodeProvider(provider) {
-		return chatCompletionsURL(baseURL)
+		return ChatCompletionsURL(baseURL)
 	}
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if base == "" {
@@ -803,43 +1087,73 @@ var compatibleNodeLanes = []string{
 	"/chat", "/embeddings", "/api/chat", "/api/generate",
 }
 
-// compatibleNodeLane is the route a node of this type and apiType serves.
-// Anthropic-compatible nodes speak Messages, and an openai-compatible node picks
+// compatibleNodeLane is the route a node of this type and apiType serves,
+// read from providers.CompatibleNodeWires — the same table getProviderConfig
+// stamps the wire format from, so the lane a request dials and the format the
+// translators speak can never disagree again. An openai-compatible node picks
 // between Chat Completions and Responses from its apiType — the same mapping
-// upstream's buildUrl applies, including its fallback: when no apiType is stored,
-// upstream reads the node id (resolveOpenAICompatibleApiType returns "responses"
-// for a provider id containing "responses"). A connection row written before the
-// apiType sync landed carries no apiType, and a responses node created then has
-// only its id to say so.
+// upstream's buildUrl applies, including its fallback: when no apiType is
+// stored, upstream reads the node id (resolveOpenAICompatibleApiType returns
+// "responses" for a provider id containing "responses"). A connection row
+// written before the apiType sync landed carries no apiType, and a responses
+// node created then has only its id to say so.
 //
-// A custom-embedding node is deliberately NOT given an /embeddings lane here:
-// the embeddings handler derives its own URL from this one (buildEmbeddingsURL
-// swaps /chat/completions for /embeddings), so producing /embeddings here would
+// A custom-embedding node's declared lane is the chat route: the embeddings
+// handler derives its own URL from this one (buildEmbeddingsURL swaps
+// /chat/completions for /embeddings), so producing /embeddings here would
 // append it twice.
 func compatibleNodeLane(provider, apiType string) string {
-	switch {
-	case strings.HasPrefix(provider, "anthropic-compatible-"):
-		return "/messages"
-	case apiType == compatibleAPITypeResponses:
-		return "/responses"
-	case apiType == "" && strings.Contains(provider, compatibleAPITypeResponses):
-		return "/responses"
-	default:
+	wire, ok := nodeWireOf(provider)
+	if !ok {
+		// Not a node id: the caller (compatibleNodeLaneURL) guards this, and
+		// chatCompletionsURL's shape rule is the historical default.
 		return "/chat/completions"
 	}
+	if compatibleNodeFormat(provider) == "" {
+		switch {
+		case apiType == compatibleAPITypeResponses:
+			return "/responses"
+		case apiType == "" && strings.Contains(provider, compatibleAPITypeResponses):
+			return "/responses"
+		}
+	}
+	return wire.Lane
 }
 
 // compatibleAPITypeResponses is the stored apiType of an openai-compatible node
 // whose upstream speaks the Responses API (upstream resolveOpenAICompatibleApiType).
 const compatibleAPITypeResponses = "responses"
 
+// nodeWireOf returns the wire contract of the custom node type behind a
+// provider id ("anthropic-compatible-<id>" → the "anthropic-compatible"
+// entry) and whether the id is a compatible node at all. The map's keys are
+// mutually exclusive prefixes, so the match is deterministic.
+func nodeWireOf(provider string) (providers.NodeWire, bool) {
+	for nodeType, wire := range providers.CompatibleNodeWires {
+		if strings.HasPrefix(provider, nodeType+"-") {
+			return wire, true
+		}
+	}
+	return providers.NodeWire{}, false
+}
+
 // isCompatibleNodeProvider reports whether a provider id belongs to a custom
-// endpoint the operator registered, matching the three node shapes the create
-// handler composes (provider_node_id.go).
+// endpoint the operator registered, matching the node shapes the create
+// handler composes (provider_node_id.go) — derived from
+// providers.CompatibleNodeWires so detection cannot outgrow the wire table.
 func isCompatibleNodeProvider(provider string) bool {
-	return strings.HasPrefix(provider, "openai-compatible-") ||
-		strings.HasPrefix(provider, "anthropic-compatible-") ||
-		strings.HasPrefix(provider, "custom-embedding-")
+	_, ok := nodeWireOf(provider)
+	return ok
+}
+
+// compatibleNodeFormat reports the format a custom node's upstream speaks
+// ("" = OpenAI Chat Completions).
+func compatibleNodeFormat(provider string) string {
+	wire, ok := nodeWireOf(provider)
+	if !ok {
+		return ""
+	}
+	return wire.Format
 }
 
 // connectionAPIType reads the apiType the dashboard stores on a compatible
@@ -853,22 +1167,29 @@ func connectionAPIType(connData *ConnectionData) string {
 	return apiType
 }
 
-// chatCompletionsURL completes a configured endpoint into the chat-completions
+// ChatCompletionsURL completes a configured endpoint into the chat-completions
 // route, and leaves one that already names a route untouched.
+//
+// Exported because the dashboard's node/key probes run the same request the
+// chat path will run, and a probe that completes the base URL differently
+// reports a working node as broken (or the reverse).
 //
 // A configured endpoint arrives in one of two shapes: the full route, or a bare
 // host — the compatible-node baseUrl and the Ollama Local host field both take
-// this form, and a dotted IP is the common case
-// ("http://192.168.1.10:11434"). A bare host names no route upstream, so the
-// gateway's /v1 is what makes it a chat endpoint.
+// this form, and a dotted IP is the common case ("http://192.168.1.10:11434").
+// A bare host names no route upstream, so the gateway's /v1 is what makes it a
+// chat endpoint.
 //
 // Detection is by shape, not by guessing whether the last path segment looks
 // like a filename: an early version did that and exempted exactly the dotted-IP
-// host it existed to fix. A URL whose path is only a version prefix (/v1, and
-// the /v1beta Google uses) is that prefix plus the route; a path that carries
-// any segment beyond it is taken to be an endpoint the operator named, and is
-// left alone rather than having /v1 appended behind it.
-func chatCompletionsURL(baseURL string) string {
+// host it existed to fix. A URL whose path ends in a version prefix (/v1, and
+// the /v1beta Google uses) is that prefix plus the route. The version may sit
+// behind a vendor segment — an OpenAI-compatible provider publishes its base as
+// "https://anyrouter.dev/api/v1" — so the trailing segment decides, not the
+// whole path; a path that ends in any other segment is taken to be an endpoint
+// the operator chose, and is left alone rather than having /v1 appended behind
+// it.
+func ChatCompletionsURL(baseURL string) string {
 	url := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if url == "" {
 		return baseURL
@@ -881,24 +1202,30 @@ func chatCompletionsURL(baseURL string) string {
 			return url
 		}
 	}
-	// Split off the scheme and authority, then decide from the path alone: no
-	// path at all, or only a version prefix, means nothing named an endpoint and
-	// the route is appended to the prefix that is there.
+	// Split off the scheme and authority, then decide from the path's last
+	// segment: no path at all, or a path ending in a version prefix, means
+	// nothing named an endpoint and the route is appended behind the prefix
+	// that is there.
 	_, rest, found := strings.Cut(url, "://")
 	if !found {
 		return url + "/v1/chat/completions"
 	}
 	_, path, _ := strings.Cut(rest, "/")
-	switch trimmed := strings.Trim(path, "/"); {
+	trimmed := strings.Trim(path, "/")
+	last := ""
+	if trimmed != "" {
+		last = trimmed[strings.LastIndex(trimmed, "/")+1:]
+	}
+	switch {
 	case trimmed == "":
 		return url + "/v1/chat/completions"
-	case isVersionPrefix(trimmed):
-		// Already versioned ("https://host/v1"): the lane is the prefix plus the
-		// route, not a second prefix.
+	case isVersionPrefix(last):
+		// Already versioned ("https://host/v1", "https://host/api/v1"): the
+		// lane is the prefix plus the route, not a second prefix.
 		return url + "/chat/completions"
 	default:
-		// A path carrying a segment beyond the prefix names an endpoint the
-		// operator chose; appending behind it would only produce a 404.
+		// A path ending in a named segment is an endpoint the operator chose;
+		// appending behind it would only produce a 404.
 		return url
 	}
 }
@@ -928,11 +1255,20 @@ func isDigits(s string) bool {
 // applyProviderOverrides merges the operator's stored header overrides for a
 // provider into a per-request config.
 //
-// This is the single injection point on purpose: every executor builds its
-// outbound headers from cfg.StaticHeaders, so merging here reaches all of
-// them without each one learning the feature. It is also after the relay
-// rewrite, so a relay's own headers are on the table the override wins over —
-// which is what upstream's executor-level merge does too.
+// This is the single injection point: every executor builds its outbound
+// headers from cfg, so merging here reaches all of them without each one
+// learning the feature. It is also after the relay rewrite, so a relay's own
+// headers are on the table the override wins over — which is what upstream's
+// executor-level merge does too.
+//
+// The overrides are recorded twice, on purpose. Folding them into
+// StaticHeaders is what every forwarder already reads, so nothing that builds
+// its own header map from that field changes behaviour. Carrying them in
+// HeaderOverrides as well lets a forwarder that assembles the map itself
+// (CodeBuddy rebuilds the full channel-verification set) re-apply them after
+// its own values, which is the order upstream uses
+// (open-sse/executors/base.js:132). Without the second copy such an executor
+// silently replaces an override the dashboard accepted.
 func (h *ChatHandler) applyProviderOverrides(provider string, cfg *providers.ProviderConfig) *providers.ProviderConfig {
 	if cfg == nil || h.Repo == nil {
 		return cfg
@@ -943,6 +1279,7 @@ func (h *ChatHandler) applyProviderOverrides(provider string, cfg *providers.Pro
 	}
 	merged := *cfg
 	merged.StaticHeaders = providers.MergeHeaderOverrides(cfg.StaticHeaders, stored.Headers)
+	merged.HeaderOverrides = stored.Headers
 	return &merged
 }
 
@@ -1224,18 +1561,7 @@ func (h *ChatHandler) selectByRecency(conns []*models.ProviderConnection, sticky
 	return rotated
 }
 
-// filterConnectionsForServiceKind keeps only the connections whose media
-// capability allows serviceKind. A nil or empty kind is a text chat, which
-// every active connection serves, so the input is returned as-is.
-func filterConnectionsForServiceKind(conns []*models.ProviderConnection, serviceKind string) []*models.ProviderConnection {
-	if serviceKind == "" {
-		return conns
 	}
-	out := make([]*models.ProviderConnection, 0, len(conns))
-	for _, c := range conns {
-		if c != nil && c.IsMediaActive(serviceKind) {
-			out = append(out, c)
 		}
 	}
-	return out
 }

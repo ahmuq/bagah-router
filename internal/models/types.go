@@ -197,20 +197,10 @@ type APIKey struct {
 	// before it is refused; 0 falls back to the server default.
 	TokenQuota     *int `json:"tokenQuota,omitempty"`
 	QueueTimeoutMs *int `json:"queueTimeoutMs,omitempty"`
-	// Windowed token budgets: a rolling UTC day and a rolling calendar month.
-	// They share TokenQuota's semantics (prompt+completion, 0 = unlimited) but
-	// reset with their window instead of living for the key's whole life.
-	DailyQuota   *int `json:"dailyQuota,omitempty"`
-	MonthlyQuota *int `json:"monthlyQuota,omitempty"`
-	// Share provenance, mirroring the reference's issued-child columns: which
-	// link minted this key, which parent key it belongs to, and the client
-	// address that claimed it. The address is recorded for audit, never
-	// enforced as a one-device rule — the reference does not enforce one
-	// either; dedupe is the recipient browser keeping its key.
-	ParentKeyID       string `json:"parentKeyId,omitempty"`
-	ShareLinkCode     string `json:"shareLinkCode,omitempty"`
-	IssuedClientIP    string `json:"issuedClientIp,omitempty"`
-	IssuedClientIPKey string `json:"issuedClientIpKey,omitempty"`
+	// ContextLimit caps the context window a single request from this key may
+	// use, in tokens. 0 means the model's own window applies. It bounds one
+	// request, where TokenQuota bounds what the key may spend over its life.
+	ContextLimit *int `json:"contextLimit,omitempty"`
 	// F-6 Argon2id hashing
 	KeyHash    *string `json:"keyHash,omitempty"`
 	LookupHash *string `json:"lookupHash,omitempty"`
@@ -220,11 +210,6 @@ type APIKey struct {
 	LastUsedAt *string `json:"lastUsedAt,omitempty"`
 	UsedCount  *int    `json:"usedCount,omitempty"`
 	Metadata   *string `json:"metadata,omitempty"`
-	// Ban: while BannedUntil is in the future (or empty, meaning permanent) the
-	// key is refused at the door. BanReason is operator-facing and survives an
-	// unban long enough for the audit row to name it.
-	BanReason   string `json:"banReason,omitempty"`
-	BannedUntil string `json:"bannedUntil,omitempty"`
 	// F-3 Plans: id of the reusable policy template this key inherits from.
 	// Empty means no plan; plan values are defaults the key can override.
 	PlanID *string `json:"planId,omitempty"`
@@ -253,6 +238,10 @@ type Combo struct {
 	// MatchRules is the raw JSON of the combo's smart rules. Empty means the
 	// combo has none, which is every combo written before the feature.
 	MatchRules string `json:"matchRules,omitempty"`
+	// CustomPrompt is the combo's own system prompt. When set it overrides the
+	// global custom prompt for requests routed through this combo. Empty means
+	// unset, in which case the global system prompt prefix/suffix applies.
+	CustomPrompt string `json:"customPrompt,omitempty"`
 	// AutoMembers is derived, never stored: the models the rules currently
 	// own. The dashboard badges them so an operator can tell a managed member
 	// from one they pinned by hand.

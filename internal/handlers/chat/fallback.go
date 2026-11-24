@@ -1,6 +1,19 @@
 package chat
 
 import (
+	"9router/proxy/internal/db"
+	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/headroom"
+	"9router/proxy/internal/log"
+	"9router/proxy/internal/middleware"
+	"9router/proxy/internal/observ"
+	"9router/proxy/internal/providers"
+	"9router/proxy/internal/proxy/executor"
+	"9router/proxy/internal/thinking"
+	"9router/proxy/internal/tokensaver"
+	"9router/proxy/internal/tracing"
+	"9router/proxy/internal/translator"
+	"9router/proxy/internal/usagetracker"
 	"bytes"
 	"context"
 	json "encoding/json/v2"
@@ -14,19 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"9router/proxy/internal/handlerutil"
-	"9router/proxy/internal/headroom"
-	"9router/proxy/internal/log"
-	"9router/proxy/internal/middleware"
-	"9router/proxy/internal/observ"
-	"9router/proxy/internal/payloadcapture"
-	"9router/proxy/internal/providers"
 	internalproxy "9router/proxy/internal/proxy"
-	"9router/proxy/internal/proxy/executor"
-	"9router/proxy/internal/tokensaver"
-	"9router/proxy/internal/tracing"
-	"9router/proxy/internal/translator"
-	"9router/proxy/internal/usagetracker"
 )
 
 // StatusClientClosedRequest is the canonical HTTP status for client connection aborts (nginx 499).
@@ -69,6 +70,9 @@ func (h *ChatHandler) handleAccountFallback(
 	translateResponse bool,
 	endpoint string,
 ) error {
+	if FallbackAttemptRecorderFrom(ctx) == nil {
+		ctx = WithFallbackAttemptRecorder(ctx, NewFallbackAttemptRecorder())
+	}
 	body = repairToolCallIDsInJSON(body)
 	if pinnedConnectionID != "" {
 		connObj, connData, err := h.getBestConnectionWithContext(ctx, provider, pinnedConnectionID, nil, model)
@@ -76,12 +80,14 @@ func (h *ChatHandler) handleAccountFallback(
 			return fmt.Errorf("pinned connection %s: %w", pinnedConnectionID, err)
 		}
 		log.Debug("fallback", "pinned", "pinnedConn", pinnedConnectionID, "connObj", connObj.ID)
-		return h.tryForwardWithConnection(forwardRequestParams{
+		pinnedParams := forwardRequestParams{
 			Ctx: ctx, W: w, Provider: provider, Model: model,
 			ConnectionID: connObj.ID, ConnName: connObjName(connObj), ConnEmail: connObjEmail(connObj),
-			ConnData: connData, Body: body,
+			ConnData: connData, Body: body, Attempts: 1,
 			IsStream: isStream, TranslateResponse: translateResponse, Endpoint: endpoint,
-		})
+		}
+		err = h.tryForwardWithConnection(pinnedParams)
+		return opencodeClosureError(provider, model, h.walkPoolOnFreeTierRefusal(pinnedParams, connObj, err))
 	}
 
 	if !handlerutil.IsProbeContext(ctx) && !h.Repo.IsProviderAvailable(ctx, provider, model) {
@@ -100,12 +106,14 @@ func (h *ChatHandler) handleAccountFallback(
 		if provider == "opencode-go" {
 			if connID, connName, connEmail, apiKey, bErr := h.borrowZenKeyForGo(ctx, model); bErr == nil {
 				log.Warn("fallback", "opencode-go has no connection, borrowing opencode-zen key", "conn", connID)
-				return h.tryForwardWithConnection(forwardRequestParams{
+				borrowParams := forwardRequestParams{
 					Ctx: ctx, W: w, Provider: provider, Model: model,
 					ConnectionID: connID, ConnName: connName, ConnEmail: connEmail,
-					ConnData: &ConnectionData{APIKey: apiKey, ProxyPoolID: h.ResolveProviderProxyPoolID(provider)}, Body: body,
+					ConnData: &ConnectionData{APIKey: apiKey, ProxyPoolID: h.ResolveProviderProxyPoolID(provider)}, Body: body, Attempts: 1,
 					IsStream: isStream, TranslateResponse: translateResponse, Endpoint: endpoint,
-				})
+				}
+				bFwdErr := h.tryForwardWithConnection(borrowParams)
+				return opencodeClosureError(provider, model, h.walkPoolOnFreeTierRefusalFor(borrowParams, connID, connName, connEmail, bFwdErr))
 			} else {
 				log.Debug("fallback", "no zen key to borrow for opencode-go", "error", bErr)
 			}
@@ -116,11 +124,19 @@ func (h *ChatHandler) handleAccountFallback(
 				apiKey = "public"
 			}
 			proxyPoolID := h.ResolveProviderProxyPoolID(provider)
-			if err := h.tryForwardWithConnection(forwardRequestParams{
+			noAuthParams := forwardRequestParams{
 				Ctx: ctx, W: w, Provider: provider, Model: model,
-				ConnectionID: "default", ConnData: &ConnectionData{APIKey: apiKey, ProxyPoolID: proxyPoolID}, Body: body,
+				ConnectionID: "default", ConnData: &ConnectionData{APIKey: apiKey, ProxyPoolID: proxyPoolID}, Body: body, Attempts: 1,
 				IsStream: isStream, TranslateResponse: translateResponse, Endpoint: endpoint,
-			}); err != nil {
+			}
+			err := h.tryForwardWithConnection(noAuthParams)
+			// The keyless free lane takes this branch, so the pool walk has to
+			// run here too. Without it the operator's pool was walked on the
+			// stored-connection path and silently abandoned on the one the
+			// OpenCode free tier actually uses: the log showed conn=default, a
+			// handful of proxies, then "free tier refused after retries".
+			err = h.walkPoolOnFreeTierRefusalFor(noAuthParams, "default", "", "", err)
+			if err != nil {
 				// Same contract as the multi-connection loop's return: a
 				// free-tier refusal leaves this path as the classified
 				// answer, not the upstream body verbatim.
@@ -132,14 +148,66 @@ func (h *ChatHandler) handleAccountFallback(
 		return fmt.Errorf("no active connections for provider: %s", provider)
 	}
 
-	// Apply provider connection routing strategy (round-robin, sticky, random) if configured
-	if len(allConns) > 1 && h.Repo != nil {
+	var strat db.ProviderStrategy
+	affinityEligible := false
+	if h.Repo != nil {
 		if settings, sErr := h.Repo.GetSettings(); sErr == nil && settings != nil {
-			strat := connRotationStrategy(settings, provider)
-			if strat.RotateStrategy != "" && strat.RotateStrategy != "none" {
-				allConns = h.applyConnectionStrategy(allConns, strat)
+			strat = connRotationStrategy(settings, provider)
+			affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
+		}
+	}
+	// The rotation below stamps whichever row it reaches (selectByRecency) and
+	// persists that stamp, so an account parked until its Codex quota resets
+	// took the turn's rotation slot for a request it can never serve — and the
+	// resolver then burned a second pass falling through its pin. Filter the
+	// live set first; an all-parked list is kept as-is so the existing
+	// "all excluded / all in cooldown" answer still applies.
+	allConns = filterCodexQuotaExhausted(provider, allConns)
+
+	// Apply provider connection routing strategy (round-robin, sticky, random) or session affinity
+	if len(allConns) > 1 && strat.RotateStrategy != "" && strat.RotateStrategy != "none" {
+		sessionID := handlerutil.GetSessionID(ctx)
+		hasAffinity := false
+		if sessionID != "" && affinityEligible {
+			if boundID, ok := h.getSessionAffinity().Get(provider, model, sessionID); ok && boundID != "" {
+				for idx, c := range allConns {
+					if c != nil && c.ID == boundID {
+						if idx > 0 {
+							bound := allConns[idx]
+							copy(allConns[1:idx+1], allConns[0:idx])
+							allConns[0] = bound
+						}
+						hasAffinity = true
+						break
+					}
+				}
+				if !hasAffinity {
+					h.getSessionAffinity().Evict(provider, model, sessionID)
+				}
 			}
 		}
+		if !hasAffinity {
+			effectiveStrat := strat
+			if sessionID != "" && affinityEligible {
+				effectiveStrat.StickyLimit = 1
+			}
+			allConns = h.applyConnectionStrategy(allConns, effectiveStrat)
+		}
+	}
+
+	var seatBudgetMs int
+	if h.Repo != nil {
+		if settings, err := h.Repo.GetSettings(); err == nil && settings != nil {
+			seatBudgetMs = settings.SeatAttemptBudgetMs
+			if settings.ProviderOverrides != nil {
+				if ov, ok := settings.ProviderOverrides[provider]; ok && ov.SeatBudgetMs > 0 {
+					seatBudgetMs = ov.SeatBudgetMs
+				}
+			}
+		}
+	}
+	if seatBudgetMs > 0 {
+		ctx = internalproxy.WithSeatBudget(ctx, seatBudgetMs)
 	}
 
 	var excludeIDs []string
@@ -179,16 +247,42 @@ func (h *ChatHandler) handleAccountFallback(
 		// to a different account (force fallback), and the usage row, the logs
 		// and the exclusion below must all name the account that was dialled.
 		log.Debug("fallback", "connection", "conn", connObj.ID, "candidate", c.ID)
-		if err := h.tryForwardWithConnection(forwardRequestParams{
+		attemptStart := time.Now()
+		params := forwardRequestParams{
 			Ctx: ctx, W: w, Provider: provider, Model: model,
 			ConnectionID: connObj.ID, ConnName: connObjName(connObj), ConnEmail: connObjEmail(connObj),
-			ConnData: connData, Body: body,
+			ConnData: connData, Body: body, Attempts: attemptCount(ctx),
 			IsStream: isStream, TranslateResponse: translateResponse, Endpoint: endpoint,
-		}); err == nil {
+		}
+		err = h.tryForwardWithConnection(params)
+		// A pool is many egresses behind ONE connection, but this loop advances
+		// over connections. Without this walk a provider with one connection and
+		// a hundred proxies got exactly one attempt per request, and the turn
+		// failed while ninety-six egresses had never been tried.
+		//
+		// Each pass re-enters the forward, so the resolver's rotation hands back
+		// a different proxy and the refused one is skipped. The bound is the pool
+		// size: a hundred proxies is a hundred attempts, which is what the
+		// operator asked for by assigning a hundred.
+		err = h.walkPoolOnFreeTierRefusalWithExcluded(params, connObj.ID, connObjName(connObj), connObjEmail(connObj), excludedPools, err)
+		if err == nil {
+			RecordAttemptFromContext(ctx, connObj.ID, connObjName(connObj), provider, model, 200, nil, time.Since(attemptStart).Milliseconds())
+			if sessionID := handlerutil.GetSessionID(ctx); sessionID != "" && affinityEligible {
+				h.getSessionAffinity().Bind(provider, model, sessionID, connObj.ID)
+			}
 			return nil
 		} else {
 			lastErr = err
 			observ.IncFallback(provider, model, observ.FallbackReasonUpstreamError)
+			RecordAttemptFromContext(ctx, connObj.ID, connObjName(connObj), provider, model, 0, err, time.Since(attemptStart).Milliseconds())
+			var ue *upstreamError
+			if errors.As(lastErr, &ue) {
+				if ue.StatusCode == http.StatusTooManyRequests || ue.StatusCode == http.StatusUnauthorized || ue.StatusCode == http.StatusForbidden {
+					if sessionID := handlerutil.GetSessionID(ctx); sessionID != "" {
+						h.getSessionAffinity().Evict(provider, model, sessionID)
+					}
+				}
+			}
 		}
 		// A node-state refusal (contract ended, lifetime quota spent) answers 403, which
 		// is a retryable status, so without this it would fall into the generic branch
@@ -229,7 +323,8 @@ func (h *ChatHandler) handleAccountFallback(
 		if errors.As(lastErr, &ue) {
 			h.recordModelCooldown(ctx, provider, model, connObj.ID, ue)
 		}
-		if errors.As(lastErr, &ue) && providers.RetryableStatusCodes[ue.StatusCode] {
+		modelScoped := errors.As(lastErr, &ue) && providers.RetryModelScopedError(ue.StatusCode, extractErrorText(ue.Body), provider)
+		if modelScoped || (errors.As(lastErr, &ue) && providers.RetryableStatusCodes[ue.StatusCode]) {
 			if handlerutil.IsProbeContext(ctx) {
 				excludeIDs = append(excludeIDs, connObj.ID)
 				continue
@@ -268,7 +363,7 @@ func (h *ChatHandler) handleAccountFallback(
 			currentBackoffLevel := h.Repo.GetConnectionBackoffLevel(connObj.ID)
 			// Classify error to get dynamic cooldown; provider-scoped rules
 			// key off the canonical provider the request routed to.
-			classification := providers.ClassifyErrorForProvider(ue.StatusCode, errorText, currentBackoffLevel, provider)
+			classification := providers.ClassifyErrorForProvider(ue.StatusCode, errorText, currentBackoffLevel, provider, ue.Body)
 			cooldownSec := retryableCooldownSec(ue.StatusCode, time.Duration(classification.CooldownMs)*time.Millisecond, ue, provider)
 			errMsg := errorText
 			if errMsg == "" {
@@ -282,8 +377,10 @@ func (h *ChatHandler) handleAccountFallback(
 			// Account-scoped cooldown alongside the per-model locks, so the
 			// selector can skip this account before spending a request
 			// (upstream applyErrorState). Only lock if error is account-scoped,
-			// not model-scoped (e.g. 401 auth issues), so unrelated models stay available.
-			if isModelScopedError(ue.StatusCode, errorText, model, ue.Body) {
+			// not model-scoped (e.g. 401 auth issues, or a rule that said so
+			// itself such as an NVIDIA NIM degraded cluster), so unrelated
+			// models stay available.
+			if classification.ModelScoped || isModelScopedError(ue.StatusCode, errorText, model, ue.Body) {
 				if recErr := h.Repo.RecordConnectionScopedError(connObj.ID, model, "chat", ue.StatusCode, errorText, classification.NewBackoffLevel); recErr != nil {
 					log.Warn("fallback", "record connection error failed", "conn", connObj.ID, "error", recErr)
 				}
@@ -302,6 +399,7 @@ func (h *ChatHandler) handleAccountFallback(
 				if lockErr := h.Repo.LockConnectionRateLimit(connObj.ID, until, classification.NewBackoffLevel, ue.StatusCode, errorText); lockErr != nil {
 					log.Warn("fallback", "rate limit lock failed", "conn", connObj.ID, "error", lockErr)
 				}
+				h.getSessionAffinity().EvictConnection(connObj.ID)
 			}
 			log.Warn("fallback", "connection locked", append([]any{
 				"conn", connObj.ID, "provider", provider, "model", model,
@@ -382,7 +480,13 @@ func classifyOpencodeFreeTierRefusal(provider string, body []byte) opencodeRefus
 		}
 
 	case strings.Contains(lower, "detect abuse traffic") ||
-		strings.Contains(lower, "abuse"):
+		strings.Contains(lower, "abuse") ||
+		// The gate also words the same verdict without the word "abuse": "free
+		// models aren't available ... from your current network". Both halves
+		// are required — each appears alone in benign prose — so the pair is
+		// matched conjunctively rather than by either phrase.
+		(strings.Contains(lower, "free models aren't available") &&
+			strings.Contains(lower, "from your current network")):
 		return opencodeRefusalDetail{
 			StatusCode: http.StatusServiceUnavailable,
 			ErrorType:  "free_tier_abuse_detected",
@@ -421,6 +525,14 @@ func opencodeClosureError(provider, model string, err error) error {
 		return err
 	}
 	detail := classifyOpencodeFreeTierRefusal(provider, ue.Body)
+	// The gate announces a spent allowance's real reset in Retry-After. The
+	// classifier can only guess, so a carrier beats the guess: overwriting it
+	// with the hardcoded minute made the caller re-probe a spent egress long
+	// before the window it was told to wait for. The 2h maxResetCooldown cap
+	// still applies — this changes the source of the value, not the ceiling.
+	if real, ok := upstreamRetryAfterSec(ue); ok {
+		detail.RetryAfter = real
+	}
 	body, _ := json.Marshal(map[string]any{
 		"error": map[string]any{
 			"message": detail.Message,
@@ -429,7 +541,8 @@ func opencodeClosureError(provider, model string, err error) error {
 		},
 	})
 	log.Warn("fallback", "opencode free tier refused after retries; reporting classified failure",
-		"provider", provider, "model", model, "type", detail.ErrorType, "status", detail.StatusCode)
+		"provider", provider, "model", model, "type", detail.ErrorType, "status", detail.StatusCode,
+		"retry_after_s", detail.RetryAfter)
 	header := http.Header{
 		"Content-Type": []string{"application/json"},
 	}
@@ -443,47 +556,20 @@ func opencodeClosureError(provider, model string, err error) error {
 	}
 }
 
+// upstreamRetryAfterSec reads the wait the upstream named, clamped like every
+// other announced cooldown. It reads the Retry-After header plus the body
+// carriers retryAfterWait already knows, so a gate that announces the window in
+// prose is honoured too. A missing or unparseable carrier reports false and the
+// caller keeps the classifier's own estimate.
+func upstreamRetryAfterSec(ue *upstreamError) (int, bool) {
+	wait, ok := retryAfterWait(ue)
+	if !ok || wait <= 0 {
+		return 0, false
+	}
+	return ceilSeconds(min(wait, maxCooldownFor("opencode"))), true
+}
+
 // tryForwardWithConnection attempts a single upstream request using the given connection data.
-// stripContentTypesJSON applies translator.StripContentTypes to raw bytes and
-// reports the body unchanged when nothing was stripped, so a request the model
-// accepts pays no re-serialisation.
-func stripContentTypesJSON(body []byte, strip []string) []byte {
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
-		return body
-	}
-	if !translator.StripContentTypes(obj, strip) {
-		return body
-	}
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return body
-	}
-	return out
-}
-
-// stripToolsForNonToolModel drops tool definitions and converts tool turns to
-// prose. A tool-capable client can land on a model that cannot emit tool_calls
-// (a combo fallback, for example); sending the raw tool history there answers
-// 400 instead of an answer.
-func stripToolsForNonToolModel(body []byte) []byte {
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
-		return body
-	}
-	delete(obj, "tools")
-	delete(obj, "tool_choice")
-	delete(obj, "functions")
-	if msgs, ok := obj["messages"].([]any); ok && len(msgs) > 0 {
-		obj["messages"] = flattenToolHistory(msgs)
-	}
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return body
-	}
-	return out
-}
-
 // isAnthropicUpstream reports whether the request is headed to Anthropic's
 // native Messages API (as opposed to an anthropic-compatible custom node).
 func isAnthropicUpstream(provider string, cfg *providers.ProviderConfig) bool {
@@ -500,6 +586,8 @@ func isAnthropicUpstream(provider string, cfg *providers.ProviderConfig) bool {
 		return false
 	}
 	targetURL := cfg.BaseURL
+	// Backward compatibility: if an unmigrated test or caller still supplies
+	// the old header set, resolve the destination from it.
 	if cfg.StaticHeaders != nil {
 		if relayTarget, ok := cfg.StaticHeaders["x-relay-target"]; ok && relayTarget != "" {
 			targetURL = relayTarget + cfg.StaticHeaders["x-relay-path"]
@@ -543,6 +631,7 @@ type forwardRequestParams struct {
 	Model             string
 	RequestedModel    string
 	ComboName         string
+	Attempts          int
 	Protocol          string
 	StartedAt         time.Time
 	ConnectionID      string
@@ -557,8 +646,7 @@ type forwardRequestParams struct {
 
 // streamNoteWriter wraps an io.Writer and stamps each non-empty write with the
 // current time via note, so every streamed chunk is timed for gap/rate metrics.
-// A nil note is a no-op, and the write itself is forwarded unchanged: the SSE
-// wire protocol never learns this wrapper exists.
+// A nil note is a no-op.
 type streamNoteWriter struct {
 	w    io.Writer
 	note func(time.Time)
@@ -579,20 +667,23 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	ctx, w := f.Ctx, f.W
 	provider, model := f.Provider, f.Model
 	connectionID, connData := f.ConnectionID, f.ConnData
+	// authType is a DB column, not part of the data blob; ForwardMinimaxCode
+	// needs it to tell a desktop-app lease connection from an OAuth one.
+	authType := ""
+	if connData != nil {
+		authType = connData.AuthType
+	}
 	body, isStream := f.Body, f.IsStream
 	translateResponse, endpoint := f.TranslateResponse, f.Endpoint
 	// A custom JSON business endpoint may already have performed its operation
 	// when it failed, so the answer is final: no account rotation, no combo
 	// fallback, and no zero-content probe that would replay an empty answer.
 	customJSON := isCustomJSONConn(connData)
+	// Unified thinking normalisation, inbound half: capture the client's
+	// reasoning intent before any converter rewrites the body. model stays
+	// the requested id for logs/usage; wireModel is suffix-free.
+	body, wireModel, thinkingIntent := h.prepareInboundThinking(ctx, provider, model, body, f.Endpoint == "/v1/v1/messages" || f.Endpoint == "/v1/messages")
 	ctx = translator.WithUsageCapture(ctx)
-	// Each attempt's captured bodies start empty: the holder keeps the client
-	// request, but a retry must not layer this attempt's provider exchange on
-	// top of the previous one's.
-	payloadcapture.FromContext(ctx).ResetStages()
-	// The resolve boundary: this is where routing ends and provider time
-	// begins. The first attempt stamps; retries leave it alone.
-	markFirstDispatch(ctx)
 
 	providerCfg, err := h.getProviderConfig(provider, connData)
 	if err != nil {
@@ -674,7 +765,17 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// format, whichever of the two ways it earns that: a model routed to a
 	// Messages endpoint (opencode-zen's Claude and Qwen lanes), or an endpoint
 	// that speaks Messages outright (minimax-code on the mavis gateway).
+	// Anthropic's own two provider ids are the third way, and they follow the
+	// same rule chat.go applies when it decides whether to convert at all: it
+	// keeps the body in Claude format for provider "claude"/"anthropic"
+	// whatever base URL the connection carries. Mirrored here, because this
+	// flag is also what says "the body arriving is Claude-shaped" — without
+	// the name check a relay or proxy override made isAnthropic false, the
+	// outbound thinking pass ran with target "openai", and
+	// FilterToOpenAIFormatJSON rewrote a Claude body's tools into
+	// {type:"function",function:{…}} on its way to a Messages API.
 	claudeNative := messagesClient && (isAnthropic ||
+		provider == "claude" || provider == "anthropic" ||
 		executor.ServesMessagesEndpoint(provider, model) ||
 		servesClaudeMessages(provider, providerCfg))
 
@@ -689,12 +790,28 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	if compressDurMs <= 0 {
 		compressDurMs = 1
 	}
+	// The mirror of the conversion below. A /v1/messages combo converts the
+	// client's body once, for its FIRST member: when that member speaks Claude
+	// the body is still Messages-shaped by the time a later member that does not
+	// (cx/gpt-6.x, deepseek, …) is tried. Handing tool_use/tool_result blocks to
+	// such an upstream loses them — buildResponsesBody keeps only blocks carrying
+	// a "text" key — so the model never saw the output of its own tool call and
+	// re-issued the same command forever.
+	pipedBody = claudeBodyForNonClaudeUpstream(pipedBody, claudeNative)
 	var claudeToolMap map[string]string
 	if upstreamClaude {
-		if !claudeNative {
+		if !claudeNative || bodySpeaksOpenAIChat(pipedBody) {
 			// Raw OpenAI-format body would be invalid at the Messages API:
 			// convert to a spec-compliant Claude payload (top-level system,
 			// tools, merged roles) — what the dashboard does server-side.
+			//
+			// The body can be OpenAI-shaped even on a Claude-native provider:
+			// a combo whose first member speaks Chat (cx/gpt-6-astra) converts
+			// the client's Claude body once, for every member, so a later
+			// Claude member inherits tools as {type:"function",function:{…}}
+			// and the Messages API answers 400 "Input tag 'function'". The
+			// provider name says nothing about the shape on the wire; the body
+			// does.
 			pipedBody = executor.EnsureClaudeMessagesFor(pipedBody, provider, model)
 		}
 		// The OpenAI→Claude conversion merges turns, so a client body whose
@@ -712,7 +829,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			var reqMap map[string]any
 			if err := json.Unmarshal(pipedBody, &reqMap); err == nil {
 				claudeToolMap = cloakClaudeTools(reqMap)
-				if out, err := json.Marshal(reqMap); err == nil {
+				if out, err := json.Marshal(reqMap, json.Deterministic(true)); err == nil {
 					pipedBody = out
 				}
 			}
@@ -720,11 +837,15 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 	}
 
+	if isAnthropic || upstreamClaude {
+		pipedBody = executor.SanitizeClaudeThinkingBody(pipedBody)
+	}
+
 	// A body that asked for thinking summaries must not also carry the
 	// redact-thinking beta: it asks Anthropic for signature-only thinking blocks
 	// and would blank exactly what the client requested. The header map is
 	// shared with the registry, so this edits a request-local copy.
-	if isAnthropic && executor.WantsThinkingSummaries(pipedBody) {
+	if isAnthropic && thinking.BodyMentionsThinking(pipedBody) && executor.WantsThinkingSummaries(pipedBody) {
 		providerCfg.StaticHeaders = providers.WithoutBetaFlag(
 			providerCfg.StaticHeaders, providers.AnthropicBetaRedactThinking,
 		)
@@ -738,7 +859,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		if clientBeta := handlerutil.GetClientAnthropicBeta(ctx); clientBeta != "" {
 			merged := providers.MergeAnthropicBeta(providerCfg.StaticHeaders["Anthropic-Beta"], clientBeta)
 			if merged != "" {
-				providerCfg.StaticHeaders = providers.WithHeader(providerCfg.StaticHeaders, "Anthropic-Beta", merged)
+				providerCfg.StaticHeaders = providers.WithAnthropicBeta(providerCfg.StaticHeaders, merged)
 			}
 		}
 
@@ -753,6 +874,19 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 					)
 				}
 			}
+		}
+	}
+
+	// The caller's own anthropic-version takes precedence over the registry
+	// default on Anthropic's own providers: a client that pins a version keeps it
+	// instead of being rewritten to 2023-06-01. Gated on the provider id (not
+	// isAnthropicUpstream, which keys off the resolved BaseURL) so the merge
+	// applies even when a connection points at a non-anthropic.com upstream, and
+	// so minimax-code (provider id "minimax-code", which pins its own version)
+	// stays isolated.
+	if provider == "claude" || provider == "anthropic" {
+		if clientVersion := handlerutil.GetClientAnthropicVersion(ctx); clientVersion != "" {
+			providerCfg.StaticHeaders = providers.WithHeader(providerCfg.StaticHeaders, "anthropic-version", clientVersion)
 		}
 	}
 
@@ -796,7 +930,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	}
 
 	// Fit tool names exceeding MaxToolNameLength (64 chars) to prevent upstream HTTP 400.
-	fittedBody, fittedToolMap := translator.FitToolNames(pipedBody)
+	fittedBody, fittedToolMap := translator.FitToolNamesForProvider(pipedBody, provider)
 	if len(fittedToolMap) > 0 {
 		log.Debug("fallback", "fitted long tool names", "provider", provider, "model", model, "count", len(fittedToolMap))
 		pipedBody = fittedBody
@@ -825,58 +959,67 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			accountFastOpt = &v
 		}
 	}
-	if fastBody, modified := ApplyCodexFastMode(pipedBody, provider, accountFastOpt); modified {
+	if fastBody, modified := ApplyCodexFastMode(ctx, pipedBody, provider, accountFastOpt); modified {
 		pipedBody = fastBody
 	}
 
-	// Strict pattern validation: strip regex lookarounds and malformed patterns
-	// that OpenAI, DeepSeek, and strict JSON Schema validators reject with HTTP 400.
-	// Normalise the Chat body to the shape a strict OpenAI validator accepts
-	// before it leaves. Cloudflare AI Workers reject array content outright
-	// ("Type mismatch of '/messages/0/content'"), so that lane gets the
-	// flatten; every lane gets the block-type and tool normalisation, and a
-	// request the filter does not change is forwarded byte for byte.
-	// A Claude body must never pass through this filter: it exists to clean
-	// OpenAI shape, and normalising a tool into {type:"function"} is exactly
-	// what a Claude upstream rejects. The test is the body itself — a Claude
-	// tool declares input_schema where OpenAI declares parameters — because a
-	// Messages client can reach here with both flags unset.
-	if !claudeNative && !upstreamClaude && !bytes.Contains(pipedBody, []byte(`"input_schema"`)) {
-		opts := translator.FilterOptions{
-			PreserveCacheControl:    providers.PreservesCacheControl(provider),
-			StrictReasoningRemoving: providers.StrictReasoningRemoving(provider),
-			FlattenContent:          provider == "cloudflare-ai",
+	// Unified thinking normalisation, outbound half (port of open-sse
+	// applyThinking and filterToOpenAIFormat). Runs last on the wire body so
+	// no converter can resurrect a dialect the target rejects. Claude-native
+	// clients author their own Claude thinking and keep their existing
+	// handling.
+	//
+	// The target format is the wire the upstream speaks, not the shape the
+	// client sent: a Responses-native upstream (opencode, muse, a custom
+	// node on a /responses endpoint) reads reasoning:{effort,summary} and
+	// rejects a top-level reasoning_effort, so the pass runs there too —
+	// upstream applies the thinking pass for every target format
+	// (open-sse/translator/index.js:137). The mandatory-reasoning clamp is
+	// part of the writer, so the Responses lane gets it as well.
+	if !claudeNative {
+		target := "openai"
+		switch {
+		case executor.UpstreamSpeaksResponses(provider, wireModel, providerCfg):
+			target = "openai-responses"
+		case executor.IsCopilotResponsesModel(provider, wireModel):
+			target = "openai-responses"
+		case isAnthropic || upstreamClaude:
+			// A provider whose own endpoint speaks the Messages format
+			// (minimax-code on the mavis gateway) gets the Claude wire: its
+			// body was converted above, and the OpenAI filter would strip the
+			// tool_use blocks and rewrite its tools into a shape the Messages
+			// API rejects.
+			target = "claude"
 		}
-		filtered, filterErr := translator.FilterToOpenAIFormatJSON(pipedBody, opts)
-		if filterErr != nil {
-			// The request lost every message. The upstream answers an empty
-			// messages array with a 400, so the gateway says so itself instead
-			// of spending the call.
-			return &upstreamError{
-				StatusCode: http.StatusBadRequest,
-				Body:       []byte(`{"error":{"type":"invalid_request_error","message":"the request carries no messages"}}`),
+		pipedBody = thinking.ApplyJSON(pipedBody, target, provider, wireModel, thinkingIntent)
+		if target == "openai" && !providerCfg.IsGeminiNative() {
+			filtered, filterErr := translator.FilterToOpenAIFormatJSON(pipedBody, translator.FilterOptions{
+				PreserveCacheControl:    providers.PreservesCacheControl(provider),
+				StrictReasoningRemoving: providers.StrictReasoningRemoving(provider),
+				FlattenContent:          provider == "cloudflare-ai",
+			})
+			if filterErr != nil {
+				// The request lost every message. The upstream answers an
+				// empty messages array with a 400, so the gateway says so
+				// itself instead of spending the call.
+				return &upstreamError{
+					StatusCode: http.StatusBadRequest,
+					Body:       []byte(`{"error":{"type":"invalid_request_error","message":"the request carries no messages"}}`),
+				}
+			}
+			pipedBody = filtered
+
+			// Cloudflare's OpenAI-compatible endpoint rejects tool-call rounds for
+			// models it does not declare tool-capable (e.g. llama-3.1-8b-instruct-fp8-fast).
+			// The gateway's default capability is Tools:true for unknown models, so
+			// ask the static registry instead of GetCapabilitiesForModel: only models
+			// explicitly marked Tools:true keep their tool definitions and turns.
+			// Everything else gets the same prose flattening combo fusion already
+			// uses for panel models, preserving context without emitting tool_calls.
+			if provider == "cloudflare-ai" && !providers.ExplicitToolSupport(provider, wireModel) {
+				pipedBody = stripToolsForNonToolModel(pipedBody)
 			}
 		}
-		pipedBody = filtered
-		// A model that cannot accept a content type gets those parts removed
-		// before it is forwarded, rather than sending an image to a lane that
-		// answers 400 on it.
-		if strip := providers.ModelStrip(provider, model); len(strip) > 0 {
-			pipedBody = stripContentTypesJSON(pipedBody, strip)
-		}
-		// Cloudflare's OpenAI-compatible endpoint rejects tool-call rounds for a
-		// model it does not declare tool-capable. The gateway's default is
-		// Tools:true for unknown models, so ask the static registry instead of
-		// GetCapabilitiesForModel: only an explicit declaration keeps the tools,
-		// and everything else gets the prose flattening combo fusion already
-		// uses, so the retrieved context survives without advertising a tool the
-		// model cannot call.
-		if provider == "cloudflare-ai" && !providers.ExplicitToolSupport(provider, model) {
-			pipedBody = stripToolsForNonToolModel(pipedBody)
-		}
-	}
-	if !claudeNative && !upstreamClaude {
-		pipedBody = sanitizeOutboundToolSchemas(pipedBody, provider)
 	}
 
 	// A custom openai-compatible node answers 400 "max_tokens and
@@ -894,8 +1037,17 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// Gating on the endpoint alone left the pair on the wire for exactly the
 	// lane this fix came from. A Claude body and a Responses body carry
 	// neither field, so the normalizer is a no-op there.
-	if !claudeNative && !upstreamClaude && !executor.UpstreamSpeaksResponses(provider, model, providerCfg) {
+	if !claudeNative && !upstreamClaude && !executor.UpstreamSpeaksResponses(provider, wireModel, providerCfg) {
 		pipedBody = normalizeChatTokenFields(pipedBody)
+		// Operator-declared extraBody for an OpenRouter custom model: merged
+		// after every rewrite above so none of them can drop it.
+		pipedBody = h.applyCustomExtraBody(pipedBody, provider, wireModel)
+	}
+
+	// Strict pattern validation: strip regex lookarounds and malformed patterns
+	// that OpenAI, DeepSeek, and strict JSON Schema validators reject with HTTP 400.
+	if !claudeNative && !upstreamClaude {
+		pipedBody = sanitizeOutboundToolSchemas(pipedBody, provider)
 	}
 
 	start := time.Now()
@@ -906,16 +1058,15 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// a combo request RequestedModel is the combo the client asked for and
 	// ComboName marks that a combo served it, while model/provider name the
 	// member that is doing the work. The dashboard animates exactly that hop.
-	// The client address rides along for the in-flight pill's IP count.
 	requestedName := f.RequestedModel
 	if requestedName == "" {
 		requestedName = translator.RequestedModelFromContext(ctx)
 	}
 	comboName := f.ComboName
-	usagetracker.GetTracker().TrackPendingRequested(requestedName, comboName, model, provider, connectionID, true, false, middleware.ClientIPFromContext(ctx))
+	usagetracker.GetTracker().TrackPendingRequested(requestedName, comboName, model, provider, connectionID, true, false)
 	defer func() {
 		hasErr := fwdErr != nil
-		usagetracker.GetTracker().TrackPendingRequested(requestedName, comboName, model, provider, connectionID, false, hasErr, middleware.ClientIPFromContext(ctx))
+		usagetracker.GetTracker().TrackPendingRequested(requestedName, comboName, model, provider, connectionID, false, hasErr)
 	}()
 
 	// A connection bound to a pool that cannot serve traffic must fail before
@@ -975,6 +1126,12 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	}
 	if providers.IsLocalByDesign(provider) {
 		ctx = internalproxy.WithAllowLoopback(ctx)
+	}
+	// Per-connection opt-in for private-network dials (issue #840): a connection
+	// pointed at a local gateway or LAN peer carries allowPrivateNetworking.
+	// The flag rides on ctx so the dial guard honors it for this request only.
+	if connData != nil && connData.AllowPrivateNetworking {
+		ctx = internalproxy.WithAllowPrivateNetworking(ctx)
 	}
 	sessionID := handlerutil.GetSessionID(ctx)
 
@@ -1039,20 +1196,35 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		})
 	}
 
+	// Inject served route response headers (x-9router-provider, x-9router-model, etc.)
+	// before any executor or forwarding function writes headers to w.
+	injectRouteHeaders(w, provider, model, f.ComboName, f.Attempts)
+
+	// The context budget of the request that is about to be served, so a client
+	// can see how much of the window this turn used.
+	injectContextHeaders(w, resolveContextBudget(ctx, provider, model, pipedBody))
+
 	if exec := executorFor(provider, connData); exec != nil {
 		execReq := &executor.Request{
-			Ctx:            ctx,
-			Client:         httpClient,
-			Config:         providerCfg,
-			Provider:       provider,
-			APIKey:         apiKey,
-			Body:           pipedBody,
-			IsStream:       isStream,
-			ClaudeClient:   endpoint == "/v1/v1/messages" || endpoint == "/v1/messages",
-			TranslateResp:  translateResponse,
-			ConnectionID:   connectionID,
+			Ctx:          ctx,
+			Client:       httpClient,
+			Config:       providerCfg,
+			Provider:     provider,
+			APIKey:       apiKey,
+			Body:         pipedBody,
+			IsStream:     isStream,
+			ConnectionID: connectionID,
+			AuthType:     authType,
+			APIKeyID: func() string {
+				if k := requestKeyFromContext(ctx); k != nil {
+					return k.ID
+				}
+				return ""
+			}(),
 			SessionID:      sessionID,
 			ToolNameMap:    claudeToolMap,
+			ClaudeClient:   endpoint == "/v1/v1/messages" || endpoint == "/v1/messages",
+			TranslateResp:  translateResponse,
 			UpstreamClaude: upstreamClaude && !claudeNative,
 			ResponseBuf:    &streamNoteWriter{w: &metrics.ResponseBuf, note: metrics.NoteOutput},
 			StartTime:      start,
@@ -1084,7 +1256,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	} else if providerCfg.IsGeminiNative() {
 		fwdErr = h.forwardGeminiNativeRequest(ctx, w, provider, providerCfg, apiKey, connectionID, pipedBody, isStream, translateResponse, metrics, httpClient)
 	} else {
-		fwdErr = h.forwardRequest(ctx, w, providerCfg, apiKey, pipedBody, isStream, translateResponse, metrics, httpClient, provider)
+		fwdErr = h.forwardRequest(ctx, w, providerCfg, apiKey, pipedBody, isStream, translateResponse, metrics, httpClient, provider, upstreamClaude, claudeNative)
 	}
 
 	// A tap that cut the stream must win over whatever the dispatch returned:
@@ -1093,23 +1265,38 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	fwdErr = guardrailStreamOutcome(gtap, fwdErr)
 
 	var ue *upstreamError
-	if errors.As(fwdErr, &ue) && ue.StatusCode == http.StatusUnauthorized && connectionID != "" && !customJSON {
+	// An account that is already parked for a dead grant never gets a forced
+	// refresh: the refresh has already been refused, and re-spending the
+	// single-use token on the same request would only log the rejection again
+	// and re-park. The 401 stands and the account loop below moves on.
+	// A custom JSON business endpoint has no OAuth token to refresh, so it is
+	// excluded from the reactive refresh as well. credentialRejected widens the
+	// trigger from a bare 401 to a 403 whose body names the token, which is how
+	// Kiro reports an expired access token.
+	if errors.As(fwdErr, &ue) && credentialRejected(ue) && connectionID != "" && !customJSON && !connectionParkedForReauth(h, connectionID) {
 		refreshedKey, _, rErr := h.forceRefreshOAuthToken(connectionID)
 		if rErr == nil && refreshedKey != "" && refreshedKey != apiKey {
 			log.Info("fallback", "reactive 401 token refresh success, retrying request", "conn", connectionID)
 			apiKey = NormalizeProviderToken(provider, refreshedKey)
 			if exec := executorFor(provider, connData); exec != nil {
 				retryReq := &executor.Request{
-					Ctx:            ctx,
-					Client:         httpClient,
-					Config:         providerCfg,
-					Provider:       provider,
-					APIKey:         apiKey,
-					Body:           pipedBody,
-					IsStream:       isStream,
-					ClaudeClient:   endpoint == "/v1/v1/messages" || endpoint == "/v1/messages",
-					TranslateResp:  translateResponse,
-					ConnectionID:   connectionID,
+					Ctx:           ctx,
+					Client:        httpClient,
+					Config:        providerCfg,
+					Provider:      provider,
+					APIKey:        apiKey,
+					Body:          pipedBody,
+					IsStream:      isStream,
+					ClaudeClient:  endpoint == "/v1/v1/messages" || endpoint == "/v1/messages",
+					TranslateResp: translateResponse,
+					ConnectionID:  connectionID,
+					AuthType:      authType,
+					APIKeyID: func() string {
+						if k := requestKeyFromContext(ctx); k != nil {
+							return k.ID
+						}
+						return ""
+					}(),
 					SessionID:      sessionID,
 					ToolNameMap:    claudeToolMap,
 					UpstreamClaude: upstreamClaude && !claudeNative,
@@ -1142,7 +1329,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			} else if providerCfg.IsGeminiNative() {
 				fwdErr = h.forwardGeminiNativeRequest(ctx, w, provider, providerCfg, apiKey, connectionID, pipedBody, isStream, translateResponse, metrics, httpClient)
 			} else {
-				fwdErr = h.forwardRequest(ctx, w, providerCfg, apiKey, pipedBody, isStream, translateResponse, metrics, httpClient, provider)
+				fwdErr = h.forwardRequest(ctx, w, providerCfg, apiKey, pipedBody, isStream, translateResponse, metrics, httpClient, provider, upstreamClaude, claudeNative)
 			}
 		}
 	}
@@ -1170,6 +1357,9 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	completed := fwdErr == nil
 	if !completed && isClientCanceled(ctx, fwdErr) && metrics != nil && metrics.ResponseBuf.Len() > 0 {
 		completed = true
+	}
+	if !completed && (metrics == nil || metrics.ResponseBuf.Len() == 0) {
+		clearRouteHeaders(w)
 	}
 
 	status := "error"
@@ -1368,8 +1558,14 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	return fwdErr
 }
 
+// isClientCanceled reports whether the client that asked for this response
+// went away. A deadline the gateway set for itself is not that: the dashboard
+// model probe wraps its own call in a 45s timeout, and treating that expiry as
+// a hangup reported "HTTP 499: client closed request" for a model that was
+// merely still queued upstream. Only an explicit cancel counts, plus the 499
+// this package already produced.
 func isClientCanceled(ctx context.Context, err error) bool {
-	if ctx != nil && ctx.Err() != nil {
+	if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
 		return true
 	}
 	var ue *upstreamError
@@ -1423,9 +1619,8 @@ func (h *ChatHandler) claudeCacheTTL() string {
 
 func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeNative bool) ([]byte, int, int, int) {
 	// X-9Router-Token-Saver: off|0|false|bypass opts the whole request out of
-	// every token saver — RTK, Caveman, Ponytail, ADHD, Headroom, injection
-	// guard, system prompt prefix/suffix — and the body is forwarded untouched
-	// with 0 tokens saved.
+	// every token saver — RTK, Caveman, Ponytail, ADHD, Headroom, system prompt
+	// prefix/suffix — and the body is forwarded untouched with 0 tokens saved.
 	if TokenSaverBypassEnabled(ctx) {
 		return body, 0, 0, 0
 	}
@@ -1471,6 +1666,12 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 	if claudeNative {
 		inject = tokensaver.InjectSystemPromptClaude
 	}
+	// Persona prompts only ever add to the body, so the size before them is the
+	// baseline each injection is measured against. The baseline moves after
+	// every successful injection: a persona added on top of an earlier one adds
+	// only its own prompt, and measuring it against the pre-persona length would
+	// count the earlier persona's bytes a second time.
+	beforeLen := len(out)
 	if h.TokenSaver.CavemanEnabled() {
 		bypass := false
 		if h.TokenSaver.CavemanAutoClarity() && tokensaver.ShouldBypassCaveman(out) {
@@ -1480,6 +1681,8 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 			prompt := tokensaver.GetCavemanPromptWithLang(h.TokenSaver.CavemanLevel(), h.TokenSaver.CavemanLanguage())
 			if next, did := inject(out, prompt); did {
 				out = next
+				recordPersonaInjection(&origTokens, &savedTokens, beforeLen, len(next))
+				beforeLen = len(out)
 			}
 		}
 	}
@@ -1487,34 +1690,76 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 		prompt := tokensaver.GetPonytailPrompt(h.TokenSaver.PonytailLevel())
 		if next, did := inject(out, prompt); did {
 			out = next
+			recordPersonaInjection(&origTokens, &savedTokens, beforeLen, len(next))
+			beforeLen = len(out)
 		}
 	}
 	if h.TokenSaver.ADHDEnabled() {
 		prompt := tokensaver.GetADHDPrompt(h.TokenSaver.ADHDLevel())
 		if next, did := inject(out, prompt); did {
 			out = next
+			recordPersonaInjection(&origTokens, &savedTokens, beforeLen, len(next))
+			// No baseline update: this is the last persona, so nothing reads
+			// beforeLen again. A persona added after this one must move the
+			// baseline here too, or it will count the prompts above it twice.
 		}
 	}
 	// Headroom runs after the in-process savers and before the global prompt, so
 	// it never sees the prompt this process is about to add.
 	//
-	// The client is built per call rather than cached on the handler: the proxy
-	// URL is an operator setting that can change while requests are in flight,
-	// and a shared client would need a lock around every field read to stay
-	// correct. Compress itself fails open on every refusal, so the only cost of
-	// not caching is one struct allocation.
+	// The client is built per call rather than cached on the handler: the engine
+	// and the proxy URL are operator settings that can change while requests are
+	// in flight, and a shared client would need a lock around every field read
+	// to stay correct. Compress itself fails open on every refusal, so the only
+	// cost of not caching is one struct allocation.
+	//
+	// The token counts are measured here rather than taken from the engine: the
+	// same estimator RTK uses above, so a saving from either stage is comparable
+	// on one scale and the usage page shows one number instead of two. Without
+	// this, headroom-only compression left SavedTokens at 0, and the usage page
+	// reported no compression at all on a request that was demonstrably
+	// compressed — the analytics row is only written when SavedTokens > 0.
 	if h.TokenSaver.HeadroomEnabled() {
-		if url, timeoutMs := h.TokenSaver.HeadroomEndpoint(); url != "" {
-			client := headroom.NewClient(url, "", nil)
+		url, timeoutMs := h.TokenSaver.HeadroomEndpoint()
+		engine := h.TokenSaver.HeadroomEngineName()
+		// The built-in engine needs no URL, so a compression that is switched on
+		// must not silently do nothing because the URL field happens to be empty.
+		if url != "" || headroom.NormalizeEngine(engine) == headroom.EngineBuiltin {
+			client := headroom.NewClientWithEngine(url, "", nil, engine)
 			if next, did, err := client.Compress(ctx, out, "", timeoutMs); err == nil && did {
+				nextOrig := len(out) / 4
+				nextCompressed := len(next) / 4
+				nextSaved := nextOrig - nextCompressed
+				if nextSaved > 0 {
+					// Headroom runs after RTK, so its saving is on top of the one
+					// already measured: the totals are cumulative, matching what
+					// the provider is about to be billed for.
+					if nextOrig > origTokens {
+						origTokens = nextOrig
+					}
+					savedTokens += nextSaved
+					if origTokens > 0 {
+						savedPct = (savedTokens * 100) / origTokens
+					}
+					log.Info(
+						"token_saver", "headroom compressed request",
+						"engine", headroom.NormalizeEngine(engine),
+						"orig_est", nextOrig,
+						"compressed_est", nextCompressed,
+						"saved_est", nextSaved,
+						"total_saved_est", savedTokens,
+						"saved_pct", fmt.Sprintf("%d%%", savedPct),
+					)
+				}
 				out = next
 			}
 		}
 	}
 	// Global system prompt, last in the chain so the prefix stays the first
 	// thing the model reads and the suffix its last word — after every style
-	// prompt has been appended in between.
-	if h.TokenSaver.SystemPromptEnabled() {
+	// prompt has been appended in between. Skipped when a combo's own custom
+	// prompt was already injected (the combo prompt replaces the global one).
+	if h.TokenSaver.SystemPromptEnabled() && !ComboCustomPromptInjected(ctx) {
 		if prefix := h.TokenSaver.SystemPromptPrefix(); prefix != "" {
 			if next, did := tokensaver.InjectPrefixSystemPrompt(out, prefix, claudeNative); did {
 				out = next
@@ -1547,10 +1792,30 @@ func TokenSaverBypassEnabled(ctx context.Context) bool {
 	return ok && v
 }
 
+// comboCustomPromptKey carries the fact that a combo's own custom system prompt
+// was already injected into the body, so the global system prompt prefix/suffix
+// must not be added on top of it.
+type comboCustomPromptKey struct{}
+
+// WithComboCustomPrompt marks ctx as having received the combo's custom system
+// prompt, so applyTokenSavers skips the global system prompt injection.
+func WithComboCustomPrompt(ctx context.Context) context.Context {
+	return context.WithValue(ctx, comboCustomPromptKey{}, true)
+}
+
+// ComboCustomPromptInjected reports whether a combo custom prompt was already
+// injected into the request body.
+func ComboCustomPromptInjected(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, ok := ctx.Value(comboCustomPromptKey{}).(bool)
+	return ok && v
+}
+
 // isTokenSaverBypassValue reports whether an X-9Router-Token-Saver header value
 // opts the request out of every token saver (false, 0, off, bypass,
-// case-insensitive). Anything else — including empty, true, 1, on — leaves the
-// saver settings in charge, so the default behaviour is unchanged.
+// case-insensitive).
 func isTokenSaverBypassValue(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "false", "0", "off", "bypass":
@@ -1583,12 +1848,14 @@ func extractErrorText(body []byte) string {
 	var parsed struct {
 		Error struct {
 			Message string `json:"message"`
+			Code    any    `json:"code"`
 			Status  string `json:"status"`
 			Details []struct {
 				Reason string `json:"reason"`
 			} `json:"details"`
 		} `json:"error"`
 		Message string `json:"message"`
+		Code    any    `json:"code"`
 	}
 	if err := json.Unmarshal(body, &parsed); err == nil {
 		var parts []string
@@ -1604,6 +1871,12 @@ func extractErrorText(body []byte) string {
 			if d.Reason != "" {
 				parts = append(parts, d.Reason)
 			}
+		}
+		// The structured code is part of what the classifier reads: a 400 is
+		// only a spent balance when the upstream's own code says so, and that
+		// code rides in error.code, not in the prose (providers.ClassifyError).
+		if code := creditErrorCodeString(parsed.Error.Code, parsed.Code); code != "" {
+			parts = append(parts, code)
 		}
 		if len(parts) > 0 {
 			return strings.Join(parts, " ")
@@ -1622,6 +1895,21 @@ func extractErrorText(body []byte) string {
 			}
 		}
 		return "upstream returned HTML error page"
+	}
+	return ""
+}
+
+// creditErrorCodeString renders a structured error code for the classifier. A
+// numeric code says nothing about billing and a non-string is not a code, so
+// both yield "". error.code wins over the top-level code, the same precedence
+// providers.BodyErrorCode uses.
+func creditErrorCodeString(codes ...any) string {
+	for _, v := range codes {
+		if s, ok := v.(string); ok {
+			if s = strings.TrimSpace(s); s != "" {
+				return s
+			}
+		}
 	}
 	return ""
 }
@@ -1821,11 +2109,25 @@ func isAccountAuthFailure(lower string) bool {
 		strings.Contains(lower, "insufficient funds for organization")
 }
 
+// isModelQuotaText reports a refusal that names one model's quota rather than
+// the account's standing. These lock the model, not the connection: a Qoder
+// account whose paid models are out of credits still serves its free ones, and
+// parking the whole connection answered `dfmodel` with "all in cooldown" after
+// a single `dmodel` refusal.
 func isModelQuotaText(errorText string) bool {
 	upper := strings.ToUpper(errorText)
 	return strings.Contains(upper, "QUOTA_EXHAUSTED") ||
 		strings.Contains(errorText, "Individual quota reached") ||
-		strings.Contains(upper, "MODEL_CAPACITY_EXHAUSTED")
+		strings.Contains(upper, "MODEL_CAPACITY_EXHAUSTED") ||
+		// Qoder's billing envelope: code 110/112 or a pricingUrl field
+		// (qoderIsBillingBlock). The refusal is per model — the account's
+		// free models keep working while a paid one is out of credits.
+		strings.Contains(upper, "PRICINGURL") ||
+		strings.Contains(upper, "PRICING_URL") ||
+		// Qoder's queue window (qoderQueuedTimeout): the model is briefly out
+		// of capacity, which throttles that model alone. Locking the account
+		// here parked every other model on it behind one busy queue.
+		strings.Contains(upper, "STILL QUEUED")
 }
 
 func mentionsGate(lower string) bool {
@@ -1960,4 +2262,196 @@ func sanitizeOutboundToolSchemas(body []byte, provider string) []byte {
 		return newBody
 	}
 	return body
+}
+
+// credentialRejected reports a refusal of the credential itself — the only
+// class a forced OAuth refresh can answer.
+//
+// A 401 always is one. A 403 is not: an unentitled, geo-blocked or quota-refused
+// account is refused the same way, and spending the single-use refresh token on
+// that would park an otherwise healthy account. So a 403 counts only when its
+// body names the token. Kiro answers a dead OAuth access token with
+//
+//	403 {"message":"The bearer token included in the request is invalid."}
+//
+// instead of 401, which is why the reactive refresh never fired for it and the
+// account stayed unusable — 403 on every turn — until someone logged in again
+// by hand.
+func credentialRejected(ue *upstreamError) bool {
+	if ue == nil {
+		return false
+	}
+	switch ue.StatusCode {
+	case http.StatusUnauthorized:
+		return true
+	case http.StatusForbidden:
+		body := strings.ToLower(string(ue.Body))
+		for _, marker := range []string{
+			"bearer token", "access token", "token is invalid", "invalid token",
+			"token has expired", "token expired", "expired token",
+		} {
+			if strings.Contains(body, marker) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// bodySpeaksOpenAIChat reports whether this request body is in Chat
+// Completions shape rather than the Claude Messages shape a /v1/messages
+// client sends. A combo converts a client's body once, for its first member,
+// so by the time a Claude member is tried the wire can be OpenAI's even though
+// the provider is Anthropic — and the Messages API then answers 400 "Input tag
+// 'function' found using 'type'".
+func bodySpeaksOpenAIChat(body []byte) bool {
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		return false
+	}
+	if tools, ok := req["tools"].([]any); ok {
+		for _, tRaw := range tools {
+			tool, ok := tRaw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, has := tool["function"]; has {
+				return true
+			}
+			if typ, _ := tool["type"].(string); typ == "function" {
+				return true
+			}
+		}
+	}
+	if msgs, ok := req["messages"].([]any); ok {
+		for _, mRaw := range msgs {
+			msg, ok := mRaw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, has := msg["tool_calls"]; has {
+				return true
+			}
+			if role, _ := msg["role"].(string); role == "tool" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// claudeBodyForNonClaudeUpstream converts a Messages-shaped body to Chat
+// Completions for an upstream that does not answer Messages itself.
+//
+// It exists because a combo fixes the body's wire format at its FIRST member:
+// a combo whose first seat is Anthropic leaves a /v1/messages client's body in
+// Messages shape for every seat behind it. The conversions at the upstreamClaude
+// branch below only repair the other direction (OpenAI body → Claude upstream),
+// so a Claude body used to reach a Responses upstream — the call sites in
+// buildResponsesBody keep only content blocks carrying a "text" key, which drops
+// every tool_use and tool_result. The model then never saw its tool output and
+// re-issued the same command indefinitely. Reported against combos whose
+// Anthropic seat is rate-limited, so the turn lands on cx/gpt-6.x every time.
+//
+// upstreamSpeaksClaude is the candidate's own lane decision (claudeNative in
+// tryForwardWithConnection): a provider that serves the Messages endpoint —
+// minimax-code, opencode-zen's Claude lane — must keep receiving Messages, so
+// only the providers that do not are converted here.
+func claudeBodyForNonClaudeUpstream(body []byte, upstreamSpeaksClaude bool) []byte {
+	// A body that already speaks Chat is never converted, whatever blocks its
+	// user content happens to carry: converting it again would rebuild the
+	// conversation from fields Chat does not use and drop the system turn it
+	// keeps inside messages. The two probes are exclusive by construction.
+	if upstreamSpeaksClaude || bodySpeaksOpenAIChat(body) || !bodySpeaksClaudeMessages(body) {
+		return body
+	}
+	var src map[string]any
+	if err := json.Unmarshal(body, &src); err != nil {
+		return body
+	}
+	converted, err := translator.TranslateClaudeToOpenAI(body)
+	if err != nil || len(converted) == 0 {
+		return body
+	}
+	// The converter writes its own "stream": false. Carrying the client's flag
+	// over keeps a streamed combo turn streamed instead of handing the client a
+	// buffered answer it reads as a dead connection.
+	stream, hadStream := src["stream"]
+	if !hadStream {
+		return converted
+	}
+	var dst map[string]any
+	if err := json.Unmarshal(converted, &dst); err != nil {
+		return converted
+	}
+	dst["stream"] = stream
+	out, err := json.Marshal(dst)
+	if err != nil {
+		return converted
+	}
+	return out
+}
+
+// bodySpeaksClaudeMessages reports whether body is an Anthropic Messages
+// request rather than Chat Completions.
+//
+// It keys on what only Messages carries: a top-level `system` (Chat puts the
+// system turn inside messages), tools declared with `input_schema` (Chat uses
+// `function.parameters`), and the block types Chat has no spelling for. A plain
+// text-only Messages body with neither system nor tools is left alone on
+// purpose — it is wire-compatible either way, and guessing wrong would hand
+// TranslateClaudeToOpenAI a body it must not touch.
+func bodySpeaksClaudeMessages(body []byte) bool {
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		return false
+	}
+	if _, ok := req["system"]; ok {
+		return true
+	}
+	if tools, ok := req["tools"].([]any); ok {
+		for _, tRaw := range tools {
+			tool, ok := tRaw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, has := tool["input_schema"]; has {
+				return true
+			}
+		}
+	}
+	if msgs, ok := req["messages"].([]any); ok {
+		for _, mRaw := range msgs {
+			msg, ok := mRaw.(map[string]any)
+			if !ok {
+				continue
+			}
+			role, _ := msg["role"].(string)
+			blocks, ok := msg["content"].([]any)
+			if !ok {
+				continue
+			}
+			for _, bRaw := range blocks {
+				block, ok := bRaw.(map[string]any)
+				if !ok {
+					continue
+				}
+				// Paired with the role the Messages API requires, so content a
+				// Chat request happens to shape this way cannot steer the
+				// conversion: a tool_use belongs to an assistant turn and a
+				// tool_result to a user turn.
+				switch block["type"] {
+				case "tool_use", "thinking", "redacted_thinking", "server_tool_use":
+					if role == "assistant" {
+						return true
+					}
+				case "tool_result", "web_search_tool_result", "document":
+					if role == "user" {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }

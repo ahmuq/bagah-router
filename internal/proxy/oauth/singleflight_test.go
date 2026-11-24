@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -8,120 +9,127 @@ import (
 	"time"
 )
 
-// TestWithRefreshLock_SerialisesSameConnection is the reason the lock exists:
-// two callers refreshing one connection must never be inside the exchange at
-// the same time, because the provider invalidates the refresh token the first
-// of them uses.
-func TestWithRefreshLock_SerialisesSameConnection(t *testing.T) {
-	ResetRefreshSlots()
-	t.Cleanup(ResetRefreshSlots)
+func TestRunRefresh_CollapsesConcurrentCallers(t *testing.T) {
+	var calls atomic.Int32
+	previous := Get("test-collapse")
+	Register("test-collapse", func(_ context.Context, _ *Params) (*TokenResult, error) {
+		calls.Add(1)
+		time.Sleep(30 * time.Millisecond)
+		return &TokenResult{AccessToken: "fresh-token", ExpiresIn: 3600}, nil
+	})
+	t.Cleanup(func() { Register("test-collapse", previous) })
 
-	var inFlight int32
-	var maxInFlight int32
-	var exchanges int32
-
+	const n = 10
+	got := make([]string, n)
 	var wg sync.WaitGroup
-	for range 8 {
-		wg.Add(1)
-		go func() {
+	wg.Add(n)
+	for i := range n {
+		go func(idx int) {
 			defer wg.Done()
-			err := WithRefreshLock("conn-1", func() error {
-				now := atomic.AddInt32(&inFlight, 1)
-				for {
-					prev := atomic.LoadInt32(&maxInFlight)
-					if now <= prev || atomic.CompareAndSwapInt32(&maxInFlight, prev, now) {
-						break
+			out := RunRefresh("conn-collapse",
+				func() (bool, error) { return true, nil },
+				func() (string, error) {
+					res, err := Refresh(context.Background(), &Params{Provider: "test-collapse", RefreshToken: "rt"})
+					if err != nil {
+						return "", err
 					}
-				}
-				atomic.AddInt32(&exchanges, 1)
-				time.Sleep(2 * time.Millisecond)
-				atomic.AddInt32(&inFlight, -1)
-				return nil
-			})
-			if err != nil {
-				t.Errorf("WithRefreshLock: %v", err)
-			}
-		}()
+					return res.AccessToken, nil
+				},
+			)
+			got[idx] = out.Token
+		}(i)
 	}
 	wg.Wait()
 
-	if got := atomic.LoadInt32(&maxInFlight); got != 1 {
-		t.Fatalf("max concurrent exchanges on one connection = %d, want 1", got)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("refresher called %d times, want exactly 1", got)
 	}
-	if got := atomic.LoadInt32(&exchanges); got != 8 {
-		t.Fatalf("exchanges = %d, want 8 (the lock serialises, it must not collapse callers)", got)
-	}
-}
-
-// TestWithRefreshLock_IndependentConnections proves the slot is per connection:
-// a slow refresh on one account must not hold up another.
-func TestWithRefreshLock_IndependentConnections(t *testing.T) {
-	ResetRefreshSlots()
-	t.Cleanup(ResetRefreshSlots)
-
-	release := make(chan struct{})
-	started := make(chan struct{})
-	done := make(chan struct{})
-
-	go func() {
-		_ = WithRefreshLock("conn-a", func() error {
-			close(started)
-			<-release
-			return nil
-		})
-	}()
-	<-started
-
-	go func() {
-		_ = WithRefreshLock("conn-b", func() error { return nil })
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("connection b blocked on connection a's refresh lock")
-	}
-	close(release)
-}
-
-func TestWithRefreshLock_NoConnectionRunsUnlocked(t *testing.T) {
-	ran := false
-	if err := WithRefreshLock("", func() error {
-		ran = true
-		return nil
-	}); err != nil {
-		t.Fatalf("WithRefreshLock: %v", err)
-	}
-	if !ran {
-		t.Fatal("fn did not run for an empty connection id")
+	for i, tok := range got {
+		if tok != "fresh-token" {
+			t.Errorf("caller %d got %q, want fresh-token", i, tok)
+		}
 	}
 }
 
-func TestWithRefreshLock_PropagatesError(t *testing.T) {
-	ResetRefreshSlots()
-	t.Cleanup(ResetRefreshSlots)
+func TestRunRefresh_FailureKeepsEachCallersCredential(t *testing.T) {
+	var calls atomic.Int32
+	previous := Get("test-fail")
+	Register("test-fail", func(_ context.Context, _ *Params) (*TokenResult, error) {
+		calls.Add(1)
+		time.Sleep(30 * time.Millisecond)
+		return nil, errors.New("invalid_grant")
+	})
+	t.Cleanup(func() { Register("test-fail", previous) })
 
-	want := errors.New("refresh failed")
-	if err := WithRefreshLock("conn-err", func() error { return want }); !errors.Is(err, want) {
-		t.Fatalf("err = %v, want %v", err, want)
+	const n = 10
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for i := range n {
+		go func(idx int) {
+			defer wg.Done()
+			out := RunRefresh("conn-fail",
+				func() (bool, error) { return true, nil },
+				func() (string, error) {
+					_, err := Refresh(context.Background(), &Params{Provider: "test-fail", RefreshToken: "rt"})
+					return "", err
+				},
+			)
+			errs[idx] = out.Err
+		}(i)
+	}
+	wg.Wait()
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("refresher called %d times, want exactly 1", got)
+	}
+	for i, err := range errs {
+		if err == nil {
+			t.Errorf("caller %d got nil error, want the refresh failure", i)
+		}
 	}
 }
 
-func TestRefreshOutcomeMemo_RoundTripAndReset(t *testing.T) {
-	ResetRefreshSlots()
-	t.Cleanup(ResetRefreshSlots)
+func TestRunRefresh_NoExchangeWhenNotNeeded(t *testing.T) {
+	var calls atomic.Int32
+	out := RunRefresh("conn-healthy",
+		func() (bool, error) { return false, nil },
+		func() (string, error) {
+			calls.Add(1)
+			return "unused", nil
+		},
+	)
+	if out.Err != nil {
+		t.Fatalf("unexpected error: %v", out.Err)
+	}
+	if out.Token != "" {
+		t.Errorf("got token %q, want empty when no refresh is needed", out.Token)
+	}
+	if got := calls.Load(); got != 0 {
+		t.Errorf("refreshFn called %d times, want 0", got)
+	}
+}
 
-	if _, ok := RecentRefreshOutcome("conn-memo"); ok {
-		t.Fatal("empty memo returned an outcome")
+func TestRunRefresh_DistinctConnectionsDoNotBlock(t *testing.T) {
+	// Two different connections must not serialise against each other: the
+	// lock is per connection, not global.
+	start := time.Now()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for _, id := range []string{"conn-a", "conn-b"} {
+		go func(connectionID string) {
+			defer wg.Done()
+			RunRefresh(connectionID,
+				func() (bool, error) { return true, nil },
+				func() (string, error) {
+					time.Sleep(100 * time.Millisecond)
+					return "tok", nil
+				},
+			)
+		}(id)
 	}
-	RememberRefreshOutcome("conn-memo", RefreshOutcome{Token: "fresh", ProjectID: "pid"})
-	out, ok := RecentRefreshOutcome("conn-memo")
-	if !ok || out.Token != "fresh" || out.ProjectID != "pid" {
-		t.Fatalf("memo = %+v, ok=%v, want fresh/pid", out, ok)
-	}
-	ResetRefreshSlots()
-	if _, ok := RecentRefreshOutcome("conn-memo"); ok {
-		t.Fatal("reset did not clear the memo")
+	wg.Wait()
+	if elapsed := time.Since(start); elapsed > 180*time.Millisecond {
+		t.Errorf("two connections took %v, want them to run concurrently", elapsed)
 	}
 }

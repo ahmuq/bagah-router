@@ -125,8 +125,4 @@ func ResetRefreshCache() {
 	refreshMu.Lock()
 	defer refreshMu.Unlock()
 	refreshCache = make(map[string]refreshCacheEntry)
-
-	refreshOutcomesMu.Lock()
-	defer refreshOutcomesMu.Unlock()
-	refreshOutcomes = make(map[string]RefreshOutcome)
 }

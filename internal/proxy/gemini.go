@@ -21,7 +21,8 @@ import (
 
 // ForwardGemini sends an OpenAI-format request to a Gemini-native endpoint.
 // projectID is non-empty for antigravity (cloudcode-pa.googleapis.com).
-func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, apiKey, bodyStr string, isStream bool, projectID, modelName string) (*http.Response, error) {
+// apiKeyID scopes bare-key thought signatures when no session header is sent.
+func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, apiKey, bodyStr string, isStream bool, projectID, modelName string, apiKeyID string) (*http.Response, error) {
 	body := []byte(bodyStr)
 	if projectID != "" {
 		// Body-inspecting tier resolution (upstream getModelUpstreamId): an
@@ -54,14 +55,15 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 			}
 		}
 
-		wrapped, err := translator.WrapAntigravityImageRequest(prompt, "", projectID, cleanModel, aspectRatio)
+		sessID := handlerutil.GetSessionID(ctx)
+		wrapped, err := translator.WrapAntigravityImageRequest(prompt, "", projectID, cleanModel, aspectRatio, sessID)
 		if err != nil {
 			return nil, fmt.Errorf("wrap antigravity image: %w", err)
 		}
 		sendBody = wrapped
 	} else {
 		// Translate OpenAI → Gemini native
-		geminiBody, err := translator.TranslateOpenAIToGeminiWithSession(body, handlerutil.GetSessionID(ctx))
+		geminiBody, err := translator.TranslateOpenAIToGeminiWithSession(body, handlerutil.GetSessionID(ctx), apiKeyID)
 		if err != nil {
 			return nil, fmt.Errorf("translate to Gemini: %w", err)
 		}
@@ -72,10 +74,20 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 			}
 		}
 
-		// Wrap for antigravity if needed
+		// Wrap for the lane that needs an envelope.
 		sendBody = geminiBody
-		if projectID != "" {
-			wrapped, err := translator.WrapForAntigravity(geminiBody, projectID, modelName, handlerutil.GetSessionID(ctx))
+		switch {
+		case cfg.Format == "gemini-cli":
+			// Cloud Code Assist: {project, model, request} with no userId,
+			// requestType or requestId — the CLI's own shape.
+			wrapped, err := translator.WrapForGeminiCLI(geminiBody, projectID, modelName)
+			if err != nil {
+				return nil, fmt.Errorf("wrap for gemini-cli: %w", err)
+			}
+			sendBody = wrapped
+		case projectID != "":
+			sessID := handlerutil.GetSessionID(ctx)
+			wrapped, err := translator.WrapForAntigravity(geminiBody, projectID, modelName, sessID)
 			if err != nil {
 				return nil, fmt.Errorf("wrap for antigravity: %w", err)
 			}
@@ -96,19 +108,36 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 		action = "streamGenerateContent?alt=sse"
 	}
 	var requestURL string
-	if projectID != "" {
+	switch {
+	case cfg.Format == "gemini-cli":
+		// The v1internal root takes the action directly; the model rides in
+		// the envelope, not the path.
+		requestURL = fmt.Sprintf("%s:%s", baseURL, action)
+	case projectID != "":
 		requestURL = fmt.Sprintf("%s/v1internal:%s", baseURL, action)
-	} else {
+	default:
 		requestURL = fmt.Sprintf("%s/v1beta/models/%s:%s", baseURL, modelName, action)
+	}
+
+	accept := "application/json"
+	if isStream {
+		accept = "text/event-stream"
 	}
 
 	headers := map[string]string{
 		"Content-Type":  "application/json",
 		"Authorization": "Bearer " + apiKey,
 		"User-Agent":    providers.AntigravityCLIUserAgent,
+		"Accept":        accept,
 	}
 	if isStream {
 		headers["Accept-Encoding"] = "identity"
+	}
+	if cfg.Format == "gemini-cli" {
+		// Cloud Code Assist identifies the CLI in two more headers and answers
+		// 403 without them.
+		headers["User-Agent"] = translator.GeminiCLIUserAgent(modelName)
+		headers["X-Goog-Api-Client"] = translator.GeminiCLIApiClient
 	}
 
 	req, err := http.NewRequestWithContext(ctx, "POST", requestURL, bytes.NewReader(sendBody))
@@ -176,7 +205,7 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 	}
 	if resp.StatusCode != http.StatusOK {
 		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, constants.UpstreamErrLimit))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("upstream returned %d and body read failed: %w", resp.StatusCode, readErr)
 		}
@@ -220,7 +249,7 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 							return resp2, nil
 						}
 						errBody2, _ := io.ReadAll(io.LimitReader(resp2.Body, constants.UpstreamErrLimit))
-						resp2.Body.Close()
+						_ = resp2.Body.Close()
 						log.Warn("gemini", "retry with default thoughtSignature also failed", "status", resp2.StatusCode, "body", string(errBody2[:min(500, len(errBody2))]))
 						// Fall through to try stripping as last resort
 						if bytes.Contains(errBody2, []byte("thought signature")) || bytes.Contains(errBody2, []byte("Thought signature")) {
@@ -241,7 +270,7 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 											return resp3, nil
 										}
 										errBody3, _ := io.ReadAll(io.LimitReader(resp3.Body, constants.UpstreamErrLimit))
-										resp3.Body.Close()
+										_ = resp3.Body.Close()
 										log.Warn("gemini", "retry without thoughtSignature also failed", "status", resp3.StatusCode, "body", string(errBody3[:min(500, len(errBody3))]))
 										return nil, &UpstreamError{StatusCode: resp3.StatusCode, Body: errBody3, Header: resp3.Header}
 									}
@@ -265,12 +294,12 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 // the systemInstruction shape — and moving the systemInstruction into
 // contents[0] is the upstream fix.
 func isBareResourceExhausted(body []byte) bool {
-	str := string(body)
-	if !strings.Contains(str, "RESOURCE_EXHAUSTED") {
+	s := string(body)
+	if !strings.Contains(s, "RESOURCE_EXHAUSTED") {
 		return false
 	}
 	for _, marker := range []string{"QUOTA_EXHAUSTED", "RATE_LIMIT_EXCEEDED", "Individual quota reached"} {
-		if strings.Contains(str, marker) {
+		if strings.Contains(s, marker) {
 			return false
 		}
 	}

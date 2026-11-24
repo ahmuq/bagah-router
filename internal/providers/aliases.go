@@ -1,5 +1,11 @@
 package providers
 
+import (
+	"sort"
+	"strings"
+	"sync"
+)
+
 // ProviderAliasMap maps short aliases to canonical provider IDs.
 var ProviderAliasMap = map[string]string{
 	"b-ai":           "bai",
@@ -34,6 +40,7 @@ var ProviderAliasMap = map[string]string{
 	"ch":             "chutes",
 	"cl":             "cline",
 	"cmc":            "commandcode",
+	"cmc-goat":       "commandcode-goat",
 	"cp":             "clinepass",
 	"cu":             "cursor",
 	"cx":             "codex",
@@ -46,6 +53,8 @@ var ProviderAliasMap = map[string]string{
 	"fb":             "freebuff",
 	"fish":           "fish-audio",
 	"fl":             "featherless",
+	"fp":             "free-pi",
+	"freepi":         "free-pi",
 	"fw":             "fireworks",
 	"gb":             "grok-cli",
 	"gc":             "gemini-cli",
@@ -65,6 +74,7 @@ var ProviderAliasMap = map[string]string{
 	"if":             "iflow",
 	"jina":           "jina-ai",
 	"kc":             "kilocode",
+	"ki":             "kenari",
 	"km":             "kimi",
 	"kr":             "kiro",
 	"mimo":           "xiaomi-mimo",
@@ -82,6 +92,7 @@ var ProviderAliasMap = map[string]string{
 	"muse-code":         "muse",
 	"muse-subscription": "muse",
 	"systemone":         "v1m",
+	"drex":              "nace",
 	// Upstream publishes `jev` as a v1m alias, but jev-1.13-free already
 	// belongs to opencode and jev-1.13 to opencode-zen. Registering it here
 	// would let `jev/<model>` cross into v1m, which AGENTS.md §3 forbids and
@@ -93,6 +104,7 @@ var ProviderAliasMap = map[string]string{
 	"ns":             "nous",
 	"nv":             "nvidia",
 	"oa":             "openai",
+	"od":             "opendesign",
 	"oc":             "opencode",
 	"ocg":            "opencode-go",
 	"ocz":            "opencode-zen",
@@ -107,6 +119,8 @@ var ProviderAliasMap = map[string]string{
 	"qdcn":           "qoder-cn",
 	"runway":         "runwayml",
 	"stability":      "stability-ai",
+	"syn":            "synthetic",
+	"synthetic-new":  "synthetic",
 	"tg":             "together",
 	"vali":           "volcengine-ark",
 	"vercel":         "vercel-ai-gateway",
@@ -138,6 +152,10 @@ var ProviderAliasMap = map[string]string{
 	"ws":       "windsurf",
 	"xq":       "xquik",
 	"zd":       "zed",
+	"atmo":     "atmorouter",
+	"rc":       "runcrate",
+	"hc":       "hcnsec",
+	"dr":       "deeprelay",
 }
 
 // ResolveAlias returns the canonical provider ID for an alias, or the alias itself if not found.
@@ -201,4 +219,54 @@ func GetProviderAlias(providerID string) string {
 		return alias
 	}
 	return providerID
+}
+
+// reservedPrefixesOnce memoizes the set: both maps are package-level literals
+// that never change after init, and callers are on the request path.
+var reservedPrefixesOnce = sync.OnceValue(func() map[string]struct{} {
+	reserved := make(map[string]struct{}, len(KnownProviders)+len(ProviderAliasMap))
+	for id := range KnownProviders {
+		reserved[id] = struct{}{}
+	}
+	for alias := range ProviderAliasMap {
+		reserved[alias] = struct{}{}
+	}
+	return reserved
+})
+
+// ReservedProviderPrefixes is every string a provider node may not claim as its
+// prefix, keyed by the lowercase name: canonical provider ids and their
+// resolution aliases.
+//
+// The dashboard needs this set on the client, not only on the server. A prefix
+// is the alias every model a node serves is published under, and model
+// resolution walks the aliases first, so a node claiming one shadows that
+// provider outright — every `gh/*` request answering from the wrong upstream
+// with no error anywhere. The create/update handlers therefore refuse such a
+// prefix (see providerNodePrefixConflict), and a client that suggests prefixes
+// from a name has to know which suggestions are refused: the provider catalog
+// is NOT a superset of this set, so guessing from it produces values the server
+// answers 409 for.
+//
+// Returned as a sorted slice because it is serialized to the dashboard; the
+// order keeps that payload stable between requests.
+func ReservedProviderPrefixes() []string {
+	reserved := reservedPrefixesOnce()
+	out := make([]string, 0, len(reserved))
+	for name := range reserved {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// IsReservedProviderPrefix reports whether a prefix belongs to a registry
+// provider or alias. The comparison is case-insensitive, matching the
+// conflict guard that uses this set.
+func IsReservedProviderPrefix(prefix string) bool {
+	if prefix == "" {
+		return false
+	}
+	_, taken := reservedPrefixesOnce()[strings.ToLower(strings.TrimSpace(prefix))]
+	return taken
 }

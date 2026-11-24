@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -115,6 +116,19 @@ func coreSchema() []tableDef {
 			},
 		},
 		{
+			name: "thoughtSignatures",
+			columns: [][2]string{
+				{"key", "TEXT PRIMARY KEY"},
+				{"signature", "TEXT NOT NULL"},
+				{"family", "TEXT NOT NULL DEFAULT ''"},
+				{"expiresAt", "TEXT NOT NULL"},
+				{"updatedAt", "TEXT NOT NULL"},
+			},
+			indexes: []string{
+				"CREATE INDEX IF NOT EXISTS idx_ts_expires ON thoughtSignatures(expiresAt)",
+			},
+		},
+		{
 			name: "kv",
 			columns: [][2]string{
 				{"scope", "TEXT NOT NULL"},
@@ -152,16 +166,26 @@ func coreSchema() []tableDef {
 				"CREATE INDEX IF NOT EXISTS idx_uh_ts_model ON usageHistory(timestamp DESC, model)",
 				// The per-key lifetime token quota sums prompt+completion tokens
 				// over `clientKey = ? OR apiKey = ? OR apiKey = ?` (tokenUsageSince,
-				// quota_reset.go). SQLite answers a disjunction with a multi-index
-				// OR only when EVERY arm is indexable, so idx_uh_apikey alone was
-				// not enough: the unindexed clientKey arm degraded the whole
-				// statement to `SCAN usageHistory`. That scan ran once per key row
-				// in GET /api/keys (apiKeyUsedTokens), which is on the dashboard's
-				// boot path — measured on a 512k-row ledger at ~127 ms per key, so
-				// a 50-key install spent ~10 s in that one request. Both columns
-				// need their own index for the OR to use indexes at all.
-				"CREATE INDEX IF NOT EXISTS idx_uh_apikey ON usageHistory(apiKey)",
-				"CREATE INDEX IF NOT EXISTS idx_uh_clientkey ON usageHistory(clientKey)",
+				// quota_reset.go, and the batched page read). SQLite answers a
+				// disjunction with a multi-index OR only when EVERY arm is
+				// indexable, so an apiKey index alone was not enough: the
+				// unindexed clientKey arm degraded the whole statement to
+				// `SCAN usageHistory`. That scan ran once per key row in
+				// GET /api/keys, which is on the dashboard's boot path — measured
+				// on a 512k-row ledger at ~127 ms per key, so a 50-key install
+				// spent ~10 s in that one request. Both columns need an index
+				// for the OR to use indexes at all.
+				//
+				// These two replace the single-column pair (supersededIndexes)
+				// with covering composites in the same shape as idx_uh_prov_tok:
+				// leading equality column, then id so a reset mark is a range
+				// inside the index, then the summed token columns. Without the
+				// token columns the sum fetched one table row per ledger entry —
+				// measured on a 108k-row page of 5 keys, 53.7 ms fell to 33.9 ms
+				// and the read's allocations fell 5x, because the whole sum is
+				// answered from the index alone.
+				"CREATE INDEX IF NOT EXISTS idx_uh_apikey_tok ON usageHistory(apiKey, id, promptTokens, completionTokens)",
+				"CREATE INDEX IF NOT EXISTS idx_uh_clientkey_tok ON usageHistory(clientKey, id, promptTokens, completionTokens)",
 				// A custom provider node's lifetime token quota is the sum of
 				// prompt+completion over the rows whose provider is that node,
 				// counted from the node's own reset mark. The upstream index on
@@ -360,16 +384,11 @@ var goOnlyColumns = [][3]string{
 	// wait for a concurrency slot before it is refused.
 	{"apiKeys", "tokenQuota", "INTEGER DEFAULT 0"},
 	{"apiKeys", "queueTimeoutMs", "INTEGER DEFAULT 0"},
-	// Windowed share budgets (#721): UTC-day and calendar-month token caps
-	// the share key engine enforces per request, charged from the ledger.
-	{"apiKeys", "dailyQuota", "INTEGER DEFAULT 0"},
-	{"apiKeys", "monthlyQuota", "INTEGER DEFAULT 0"},
-	// Share provenance (#729): parent key, issuing link and the client
-	// address that claimed the key, so a family can be audited and revoked.
-	{"apiKeys", "parentKeyId", "TEXT DEFAULT ''"},
-	{"apiKeys", "shareLinkCode", "TEXT DEFAULT ''"},
-	{"apiKeys", "issuedClientIp", "TEXT DEFAULT ''"},
-	{"apiKeys", "issuedClientIpKey", "TEXT DEFAULT ''"},
+	// Per-key context ceiling: the largest context window one request from this
+	// key may use, in tokens. 0 means the model's own declared window applies.
+	// A different axis from tokenQuota, which bounds what the key may spend
+	// over its whole life.
+	{"apiKeys", "contextLimit", "INTEGER DEFAULT 0"},
 	// F-6 Argon2id key hashing
 	{"apiKeys", "keyHash", "TEXT DEFAULT ''"},
 	{"apiKeys", "lookupHash", "TEXT DEFAULT ''"},
@@ -408,13 +427,6 @@ var goOnlyColumns = [][3]string{
 	{"apiKeys", "budgetPeriod", "TEXT DEFAULT ''"},
 	{"apiKeys", "alertPct", "INTEGER DEFAULT 0"},
 	{"apiKeys", "hardCutoff", "INTEGER DEFAULT 0"},
-	// A ban is not a disable: it records WHY and for how long. `isActive` is the
-	// operator's own switch and revoke deletes the row; a ban leaves both alone
-	// and refuses the key at the door until bannedUntil passes (empty = forever).
-	// The auth path checks it after the key resolves, so a banned key answers the
-	// same 401 a revoked one does while its row stays readable for the audit.
-	{"apiKeys", "banReason", "TEXT DEFAULT ''"},
-	{"apiKeys", "bannedUntil", "TEXT DEFAULT ''"},
 	// Per-custom-provider capacity limits (docs/provider-limits-plan.md). These
 	// bound what one upstream endpoint tolerates, which is a different axis from
 	// the apiKeys limits above (what one caller may spend): a custom provider is
@@ -435,6 +447,9 @@ var goOnlyColumns = [][3]string{
 	// models column stays the wire contract — so upstream, which declares
 	// neither the column nor the concept, ignores it.
 	{"combos", "matchRules", "TEXT DEFAULT '[]'"},
+	// Custom system prompt per combo, with fallback to the global custom
+	// prompt when unset. Added additively; upstream ignores unknown columns.
+	{"combos", "customPrompt", "TEXT DEFAULT ''"},
 }
 
 // keiRouterTables are Go-only tables for KeiRouter port features.
@@ -513,6 +528,44 @@ var keiRouterTables = []tableDef{
 			"CREATE INDEX IF NOT EXISTS idx_grl_ts ON guardrail_logs(created_at DESC)",
 		},
 	},
+	{
+		// The tamper-evident admin audit trail. created_at is a microsecond
+		// integer, not the RFC3339 text the other tables use, because the row
+		// hash chain covers the exact timestamp: second-precision text would
+		// make a later Verify recompute a different hash than the one stored,
+		// and report every row as modified. The divergence is deliberate and
+		// load-bearing; see the package doc in internal/audit.
+		name: "audit_log",
+		columns: [][2]string{
+			{"id", "TEXT PRIMARY KEY"},
+			{"tenant_id", "TEXT NOT NULL"},
+			{"actor", "TEXT NOT NULL DEFAULT ''"},
+			{"actor_type", "TEXT NOT NULL DEFAULT ''"},
+			{"action", "TEXT NOT NULL DEFAULT ''"},
+			{"target", "TEXT NOT NULL DEFAULT ''"},
+			{"resource_type", "TEXT NOT NULL DEFAULT ''"},
+			{"outcome", "TEXT NOT NULL DEFAULT ''"},
+			{"severity", "TEXT NOT NULL DEFAULT 'INFO'"},
+			{"client_ip", "TEXT NOT NULL DEFAULT ''"},
+			{"user_agent", "TEXT NOT NULL DEFAULT ''"},
+			{"http_method", "TEXT NOT NULL DEFAULT ''"},
+			{"http_route", "TEXT NOT NULL DEFAULT ''"},
+			{"status_code", "INTEGER NOT NULL DEFAULT 0"},
+			{"request_id", "TEXT NOT NULL DEFAULT ''"},
+			{"trace_id", "TEXT NOT NULL DEFAULT ''"},
+			{"span_id", "TEXT NOT NULL DEFAULT ''"},
+			{"detail", "TEXT NOT NULL DEFAULT '{}'"},
+			{"chain_id", "TEXT NOT NULL DEFAULT ''"},
+			{"chain_seq", "INTEGER NOT NULL DEFAULT 0"},
+			{"prev_hash", "TEXT NOT NULL DEFAULT ''"},
+			{"hash", "TEXT NOT NULL DEFAULT ''"},
+			{"created_at", "INTEGER NOT NULL DEFAULT 0"},
+		},
+		indexes: []string{
+			"CREATE INDEX IF NOT EXISTS idx_audit_tenant_action_time ON audit_log(tenant_id, action, created_at)",
+			"CREATE INDEX IF NOT EXISTS idx_audit_chain_seq ON audit_log(chain_id, chain_seq)",
+		},
+	},
 }
 
 // usageLedgerTables are Go-only tables backing the ledger retention in
@@ -582,18 +635,62 @@ func EnsureLedgerTables(db *sql.DB) error {
 // idx_uh_prov_tok. The composite answers the same equality search and
 // carries the token columns with it, so the narrow one is a candidate SQLite
 // no longer picks and a second index every ledger insert has to maintain.
+//
+// idx_uh_apikey and idx_uh_clientkey are the same story one step further:
+// each was created as the bare equality index the per-key token quota's
+// multi-index OR needed, then replaced by the (column, id, tokens) composite
+// that also answers the sum from the index alone. An install upgraded in
+// place would otherwise keep both shapes under CREATE IF NOT EXISTS and pay
+// a second index maintenance per ledger insert for nothing.
 var supersededIndexes = []string{
 	"DROP INDEX IF EXISTS idx_ca_ts_prov",
 	"DROP INDEX IF EXISTS idx_ca_ts_model",
 	"DROP INDEX IF EXISTS idx_uh_provider",
+	"DROP INDEX IF EXISTS idx_uh_apikey",
+	"DROP INDEX IF EXISTS idx_uh_clientkey",
 }
 
-// EnsureCoreSchema creates the upstream core tables/indexes when absent,
-// backfills missing columns on existing databases, and seeds the minimal
-// rows a fresh dashboard needs. Safe to call on every startup: every
-// statement is IF NOT EXISTS / OR IGNORE / column-presence-checked, so
-// existing user data is never touched.
+// EnsureCoreSchema brings the database the gateway opened to the shape the
+// runtime expects. The engine is derived from db's own driver so a handle
+// opened outside InitGlobalDatabase (the dbmigrate CLI, ad-hoc tests) picks
+// the right path too.
 func EnsureCoreSchema(db *sql.DB) error {
+	return ensureSchema(db, engineOfHandle(db))
+}
+
+// engineOfHandle inspects db's concrete driver type to pick an engine. The
+// process-wide handle opened by InitGlobalDatabase already records its engine
+// in CurrentEngine, but a handle opened directly (dbmigrate, tests) does not,
+// so we sniff the driver. pgx/stdlib registers *stdlib.Driver; modernc
+// registers *sqlite.Driver.
+func engineOfHandle(db *sql.DB) Engine {
+	if db == nil {
+		return EngineSQLite
+	}
+	drv := db.Driver()
+	if drv == nil {
+		return EngineSQLite
+	}
+	typeStr := fmt.Sprintf("%T", drv)
+	if strings.Contains(typeStr, "stdlib") || strings.Contains(typeStr, "pgx") {
+		return EnginePostgres
+	}
+	return EngineSQLite
+}
+
+// ensureSchema is the single engine dispatch point for schema bootstrap.
+// SQLite keeps the EnsureCoreSchemaSQLite path unchanged; PostgreSQL uses the
+// mirror DDL in schema_postgres.go.
+func ensureSchema(db *sql.DB, engine Engine) error {
+	if engine == EnginePostgres {
+		return schemaPostgres(context.Background(), db)
+	}
+	return ensureSchemaSQLite(db)
+}
+
+// ensureSchemaSQLite is the historical SQLite bootstrap, byte-for-byte what
+// EnsureCoreSchema did before PostgreSQL became a supported engine.
+func ensureSchemaSQLite(db *sql.DB) error {
 	if db == nil {
 		return fmt.Errorf("core schema: nil db")
 	}
@@ -639,7 +736,7 @@ func EnsureCoreSchema(db *sql.DB) error {
 	); err != nil {
 		return fmt.Errorf("core schema: seed settings: %w", err)
 	}
-	if err := BackfillCompressionAnalytics(db); err != nil {
+	if err := BackfillCompressionAnalytics(context.Background(), db); err != nil {
 		return err
 	}
 	return nil

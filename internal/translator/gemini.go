@@ -1,6 +1,8 @@
 package translator
 
 import (
+	"9router/proxy/internal/providers"
+	"9router/proxy/internal/thinking"
 	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
@@ -8,9 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"9router/proxy/internal/providers"
-	"9router/proxy/internal/thinking"
 )
 
 // ─── OpenAI → Gemini Native Format ───
@@ -34,10 +33,10 @@ type GeminiStreamState struct {
 	Usage                *OpenAIUsage
 	FinishReason         string
 	LastThoughtSignature string
-	// ToolCallCount counts functionCall parts emitted so far. It gives each
-	// OpenAI tool_call its own index (parallel calls must not share index 0)
-	// and turns a Gemini STOP into finish_reason "tool_calls" so clients like
-	// Zed run the tools instead of ending the turn.
+	// APIKeyId scopes bare-key thought signatures when a client sends no
+	// session header, so two keys on one account never replay each other's
+	// signature through the shared tool_call_id namespace.
+	APIKeyId      string
 	ToolCallCount int
 }
 
@@ -141,7 +140,7 @@ func (r *GeminiFuncResp) UnmarshalJSON(data []byte) error {
 // comes from a fixed set, never from the URL, so a caller-supplied URL cannot
 // inject anything into the emitted MIME string; unknown extensions fall back
 // to the default. Port of decolua/9router 7ba1d1ca (remoteImageMimeType),
-// serving the same Antigravity "Unsupported mime type: image/*" 400.
+// serving the same Antigravity "Unsupported mime type: image/*" 400).
 func remoteImageMimeType(rawURL string) string {
 	path := rawURL
 	if idx := strings.IndexByte(path, '?'); idx >= 0 {
@@ -185,6 +184,8 @@ type GeminiFunctionDecl struct {
 	Parameters  any    `json:"parameters,omitempty"`
 }
 
+// GeminiRequest is the full Gemini API request body.
+//
 // The JSON member names are lowerCamelCase, which is what both the public
 // v1beta API and the Cloud Code/Antigravity envelope use on the wire. Upstream's
 // translator emits the same spelling (open-sse/translator/request/openai-to-gemini.js),
@@ -243,8 +244,9 @@ func TranslateOpenAIToGemini(openaiBody []byte) ([]byte, error) {
 // TranslateOpenAIToGeminiWithSession is TranslateOpenAIToGemini for a request
 // that carries a conversation id. sessionID scopes the thought-signature
 // lookup, so a signature stored by another conversation on the same account is
-// never replayed here.
-func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string) ([]byte, error) {
+// never replayed here. When sessionID is empty and an apiKeyID is supplied,
+// bare-key lookups are namespaced to that key.
+func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string, apiKeyID ...string) ([]byte, error) {
 	var oreq struct {
 		Model               string         `json:"model"`
 		Messages            jsontext.Value `json:"messages"`
@@ -382,7 +384,11 @@ func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string) ([]
 				}
 				ts := extractThoughtSig(tc.ID)
 				if ts == "" {
-					ts = GetGeminiThoughtSignature(tc.ID, sessionID, oreq.Model)
+					var apiKey string
+					if len(apiKeyID) > 0 {
+						apiKey = apiKeyID[0]
+					}
+					ts = GetGeminiThoughtSignature(tc.ID, sessionID, oreq.Model, apiKey)
 				}
 				ts = NormalizeGeminiThoughtSignature(ts)
 				if ts == "" && !firstFunctionCallSeen {
@@ -550,7 +556,6 @@ func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string) ([]
 		maxTokens = oreq.MaxCompletionTokens
 	}
 
-	var tc map[string]any
 	// Unified thinking intent, same precedence the old chain used
 	// (reasoning_effort, then thinking object, then thinking_budget).
 	probe := map[string]any{}
@@ -593,8 +598,7 @@ func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string) ([]
 	// decides the wire format.
 	caps := providers.GetCapabilitiesForModel("", oreq.Model)
 	supported := providers.GetThinkingLevels("", oreq.Model)
-	if cfg2, floor := thinking.GeminiConfig(intent, caps.ThinkingFormat, caps, supported); cfg2 != nil {
-		tc = cfg2
+	if tc, floor := thinking.GeminiConfig(intent, caps.ThinkingFormat, caps, supported); tc != nil {
 		genConfig["thinkingConfig"] = tc
 		if floor > 0 {
 			// Raise maxOutputTokens to the floor, never above caps.MaxOutput.
@@ -605,27 +609,6 @@ func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string) ([]
 			if maxTokens == nil || *maxTokens < target {
 				maxTokens = &target
 			}
-		}
-	}
-	// A body that never asked keeps the old budget wire: thinkingConfig with
-	// the client's own budget and includeThoughts on.
-	thinkingBudget := 0
-	if oreq.ReasoningEffort != "" {
-		thinkingBudget = effortToBudget(oreq.ReasoningEffort)
-	} else if oreq.Thinking != nil && oreq.Thinking.BudgetTokens > 0 {
-		thinkingBudget = oreq.Thinking.BudgetTokens
-	} else if oreq.ThinkingBudget != nil && *oreq.ThinkingBudget > 0 {
-		thinkingBudget = *oreq.ThinkingBudget
-	}
-	if tc == nil && thinkingBudget > 0 {
-		genConfig["thinkingConfig"] = map[string]any{
-			"thinkingBudget":  thinkingBudget,
-			"includeThoughts": true,
-		}
-		// Ensure maxOutputTokens strictly exceeds thinkingBudget to prevent 400 INVALID_ARGUMENT
-		if maxTokens == nil || *maxTokens <= thinkingBudget {
-			adjustedMax := thinkingBudget + thinkingHeadroomTokens
-			maxTokens = &adjustedMax
 		}
 	}
 	if maxTokens != nil {
@@ -643,14 +626,14 @@ func TranslateOpenAIToGeminiWithSession(openaiBody []byte, sessionID string) ([]
 		}
 	}
 	if len(genConfig) > 0 {
-		configJSON, err := json.Marshal(genConfig)
+		configJSON, err := json.Marshal(genConfig, json.Deterministic(true))
 		if err != nil {
 			return nil, fmt.Errorf("marshal generation config: %w", err)
 		}
 		req.GenerationConfig = configJSON
 	}
 
-	out, err := json.Marshal(req)
+	out, err := json.Marshal(req, json.Deterministic(true))
 	if err != nil {
 		return nil, fmt.Errorf("marshal gemini request: %w", err)
 	}
@@ -750,18 +733,6 @@ func geminiToolCallID(geminiID, name string, index int) string {
 	return fmt.Sprintf("call_%s_%d_%d", name, time.Now().UnixNano(), index)
 }
 
-// effortToBudget converts reasoning_effort string to thinking budget tokens.
-func effortToBudget(effort string) int {
-	switch effort {
-	case "high":
-		return 32000
-	case "medium":
-		return 16000
-	default:
-		return 8000
-	}
-}
-
 // ─── Gemini Response → OpenAI ───
 
 // TranslateGeminiResponseToOpenAI converts a non-stream Gemini response to OpenAI format.
@@ -799,7 +770,7 @@ func TranslateGeminiResponseToOpenAI(geminiBody []byte) ([]byte, *OpenAIUsage, e
 				reasoningContent += part.Text
 			}
 			if part.FunctionCall != nil {
-				args, err := json.Marshal(part.FunctionCall.Args)
+				args, err := json.Marshal(part.FunctionCall.Args, json.Deterministic(true))
 				if err != nil {
 					args = []byte("{}")
 				}
@@ -887,7 +858,7 @@ func TranslateGeminiResponseToOpenAI(geminiBody []byte) ([]byte, *OpenAIUsage, e
 		delete(resp["choices"].([]map[string]any)[0]["message"].(map[string]any), "tool_calls")
 	}
 
-	out, err := json.Marshal(resp)
+	out, err := json.Marshal(resp, json.Deterministic(true))
 	if err != nil {
 		return nil, nil, fmt.Errorf("marshal OpenAI response: %w", err)
 	}
@@ -953,7 +924,7 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 					delta["reasoning_content"] = part.Text
 				}
 				if part.FunctionCall != nil {
-					args, err := json.Marshal(part.FunctionCall.Args)
+					args, err := json.Marshal(part.FunctionCall.Args, json.Deterministic(true))
 					if err != nil {
 						args = []byte("{}")
 					}
@@ -979,7 +950,7 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 						if storeSession == "" {
 							storeSession = state.MessageId
 						}
-						StoreGeminiThoughtSignature(id, sig, storeSession, state.Model)
+						StoreGeminiThoughtSignature(id, sig, storeSession, state.Model, state.APIKeyId)
 						id += "__ts__" + sig
 					}
 					delta["tool_calls"] = []map[string]any{
@@ -1106,7 +1077,7 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 	// Format as multiple SSE lines
 	var buf bytes.Buffer
 	for _, res := range results {
-		payload, err := json.Marshal(res)
+		payload, err := json.Marshal(res, json.Deterministic(true))
 		if err != nil {
 			continue
 		}
@@ -1160,9 +1131,14 @@ func convertContentToGeminiParts(content any) []GeminiPart {
 								mimeType := url[5:semi]
 								if comma := strings.Index(url, ","); comma > 0 {
 									data := url[comma+1:]
-									parts = append(parts, GeminiPart{
-										InlineData: &GeminiInlineData{MimeType: mimeType, Data: data},
-									})
+									// Claude under Antigravity rejects images >5MB base64
+									// (OMP max-image-payload-bytes 5242880 in google-antigravity.kdl).
+									// Dropping over-budget frames keeps the turn alive.
+									if len(data) <= 5242880 {
+										parts = append(parts, GeminiPart{
+											InlineData: &GeminiInlineData{MimeType: mimeType, Data: data},
+										})
+									}
 								}
 							}
 						} else if strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") {

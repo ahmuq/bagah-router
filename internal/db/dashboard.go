@@ -167,15 +167,15 @@ func (r *Repo) ReorderProviderConnections(provider, id string, direction int) er
 }
 
 // CreateCombo inserts a new combo routing configuration.
-func (r *Repo) CreateCombo(id, name, kind, modelsJSON, strategy string) error {
+func (r *Repo) CreateCombo(id, name, kind, modelsJSON, strategy, customPrompt string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	var kindVal any
 	if kind != "" {
 		kindVal = kind
 	}
 	_, err := r.db.Exec(
-		`INSERT INTO combos (id, name, kind, models, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`,
-		id, name, kindVal, modelsJSON, now, now,
+		`INSERT INTO combos (id, name, kind, models, customPrompt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		id, name, kindVal, modelsJSON, customPrompt, now, now,
 	)
 	if err != nil {
 		return fmt.Errorf("create combo %s: %w", id, err)
@@ -188,15 +188,15 @@ func (r *Repo) CreateCombo(id, name, kind, modelsJSON, strategy string) error {
 }
 
 // UpdateCombo updates an existing combo routing configuration.
-func (r *Repo) UpdateCombo(id, name, kind, modelsJSON, strategy string) error {
+func (r *Repo) UpdateCombo(id, name, kind, modelsJSON, strategy, customPrompt string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	var kindVal any
 	if kind != "" {
 		kindVal = kind
 	}
 	_, err := r.db.Exec(
-		`UPDATE combos SET name = ?, kind = ?, models = ?, updatedAt = ? WHERE id = ?`,
-		name, kindVal, modelsJSON, now, id,
+		`UPDATE combos SET name = ?, kind = ?, models = ?, customPrompt = ?, updatedAt = ? WHERE id = ?`,
+		name, kindVal, modelsJSON, customPrompt, now, id,
 	)
 	if err != nil {
 		return fmt.Errorf("update combo %s: %w", id, err)
@@ -223,16 +223,17 @@ func (r *Repo) DeleteCombo(id string) error {
 // governance column is added in exactly one place; a hand-copied SELECT here
 // is how a column silently stops being returned to the dashboard.
 func (r *Repo) GetApiKeys() ([]*models.APIKey, error) {
-	rows, err := r.db.Query(apiKeyColumns + ` FROM apiKeys ORDER BY createdAt DESC`)
+	rows, err := r.db.QueryContext(context.Background(), r.apiKeyColumnsFor()+` FROM apiKeys ORDER BY createdAt DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("get api keys: %w", err)
 	}
 	defer rows.Close()
 
+	withAdditive := r.additiveColumnsPresent()
 	keys := make([]*models.APIKey, 0)
 	for rows.Next() {
 		var k models.APIKey
-		dest, apply := apiKeyScan(&k)
+		dest, apply := apiKeyScan(&k, withAdditive)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, fmt.Errorf("scan api key: %w", err)
 		}
@@ -245,24 +246,90 @@ func (r *Repo) GetApiKeys() ([]*models.APIKey, error) {
 	return keys, nil
 }
 
-// CreateApiKey inserts a new client API key with isActive set to 1.
-func (r *Repo) CreateApiKey(id, key, name, machineID string) error {
+// CreateApiKeyParams holds the initial values for a new client API key.
+type CreateApiKeyParams struct {
+	ID           string
+	Key          string
+	Name         string
+	MachineID    string
+	KeyDisplay   string
+	TokenQuota   int
+	ContextLimit int
+}
+
+// CreateApiKeyWithLimits inserts a new client API key and writes its initial
+// ceilings atomically inside a single transaction.
+//
+// Writing the key and its ceilings in one transaction guarantees that a failure
+// while applying the limits never leaves behind an unbounded key in the database.
+func (r *Repo) CreateApiKeyWithLimits(ctx context.Context, p CreateApiKeyParams) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	var nameVal, machineVal any
-	if name != "" {
-		nameVal = name
+	if p.Name != "" {
+		nameVal = p.Name
 	}
-	if machineID != "" {
-		machineVal = machineID
+	if p.MachineID != "" {
+		machineVal = p.MachineID
 	}
-	_, err := r.db.Exec(
+
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin create api key %s: %w", p.ID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	_, err = tx.ExecContext(ctx,
 		`INSERT INTO apiKeys (id, key, name, machineId, isActive, createdAt) VALUES (?, ?, ?, ?, 1, ?)`,
-		id, key, nameVal, machineVal, now,
+		p.ID, p.Key, nameVal, machineVal, now,
 	)
 	if err != nil {
-		return fmt.Errorf("create api key %s: %w", id, err)
+		return fmt.Errorf("insert api key %s: %w", p.ID, err)
+	}
+
+	if p.TokenQuota > 0 {
+		_, err = tx.ExecContext(ctx,
+			`UPDATE apiKeys SET tokenQuota = ?, queueTimeoutMs = 0 WHERE id = ?`,
+			p.TokenQuota, p.ID,
+		)
+		if err != nil {
+			return fmt.Errorf("set api key quota %s: %w", p.ID, err)
+		}
+	}
+
+	if p.ContextLimit > 0 {
+		_, err = tx.ExecContext(ctx,
+			`UPDATE apiKeys SET contextLimit = ? WHERE id = ?`,
+			p.ContextLimit, p.ID,
+		)
+		if err != nil {
+			return fmt.Errorf("set api key context limit %s: %w", p.ID, err)
+		}
+	}
+
+	if p.KeyDisplay != "" {
+		_, err = tx.ExecContext(ctx,
+			`UPDATE apiKeys SET keyDisplay = ? WHERE id = ?`,
+			p.KeyDisplay, p.ID,
+		)
+		if err != nil {
+			return fmt.Errorf("set api key display %s: %w", p.ID, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit create api key %s: %w", p.ID, err)
 	}
 	return nil
+}
+
+// CreateApiKey inserts a new client API key with isActive set to 1.
+func (r *Repo) CreateApiKey(id, key, name, machineID string) error {
+	return r.CreateApiKeyWithLimits(context.Background(), CreateApiKeyParams{
+		ID:        id,
+		Key:       key,
+		Name:      name,
+		MachineID: machineID,
+	})
 }
 
 // DeleteApiKey deletes a client API key by its ID.
@@ -347,6 +414,24 @@ func (r *Repo) SetApiKeyPeriodBudget(keyID string, limitMicros, limitTokens int6
 	return nil
 }
 
+// SetApiKeyContextLimit sets the largest context window one request from an
+// API key may use, in tokens.
+//
+// It is a whole non-negative count where 0 means "unset": the model's own
+// declared window applies. It bounds one request, where tokenQuota bounds what
+// the key may spend over its whole life — the two are separate axes and an
+// operator may want either without the other.
+func (r *Repo) SetApiKeyContextLimit(ctx context.Context, keyID string, contextLimit int) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE apiKeys SET contextLimit = ? WHERE id = ?`,
+		contextLimit, keyID,
+	)
+	if err != nil {
+		return fmt.Errorf("set api key context limit %s: %w", keyID, err)
+	}
+	return nil
+}
+
 // GetApiKeyTokenUsage returns the cumulative prompt+completion tokens a key has
 // spent since its budget was last reset, which is what tokenQuota is measured
 // against. A key that has never been reset spends against its whole life, the
@@ -370,7 +455,206 @@ func (r *Repo) GetApiKeyTokenUsage(rawKey string) (int, error) {
 	return r.tokenUsageSince(ctx, rawKey, mark)
 }
 
-// SetApiKeyShareProvenance records which share link minted a key, which
+// SetApiKeyExpiry sets expiresAt for an API key.
+func (r *Repo) SetApiKeyExpiry(keyID, expiresAt string) error {
+	_, err := r.db.Exec(
+		`UPDATE apiKeys SET expiresAt = ? WHERE id = ?`,
+		expiresAt, keyID,
+	)
+	if err != nil {
+		return fmt.Errorf("set api key expiry %s: %w", keyID, err)
+	}
+	return nil
+}
+
+// SetApiKeyMetadata sets metadata JSON for an API key.
+func (r *Repo) SetApiKeyMetadata(keyID, metadata string) error {
+	_, err := r.db.Exec(
+		`UPDATE apiKeys SET metadata = ? WHERE id = ?`,
+		metadata, keyID,
+	)
+	if err != nil {
+		return fmt.Errorf("set api key metadata %s: %w", keyID, err)
+	}
+	return nil
+}
+
+// SetApiKeyName renames an API key. The name is operator-facing only — it never
+// reaches the wire — so an empty value clears it and the UI falls back to the
+// masked display.
+func (r *Repo) SetApiKeyName(keyID, name string) error {
+	_, err := r.db.Exec(
+		`UPDATE apiKeys SET name = ? WHERE id = ?`,
+		name, keyID,
+	)
+	if err != nil {
+		return fmt.Errorf("set api key name %s: %w", keyID, err)
+	}
+	return nil
+}
+
+// GetKVScope retrieves all key-value pairs for a given scope.
+func (r *Repo) GetKVScope(scope string) (map[string]string, error) {
+	rows, err := r.db.Query(`SELECT key, value FROM kv WHERE scope = ?`, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get kv scope %s: %w", scope, err)
+	}
+	defer rows.Close()
+
+	result := make(map[string]string)
+	for rows.Next() {
+		var key, val string
+		if err := rows.Scan(&key, &val); err != nil {
+			return nil, fmt.Errorf("scan kv scope %s: %w", scope, err)
+		}
+		result[key] = val
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate kv scope %s: %w", scope, err)
+	}
+	return result, nil
+}
+
+// GetKV retrieves a single key-value pair for a given scope and key.
+// Returns an empty string and nil error if the key does not exist.
+func (r *Repo) GetKV(scope, key string) (string, error) {
+	return r.GetKVContext(context.Background(), scope, key)
+}
+
+// GetKVContext retrieves a single key-value pair with context.
+func (r *Repo) GetKVContext(ctx context.Context, scope, key string) (string, error) {
+	var val string
+	err := r.db.QueryRowContext(ctx, `SELECT value FROM kv WHERE scope = ? AND key = ?`, scope, key).Scan(&val)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", fmt.Errorf("get kv [%s] %s: %w", scope, key, err)
+	}
+	return val, nil
+}
+
+// SetKV inserts or updates a key-value pair for a given scope.
+func (r *Repo) SetKVContext(ctx context.Context, scope, key, value string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_, err := r.db.ExecContext(ctx,
+		`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`,
+		scope, key, value,
+	)
+	if err != nil {
+		return fmt.Errorf("set kv [%s] %s: %w", scope, key, err)
+	}
+	return nil
+}
+
+func (r *Repo) SetKV(scope, key, value string) error {
+	_, err := r.db.Exec(
+		`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`,
+		scope, key, value,
+	)
+	if err != nil {
+		return fmt.Errorf("set kv [%s] %s: %w", scope, key, err)
+	}
+	r.invalidateKVScope(scope)
+	return nil
+}
+
+// KVEntry is one key-value pair written by SetKVMany.
+type KVEntry struct {
+	Key   string
+	Value string
+}
+
+// SetKVMany writes every entry of one scope in a single transaction.
+//
+// The bulk custom-model save is one request by design
+// (docs/provider-limits-plan.md D9), and a response that reports "8 added" must
+// not leave three of them written because the process stopped halfway: either the
+// batch lands or none of it does. The per-line reasons in that response explain
+// the lines the caller dropped before the write, which is where a genuinely
+// rejected line belongs — not in a half-applied table.
+func (r *Repo) SetKVMany(ctx context.Context, scope string, entries []KVEntry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("set kv batch [%s]: %w", scope, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, entry := range entries {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`,
+			scope, entry.Key, entry.Value,
+		); err != nil {
+			return fmt.Errorf("set kv batch [%s] %s: %w", scope, entry.Key, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("set kv batch [%s]: %w", scope, err)
+	}
+	r.invalidateKVScope(scope)
+	return nil
+}
+
+// DeleteKV removes a key-value pair for a given scope.
+func (r *Repo) DeleteKV(scope, key string) error {
+	_, err := r.db.Exec(`DELETE FROM kv WHERE scope = ? AND key = ?`, scope, key)
+	if err != nil {
+		return fmt.Errorf("delete kv [%s] %s: %w", scope, key, err)
+	}
+	r.invalidateKVScope(scope)
+	return nil
+}
+
+// invalidateKVScope drops any snapshot built from scope.
+func (r *Repo) invalidateKVScope(scope string) {
+	if scope == customModelsScope {
+		r.InvalidateCustomModelExtraBody()
+	}
+}
+
+// GetSettingsRaw reads settings row id=1 data JSON into map[string]any.
+// Returns an empty map if no settings row exists.
+func (r *Repo) GetSettingsRaw() (map[string]any, error) {
+	var rawData string
+	err := r.db.QueryRow(`SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return make(map[string]any), nil
+		}
+		return nil, fmt.Errorf("get settings raw: %w", err)
+	}
+	if rawData == "" {
+		return make(map[string]any), nil
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(rawData), &raw); err != nil {
+		return nil, fmt.Errorf("unmarshal settings data: %w", err)
+	}
+	if raw == nil {
+		raw = make(map[string]any)
+	}
+	return raw, nil
+}
+
+// UpdateSettingsRaw reads settings row id=1 data JSON into map[string]any,
+// merges updates into it, re-marshals, and updates settings row id=1.
+//
+// The merge runs under the settings write lock, and a row that cannot be read
+// is not replaced: writing back only the updates would drop every other
+// setting the operator had set.
+func (r *Repo) UpdateSettingsRaw(updates map[string]any) error {
+	return r.updateSettings(func(existing map[string]any) error {
+		for k, v := range updates {
+			existing[k] = v
+		}
+		return nil
+	})
+}
 // parent key it belongs to (empty for an enrollment link created without one),
 // and the client address that claimed it. Audit data only — the reference
 // records the same fields on every issued child and enforces nothing with
@@ -438,264 +722,3 @@ func (r *Repo) SetApiKeyShareLinkCode(keyID, code string) error {
 // link is revoked: the reference revokes the parent and its children in one
 // transaction, so a revoked link cannot leave working credentials behind.
 func (r *Repo) DeactivateShareKeys(ctx context.Context, shareLinkCode string) ([]string, error) {
-	if shareLinkCode == "" {
-		return nil, nil
-	}
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT id FROM apiKeys WHERE shareLinkCode = ? AND isActive = 1`, shareLinkCode)
-	if err != nil {
-		return nil, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
-	}
-	var ids []string
-	// Scoped closer: the UPDATE below runs after the read finishes, and a
-	// deferred Close would hold the statement open across it.
-	closeRows := func() {
-		if err := rows.Close(); err != nil {
-			_ = err // read path; an error here has nothing left to affect
-		}
-	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			closeRows()
-			return nil, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		closeRows()
-		return nil, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
-	}
-	closeRows()
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	// The caller invalidates the auth cache per id; without that a revoked key
-	// keeps authenticating for the cache TTL, which is exactly what
-	// HandleToggleApiKey already guards against.
-	if _, err := r.db.ExecContext(ctx,
-		`UPDATE apiKeys SET isActive = 0 WHERE shareLinkCode = ? AND isActive = 1`,
-		shareLinkCode,
-	); err != nil {
-		return nil, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
-	}
-	return ids, nil
-}
-
-// SetApiKeyWindowQuotas writes a key's daily and monthly token caps (0 =
-// unlimited). Written by the share-link issue path, read by the limiter's
-// windowed quota check.
-func (r *Repo) SetApiKeyWindowQuotas(keyID string, daily, monthly int) error {
-	// Background context, same convention as GetApiKeyTokenUsage below: the
-	// limiter's reader interface predates context, and these writes come from
-	// the same request path.
-	ctx := context.Background()
-	_, err := r.db.ExecContext(ctx,
-		`UPDATE apiKeys SET dailyQuota = ?, monthlyQuota = ? WHERE id = ?`,
-		daily, monthly, keyID,
-	)
-	if err != nil {
-		return fmt.Errorf("set api key window quotas %s: %w", keyID, err)
-	}
-	return nil
-}
-
-// WindowTokenUsage sums a key's prompt+completion tokens charged at or after
-// windowStart (UTC RFC3339) — the daily/monthly half of the quota engine.
-//
-// The matching follows tokenUsageSince exactly (clientKey, raw apiKey, masked
-// apiKey), but carryover is deliberately excluded: usageLedgerCarryover keeps
-// lifetime spend from pruned rows and cannot be split by window, so a window
-// number built from the retained ledger only is the honest answer — and
-// undercounting after a prune at worst delays a cut-off by one window.
-func (r *Repo) WindowTokenUsage(rawKey, windowStart string) (int, error) {
-	if rawKey == "" {
-		return 0, nil
-	}
-	ctx := context.Background()
-	query := `SELECT COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
-	   FROM usageHistory
-	   WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?)
-	     AND timestamp >= ?`
-	var used int64
-	err := r.db.QueryRowContext(ctx, query,
-		handlerutil.MaskAPIKey(rawKey), rawKey, handlerutil.MaskAPIKey(rawKey), windowStart,
-	).Scan(&used)
-	if err != nil {
-		return 0, fmt.Errorf("window token usage: %w", err)
-	}
-	return int(used), nil
-}
-
-// GetApiKeyWindowTokenUsage makes the repo satisfy the limiter's optional
-// windowed-quota reader: same matched-forms rule as the lifetime sum.
-func (r *Repo) GetApiKeyWindowTokenUsage(rawKey string, windowStart time.Time) (int, error) {
-	return r.WindowTokenUsage(rawKey, windowStart.UTC().Format(time.RFC3339))
-}
-
-// SetApiKeyExpiry sets expiresAt for an API key.
-func (r *Repo) SetApiKeyExpiry(keyID, expiresAt string) error {
-	_, err := r.db.Exec(
-		`UPDATE apiKeys SET expiresAt = ? WHERE id = ?`,
-		expiresAt, keyID,
-	)
-	if err != nil {
-		return fmt.Errorf("set api key expiry %s: %w", keyID, err)
-	}
-	return nil
-}
-
-// SetApiKeyMetadata sets metadata JSON for an API key.
-func (r *Repo) SetApiKeyMetadata(keyID, metadata string) error {
-	_, err := r.db.Exec(
-		`UPDATE apiKeys SET metadata = ? WHERE id = ?`,
-		metadata, keyID,
-	)
-	if err != nil {
-		return fmt.Errorf("set api key metadata %s: %w", keyID, err)
-	}
-	return nil
-}
-
-// SetApiKeyName renames an API key. The name is operator-facing only — it never
-// reaches the wire — so an empty value clears it and the UI falls back to the
-// masked display.
-func (r *Repo) SetApiKeyName(keyID, name string) error {
-	_, err := r.db.Exec(
-		`UPDATE apiKeys SET name = ? WHERE id = ?`,
-		name, keyID,
-	)
-	if err != nil {
-		return fmt.Errorf("set api key name %s: %w", keyID, err)
-	}
-	return nil
-}
-
-// GetKVScope retrieves all key-value pairs for a given scope.
-func (r *Repo) GetKVScope(scope string) (map[string]string, error) {
-	rows, err := r.db.Query(`SELECT key, value FROM kv WHERE scope = ?`, scope)
-	if err != nil {
-		return nil, fmt.Errorf("get kv scope %s: %w", scope, err)
-	}
-	defer rows.Close()
-
-	result := make(map[string]string)
-	for rows.Next() {
-		var key, val string
-		if err := rows.Scan(&key, &val); err != nil {
-			return nil, fmt.Errorf("scan kv scope %s: %w", scope, err)
-		}
-		result[key] = val
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate kv scope %s: %w", scope, err)
-	}
-	return result, nil
-}
-
-// SetKV inserts or updates a key-value pair for a given scope.
-func (r *Repo) SetKV(scope, key, value string) error {
-	_, err := r.db.Exec(
-		`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`,
-		scope, key, value,
-	)
-	if err != nil {
-		return fmt.Errorf("set kv [%s] %s: %w", scope, key, err)
-	}
-	return nil
-}
-
-// KVEntry is one key-value pair written by SetKVMany.
-type KVEntry struct {
-	Key   string
-	Value string
-}
-
-// SetKVMany writes every entry of one scope in a single transaction.
-//
-// The bulk custom-model save is one request by design
-// (docs/provider-limits-plan.md D9), and a response that reports "8 added" must
-// not leave three of them written because the process stopped halfway: either the
-// batch lands or none of it does. The per-line reasons in that response explain
-// the lines the caller dropped before the write, which is where a genuinely
-// rejected line belongs — not in a half-applied table.
-func (r *Repo) SetKVMany(ctx context.Context, scope string, entries []KVEntry) error {
-	if len(entries) == 0 {
-		return nil
-	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("set kv batch [%s]: %w", scope, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	for _, entry := range entries {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`,
-			scope, entry.Key, entry.Value,
-		); err != nil {
-			return fmt.Errorf("set kv batch [%s] %s: %w", scope, entry.Key, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("set kv batch [%s]: %w", scope, err)
-	}
-	return nil
-}
-
-// DeleteKV removes a key-value pair for a given scope.
-func (r *Repo) DeleteKV(scope, key string) error {
-	_, err := r.db.Exec(`DELETE FROM kv WHERE scope = ? AND key = ?`, scope, key)
-	if err != nil {
-		return fmt.Errorf("delete kv [%s] %s: %w", scope, key, err)
-	}
-	return nil
-}
-
-// GetSettingsRaw reads settings row id=1 data JSON into map[string]any.
-// Returns an empty map if no settings row exists.
-func (r *Repo) GetSettingsRaw() (map[string]any, error) {
-	var rawData string
-	err := r.db.QueryRow(`SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return make(map[string]any), nil
-		}
-		return nil, fmt.Errorf("get settings raw: %w", err)
-	}
-	if rawData == "" {
-		return make(map[string]any), nil
-	}
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(rawData), &raw); err != nil {
-		return nil, fmt.Errorf("unmarshal settings data: %w", err)
-	}
-	if raw == nil {
-		raw = make(map[string]any)
-	}
-	return raw, nil
-}
-
-// UpdateSettingsRaw reads settings row id=1 data JSON into map[string]any,
-// merges updates into it, re-marshals, and updates settings row id=1.
-func (r *Repo) UpdateSettingsRaw(updates map[string]any) error {
-	existing, err := r.GetSettingsRaw()
-	if err != nil {
-		existing = make(map[string]any)
-	}
-	for k, v := range updates {
-		existing[k] = v
-	}
-	b, err := json.Marshal(existing)
-	if err != nil {
-		return fmt.Errorf("marshal settings data: %w", err)
-	}
-	_, err = r.db.Exec(
-		`INSERT INTO settings (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`,
-		string(b),
-	)
-	if err != nil {
-		return fmt.Errorf("update settings raw: %w", err)
-	}
-	return nil
-}
