@@ -1561,7 +1561,95 @@ func (h *ChatHandler) selectByRecency(conns []*models.ProviderConnection, sticky
 	return rotated
 }
 
+// compatibleNodeLaneURL completes a custom provider node's baseUrl into the
+// lane its node type and apiType name, and leaves a URL that already names a
+// lane untouched.
+//
+// Upstream treats a node's baseUrl as a PREFIX and appends the lane
+// unconditionally (open-sse/executors/base.js buildUrl: `${normalized}${path}`,
+// with the path chosen by resolveOpenAICompatibleApiType). A node pointed at
+// https://developer.amd.com.cn/radeon/api/v1 therefore reaches
+// /radeon/api/v1/chat/completions there, while this port dialled the base URL
+// itself and the upstream answered 404 (#768).
+//
+// chatCompletionsURL cannot serve this case: it leaves a multi-segment path
+// alone, which is correct for the Ollama Local host field — an endpoint the
+// operator typed — and wrong for a node, whose baseUrl is a prefix by contract.
+// The two rules stay separate for that reason. The bare-host and /v1 shapes
+// resolve exactly as they did through chatCompletionsURL, so a node that
+// already worked keeps the URL it had.
+func compatibleNodeLaneURL(provider, apiType, baseURL string) string {
+	if !isCompatibleNodeProvider(provider) {
+		return chatCompletionsURL(baseURL)
 	}
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		return baseURL
+	}
+	// A base URL that already names a lane is used as-is: appending a second
+	// one would produce the same 404 this function exists to remove, and a node
+	// created before this rule may store the full route.
+	for _, lane := range compatibleNodeLanes {
+		if strings.HasSuffix(base, lane) {
+			return base
 		}
+	}
+	lane := compatibleNodeLane(provider, apiType)
+	// A URL naming no path, or only a version prefix, still needs the /v1 that
+	// makes the prefix an API root — the same completion chatCompletionsURL
+	// applies to the Ollama Local host field.
+	if compatibleNodeNeedsVersionPrefix(base) {
+		return base + "/v1" + lane
+	}
+	return base + lane
+}
+
+// chatCompletionsURL completes a configured endpoint into the chat-completions
+// route, and leaves one that already names a route untouched.
+//
+// A configured endpoint arrives in one of two shapes: the full route, or a bare
+// host — the compatible-node baseUrl and the Ollama Local host field both take
+// this form, and a dotted IP is the common case
+// ("http://192.168.1.10:11434"). A bare host names no route upstream, so the
+// gateway's /v1 is what makes it a chat endpoint.
+//
+// Detection is by shape, not by guessing whether the last path segment looks
+// like a filename: an early version did that and exempted exactly the dotted-IP
+// host it existed to fix. A URL whose path is only a version prefix (/v1, and
+// the /v1beta Google uses) is that prefix plus the route; a path that carries
+// any segment beyond it is taken to be an endpoint the operator named, and is
+// left alone rather than having /v1 appended behind it.
+func chatCompletionsURL(baseURL string) string {
+	url := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if url == "" {
+		return baseURL
+	}
+	for _, route := range []string{
+		"/chat/completions", "/messages", "/responses", "/completions",
+		"/chat", "/embeddings", "/api/chat", "/api/generate",
+	} {
+		if strings.HasSuffix(url, route) {
+			return url
+		}
+	}
+	// Split off the scheme and authority, then decide from the path alone: no
+	// path at all, or only a version prefix, means nothing named an endpoint and
+	// the route is appended to the prefix that is there.
+	_, rest, found := strings.Cut(url, "://")
+	if !found {
+		return url + "/v1/chat/completions"
+	}
+	_, path, _ := strings.Cut(rest, "/")
+	switch trimmed := strings.Trim(path, "/"); {
+	case trimmed == "":
+		return url + "/v1/chat/completions"
+	case isVersionPrefix(trimmed):
+		// Already versioned ("https://host/v1"): the lane is the prefix plus the
+		// route, not a second prefix.
+		return url + "/chat/completions"
+	default:
+		// A path carrying a segment beyond the prefix names an endpoint the
+		// operator chose; appending behind it would only produce a 404.
+		return url
 	}
 }

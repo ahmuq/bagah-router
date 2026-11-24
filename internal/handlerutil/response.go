@@ -305,3 +305,25 @@ func GetClientAnthropicVersion(ctx context.Context) string {
 	}
 	return ""
 }
+
+// WithClientUserAgent carries the caller's User-Agent so the usage writer can
+// record which client made the request. The share page shows it as a short
+// agent badge next to each address — the reference's "Client" column.
+func WithClientUserAgent(ctx context.Context, ua string) context.Context {
+	if len(ua) > 256 {
+		ua = ua[:256]
+	}
+	return context.WithValue(ctx, clientUserAgentKey{}, ua)
+}
+
+// ClientUserAgentFromContext returns the recorded agent string, empty when the
+// lane never set one.
+func ClientUserAgentFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	ua, _ := ctx.Value(clientUserAgentKey{}).(string)
+	return ua
+}
+
+type clientUserAgentKey struct{}

@@ -32,12 +32,112 @@ func (r *Repo) ValidateApiKey(key string) (bool, error) {
 const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 	rateLimitRPM, rateLimitTPM, rateLimitConcurrency,
 	tokenQuota, queueTimeoutMs, contextLimit,
+	dailyQuota, monthlyQuota,
+	COALESCE(parentKeyId, ''), COALESCE(shareLinkCode, ''),
+	COALESCE(issuedClientIp, ''), COALESCE(issuedClientIpKey, ''),
 	keyHash, lookupHash, keyDisplay,
 	expiresAt, lastUsedAt, usedCount, metadata, planId,
 	COALESCE(banReason, ''), COALESCE(bannedUntil, ''),
 	limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff`
 
-// apiKeyScan returns the Scan destinations for apiKeyColumns plus an applier
+// apiKeyColumnsLegacy is the pre-F-2 read: everything above except the five
+// budget columns.
+const apiKeyColumnsLegacy = `SELECT id, key, name, machineId, isActive, createdAt,
+	rateLimitRPM, rateLimitTPM, rateLimitConcurrency,
+	tokenQuota, queueTimeoutMs,
+	dailyQuota, monthlyQuota,
+	COALESCE(parentKeyId, ''), COALESCE(shareLinkCode, ''),
+	COALESCE(issuedClientIp, ''), COALESCE(issuedClientIpKey, ''),
+	keyHash, lookupHash, keyDisplay,
+	expiresAt, lastUsedAt, usedCount, metadata, planId,
+	COALESCE(banReason, ''), COALESCE(bannedUntil, '')`
+
+// additiveColumnsPresent reports whether the apiKeys table carries the
+// additive columns this read selects: the F-2 budget columns and the per-key
+// context ceiling. The answer is cached because it is a property of the schema,
+// which does not change while the process runs, and the probe sits on the
+// dashboard's boot path.
+//
+// Every one of them is added by the same EnsureAdditiveColumns pass, so a
+// database that has one has the rest. All of them are probed anyway: a column
+// the table does not carry makes the full read fail with a SQL error, and a
+// degraded read is the contract here.
+func (r *Repo) additiveColumnsPresent() bool {
+	if r == nil || r.db == nil {
+		return false
+	}
+	r.budgetColsOnce.Do(func() {
+		hasBudget, hasContextLimit := r.probeAdditiveColumns()
+		// A mid-iteration failure would otherwise leave the probe answering
+		// "no additive columns" for a database that has them, which silently
+		// degrades every key read to the legacy query.
+		r.budgetCols = hasBudget && hasContextLimit
+	})
+	return r.budgetCols
+}
+
+// probeAdditiveColumns checks whether limitMicros and contextLimit exist on
+// apiKeys, using the engine-appropriate introspection: PRAGMA table_info on
+// SQLite, information_schema on PostgreSQL.
+func (r *Repo) probeAdditiveColumns() (hasBudget, hasContextLimit bool) {
+	if engineOf(r.db) == EnginePostgres {
+		return r.probeAdditiveColumnsPG()
+	}
+	return r.probeAdditiveColumnsSQLite()
+}
+
+func (r *Repo) probeAdditiveColumnsSQLite() (hasBudget, hasContextLimit bool) {
+	rows, err := r.db.QueryContext(context.Background(), `PRAGMA table_info(apiKeys)`)
+	if err != nil {
+		return false, false
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+			return false, false
+		}
+		switch name {
+		case "limitMicros":
+			hasBudget = true
+		case "contextLimit":
+			hasContextLimit = true
+		}
+	}
+	if rows.Err() != nil {
+		return false, false
+	}
+	return hasBudget, hasContextLimit
+}
+
+func (r *Repo) probeAdditiveColumnsPG() (hasBudget, hasContextLimit bool) {
+	var count int
+	err := r.db.QueryRowContext(context.Background(),
+		`SELECT COUNT(1) FROM information_schema.columns
+		 WHERE lower(table_name) = 'apikeys' AND lower(column_name) IN ('limitmicros', 'contextlimit')`,
+	).Scan(&count)
+	if err != nil {
+		return false, false
+	}
+	// count is 0, 1, or 2 — both present means budget and contextLimit both exist.
+	return count == 2, count == 2
+}
+
+// apiKeyColumnsFor returns the key read for the schema in hand: the full read
+// when the additive columns exist, the pre-F-2 read when they do not. A legacy
+// database reads every key with its budget axes at zero rather than failing the
+// whole listing — the same degradation quotaResetId already gets.
+func (r *Repo) apiKeyColumnsFor() string {
+	if r.additiveColumnsPresent() {
+		return apiKeyColumns
+	}
+	return apiKeyColumnsLegacy
+}
+
+// apiKeyScan returns the Scan destinations for the key read plus an applier
 // that must run after Scan has filled the nullable columns.
 //
 // withAdditive selects between the full read and the pre-F-2 one, so the
@@ -47,7 +147,8 @@ const apiKeyColumns = `SELECT id, key, name, machineId, isActive, createdAt,
 func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) {
 	var nameVal, machineVal sql.NullString
 	var rateRPM, rateTPM, rateConc sql.NullInt64
-	var tokenQuota, queueTimeout, dailyQuota, monthlyQuota sql.NullInt64
+	var tokenQuota, queueTimeout, contextLimit, dailyQuota, monthlyQuota sql.NullInt64
+	var parentKeyID, shareLinkCode, issuedIP, issuedIPKey, banReason, bannedUntil sql.NullString
 	var keyHash, lookupHash, keyDisplay sql.NullString
 	var expiresAt, lastUsedAt, metadata sql.NullString
 	var usedCount sql.NullInt64
@@ -59,13 +160,19 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 	var budgetPeriod string
 	var isActive any
 	var alertPct, hardCutoff int
-	dest = []any{&k.ID, &k.Key, &nameVal, &machineVal, &k.IsActive, &k.CreatedAt,
-		&rateRPM, &rateTPM, &rateConc, &tokenQuota, &queueTimeout, &dailyQuota, &monthlyQuota,
-		&k.ParentKeyID, &k.ShareLinkCode, &k.IssuedClientIP, &k.IssuedClientIPKey,
+	dest = []any{&k.ID, &k.Key, &nameVal, &machineVal, &isActive, &k.CreatedAt,
+		&rateRPM, &rateTPM, &rateConc, &tokenQuota, &queueTimeout}
+	if withAdditive {
+		dest = append(dest, &contextLimit)
+	}
+	dest = append(dest, &dailyQuota, &monthlyQuota,
+		&parentKeyID, &shareLinkCode, &issuedIP, &issuedIPKey,
 		&keyHash, &lookupHash, &keyDisplay,
 		&expiresAt, &lastUsedAt, &usedCount, &metadata, &planID,
-		&banReason, &bannedUntil,
-		&limitMicros, &limitTokens, &budgetPeriod, &alertPct, &hardCutoff}
+		&banReason, &bannedUntil)
+	if withAdditive {
+		dest = append(dest, &limitMicros, &limitTokens, &budgetPeriod, &alertPct, &hardCutoff)
+	}
 	apply = func() {
 		switch v := isActive.(type) {
 		case bool:
@@ -79,6 +186,14 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 		}
 		applyApiKeyNulls(k, nameVal, machineVal, rateRPM, rateTPM, rateConc, tokenQuota, queueTimeout, usedCount,
 			keyHash, lookupHash, keyDisplay, expiresAt, lastUsedAt, metadata, planID)
+		k.DailyQuota = intFromNull(dailyQuota)
+		k.MonthlyQuota = intFromNull(monthlyQuota)
+		k.ParentKeyID = parentKeyID.String
+		k.ShareLinkCode = shareLinkCode.String
+		k.IssuedClientIP = issuedIP.String
+		k.IssuedClientIPKey = issuedIPKey.String
+		k.BanReason = banReason.String
+		k.BannedUntil = bannedUntil.String
 		if withAdditive {
 			if contextLimit.Valid {
 				v := int(contextLimit.Int64)
@@ -94,6 +209,7 @@ func apiKeyScan(k *models.APIKey, withAdditive bool) (dest []any, apply func()) 
 	return dest, apply
 }
 
+// intFromNull converts an optional integer column into the model's *int.
 func intFromNull(v sql.NullInt64) *int {
 	if !v.Valid {
 		return nil

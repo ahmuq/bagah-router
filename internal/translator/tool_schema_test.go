@@ -343,3 +343,23 @@ func TestNormalizeToolSchemasForProvider_StripsAgentIsolation(t *testing.T) {
 		t.Errorf("codex should keep prompt and description: %s", string(rawCodex))
 	}
 }
+
+
+func TestEffortToBudget_AndExtractThoughtSig(t *testing.T) {
+	if got, ok := thinking.EffortToBudget("high"); !ok || got != 24576 {
+		t.Errorf("EffortToBudget(high) = %d, %v, want 32000", got, ok)
+	}
+	if got, ok := thinking.EffortToBudget("medium"); !ok || got != 8192 {
+		t.Errorf("EffortToBudget(medium) = %d, %v, want 16000", got, ok)
+	}
+	if got, ok := thinking.EffortToBudget("low"); !ok || got != 1024 {
+		t.Errorf("EffortToBudget(low) = %d, %v, want 8000", got, ok)
+	}
+
+	if sig := extractThoughtSig("tool_call_1__ts__valid_sig"); sig != "valid_sig" {
+		t.Errorf("extractThoughtSig = %q, want valid_sig", sig)
+	}
+	if sig := extractThoughtSig("tool_call_plain"); sig != "" {
+		t.Errorf("extractThoughtSig = %q, want empty", sig)
+	}
+}

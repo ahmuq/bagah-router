@@ -655,6 +655,7 @@ func (r *Repo) UpdateSettingsRaw(updates map[string]any) error {
 		return nil
 	})
 }
+
 // parent key it belongs to (empty for an enrollment link created without one),
 // and the client address that claimed it. Audit data only — the reference
 // records the same fields on every issued child and enforces nothing with
@@ -722,3 +723,97 @@ func (r *Repo) SetApiKeyShareLinkCode(keyID, code string) error {
 // link is revoked: the reference revokes the parent and its children in one
 // transaction, so a revoked link cannot leave working credentials behind.
 func (r *Repo) DeactivateShareKeys(ctx context.Context, shareLinkCode string) ([]string, error) {
+	if shareLinkCode == "" {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT id FROM apiKeys WHERE shareLinkCode = ? AND isActive = 1`, shareLinkCode)
+	if err != nil {
+		return nil, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
+	}
+	var ids []string
+	// Scoped closer: the UPDATE below runs after the read finishes, and a
+	// deferred Close would hold the statement open across it.
+	closeRows := func() {
+		if err := rows.Close(); err != nil {
+			_ = err // read path; an error here has nothing left to affect
+		}
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			closeRows()
+			return nil, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		closeRows()
+		return nil, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
+	}
+	closeRows()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	// The caller invalidates the auth cache per id; without that a revoked key
+	// keeps authenticating for the cache TTL, which is exactly what
+	// HandleToggleApiKey already guards against.
+	if _, err := r.db.ExecContext(ctx,
+		`UPDATE apiKeys SET isActive = 0 WHERE shareLinkCode = ? AND isActive = 1`,
+		shareLinkCode,
+	); err != nil {
+		return nil, fmt.Errorf("deactivate share keys %s: %w", shareLinkCode, err)
+	}
+	return ids, nil
+}
+
+// SetApiKeyWindowQuotas writes a key's daily and monthly token caps (0 =
+// unlimited). Written by the share-link issue path, read by the limiter's
+// windowed quota check.
+func (r *Repo) SetApiKeyWindowQuotas(keyID string, daily, monthly int) error {
+	// Background context, same convention as GetApiKeyTokenUsage below: the
+	// limiter's reader interface predates context, and these writes come from
+	// the same request path.
+	ctx := context.Background()
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE apiKeys SET dailyQuota = ?, monthlyQuota = ? WHERE id = ?`,
+		daily, monthly, keyID,
+	)
+	if err != nil {
+		return fmt.Errorf("set api key window quotas %s: %w", keyID, err)
+	}
+	return nil
+}
+
+// WindowTokenUsage sums a key's prompt+completion tokens charged at or after
+// windowStart (UTC RFC3339) — the daily/monthly half of the quota engine.
+//
+// The matching follows tokenUsageSince exactly (clientKey, raw apiKey, masked
+// apiKey), but carryover is deliberately excluded: usageLedgerCarryover keeps
+// lifetime spend from pruned rows and cannot be split by window, so a window
+// number built from the retained ledger only is the honest answer — and
+// undercounting after a prune at worst delays a cut-off by one window.
+func (r *Repo) WindowTokenUsage(rawKey, windowStart string) (int, error) {
+	if rawKey == "" {
+		return 0, nil
+	}
+	ctx := context.Background()
+	query := `SELECT COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
+	   FROM usageHistory
+	   WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?)
+	     AND timestamp >= ?`
+	var used int64
+	err := r.db.QueryRowContext(ctx, query,
+		handlerutil.MaskAPIKey(rawKey), rawKey, handlerutil.MaskAPIKey(rawKey), windowStart,
+	).Scan(&used)
+	if err != nil {
+		return 0, fmt.Errorf("window token usage: %w", err)
+	}
+	return int(used), nil
+}
+
+// GetApiKeyWindowTokenUsage makes the repo satisfy the limiter's optional
+// windowed-quota reader: same matched-forms rule as the lifetime sum.
+func (r *Repo) GetApiKeyWindowTokenUsage(rawKey string, windowStart time.Time) (int, error) {
+	return r.WindowTokenUsage(rawKey, windowStart.UTC().Format(time.RFC3339))
+}

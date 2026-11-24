@@ -201,6 +201,21 @@ type APIKey struct {
 	// use, in tokens. 0 means the model's own window applies. It bounds one
 	// request, where TokenQuota bounds what the key may spend over its life.
 	ContextLimit *int `json:"contextLimit,omitempty"`
+	// Windowed token budgets: a rolling UTC day and a rolling calendar month.
+	// They share TokenQuota's semantics (prompt+completion, 0 = unlimited) but
+	// reset with their window instead of living for the key's whole life.
+	DailyQuota        *int   `json:"dailyQuota,omitempty"`
+	MonthlyQuota      *int   `json:"monthlyQuota,omitempty"`
+	ParentKeyID       string `json:"parentKeyId,omitempty"`
+	ShareLinkCode     string `json:"shareLinkCode,omitempty"`
+	IssuedClientIP    string `json:"issuedClientIp,omitempty"`
+	IssuedClientIPKey string `json:"issuedClientIpKey,omitempty"`
+
+	// Ban: while BannedUntil is in the future (or empty, meaning permanent) the
+	// key is refused at the door. BanReason is operator-facing and survives an
+	// unban so the dashboard can show why the key was off.
+	BanReason   string `json:"banReason,omitempty"`
+	BannedUntil string `json:"bannedUntil,omitempty"`
 	// F-6 Argon2id hashing
 	KeyHash    *string `json:"keyHash,omitempty"`
 	LookupHash *string `json:"lookupHash,omitempty"`

@@ -450,6 +450,23 @@ var goOnlyColumns = [][3]string{
 	// Custom system prompt per combo, with fallback to the global custom
 	// prompt when unset. Added additively; upstream ignores unknown columns.
 	{"combos", "customPrompt", "TEXT DEFAULT ''"},
+	// Windowed share budgets (#721): UTC-day and calendar-month token caps
+	// the share key engine enforces per request, charged from the ledger.
+	{"apiKeys", "dailyQuota", "INTEGER DEFAULT 0"},
+	{"apiKeys", "monthlyQuota", "INTEGER DEFAULT 0"},
+	// Share provenance (#729): parent key, issuing link and the client
+	// address that claimed the key, so a family can be audited and revoked.
+	{"apiKeys", "parentKeyId", "TEXT DEFAULT ''"},
+	{"apiKeys", "shareLinkCode", "TEXT DEFAULT ''"},
+	{"apiKeys", "issuedClientIp", "TEXT DEFAULT ''"},
+	{"apiKeys", "issuedClientIpKey", "TEXT DEFAULT ''"},
+	// A ban is not a disable: it records WHY and for how long. `isActive` is the
+	// operator's own switch and revoke deletes the row; a ban leaves both alone
+	// and refuses the key at the door until bannedUntil passes (empty = forever).
+	// The auth path checks it after the key resolves, so a banned key answers the
+	// same 401 a revoked one does while its row stays readable for the audit.
+	{"apiKeys", "banReason", "TEXT DEFAULT ''"},
+	{"apiKeys", "bannedUntil", "TEXT DEFAULT ''"},
 }
 
 // keiRouterTables are Go-only tables for KeiRouter port features.

@@ -13,6 +13,7 @@ import (
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/providers"
+	"strconv"
 )
 
 // newWalkRepo builds a handler with one pool of the given URLs and a connection
@@ -477,3 +478,5 @@ func poolWalkProxyURLOf(t *testing.T, client *http.Client) string {
 	}
 	return u.String()
 }
+
+func itoa(i int) string { return strconv.Itoa(i) }

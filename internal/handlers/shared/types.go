@@ -132,6 +132,9 @@ func (c *ConnectionData) IsMediaActive(serviceKind ...string) bool {
 // connections behind one provider, provider+model says nothing about which
 // key or subscription paid for it.
 type UsageLogInfo struct {
+	// when one was present; the usage rows surface it as "Reported by
+	// upstream" whenever it differs from the requested model.
+	ReportedModel  string
 	Provider       string
 	Model          string
 	ConnectionID   string
@@ -250,9 +253,12 @@ func (b *ResponseBuf) Reset() {
 
 // StreamMetrics captures timing and content during a proxied stream.
 type StreamMetrics struct {
-	TTFT        int64       // ms from request start to first chunk
-	ResponseBuf ResponseBuf // accumulated response content (capped)
+	// ReportedModel is the model name the upstream's own response claimed,
+	// when one was present; the usage rows surface it as "Reported by
+	// upstream" whenever it differs from the requested model.
 	ReportedModel string
+	TTFT          int64       // ms from request start to first chunk
+	ResponseBuf   ResponseBuf // accumulated response content (capped)
 
 	// Output generation rate metrics (streaming turns). OutputTokens counts
 	// output tokens captured in the streamed response buffer; FirstToken and

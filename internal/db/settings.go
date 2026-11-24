@@ -213,18 +213,29 @@ type SettingsData struct {
 	//
 	// 0 means "keep forever", which is the default: the ledger is only pruned
 	// when an operator asks for it. See usage_retention_ledger.go.
-	UsageHistoryRetentionDays int `json:"usageHistoryRetentionDays,omitempty"`
-	// Payload capture (Usage drawer frames). Mode is none/metadata/full,
-	// depth is minimum/moderate/maximum; both default to their
-	// fail-closed values (nothing captured). RetentionMinutes of 0 keeps
-	// the payloadcapture package's one-hour default. The structured
-	// interpretation lives in internal/payloadcapture, which owns the
-	// bounds; here they are stored strings — an unknown value must fail
-	// closed, never widen capture.
-	// White-label identity: the sidebar, login screen and browser chrome read
-	// these rather than re-parsing the raw blob per page.
-	AppName    string `json:"appName,omitempty"`
-	AppLogoURL string `json:"appLogoUrl,omitempty"`
+	PayloadCaptureMode             string                      `json:"payloadCaptureMode,omitempty"`
+	PayloadCaptureDepth            string                      `json:"payloadCaptureDepth,omitempty"`
+	PayloadCaptureRetentionMinutes int                         `json:"payloadCaptureRetentionMinutes,omitempty"`
+	UsageHistoryRetentionDays      int                         `json:"usageHistoryRetentionDays,omitempty"`
+	ProviderThinking               map[string]ProviderThinking `json:"providerThinking,omitempty"`
+	// Uptime Kuma (or any Push-Monitor-compatible) heartbeat. Off by default:
+	// an operator who has not configured a push URL must not have the gateway
+	// dialling anything on a timer.
+	UptimeKumaEnabled  bool   `json:"uptimeKumaEnabled,omitempty"`
+	UptimeKumaPushURL  string `json:"uptimeKumaPushUrl,omitempty"`
+	UptimeKumaInterval int    `json:"uptimeKumaInterval,omitempty"`
+	// White-label branding (Settings > White-label branding card). Empty means
+	// the project default: the sidebar and login screen fall back to the
+	// built-in name and favicon. LoginLogo and TrayIcon stay separate from
+	// AppLogoUrl because the login tile and the tray render at different sizes
+	// and may be a different mark entirely.
+	AppName        string `json:"appName,omitempty"`
+	AppLogoURL     string `json:"appLogoUrl,omitempty"`
+	AppDescription string `json:"appDescription,omitempty"`
+	AppTagline     string `json:"appTagline,omitempty"`
+	LoginLogoURL   string `json:"loginLogo,omitempty"`
+	TrayAppName    string `json:"trayAppName,omitempty"`
+	TrayIconURL    string `json:"trayIcon,omitempty"`
 	// The dashboard backdrop is server-side because it is one artwork for the
 	// gateway: while it lived in the browser (IndexedDB blob + localStorage
 	// framing) an upload changed only the device that made it. BackgroundURL
@@ -244,28 +255,7 @@ type SettingsData struct {
 	Timezone string `json:"timezone,omitempty"`
 	// BrowserTitle overrides the browser tab title; empty keeps the project
 	// default (or "<appName> - High-Throughput AI Gateway").
-	BrowserTitle                   string `json:"browserTitle,omitempty"`
-	PayloadCaptureMode             string `json:"payloadCaptureMode,omitempty"`
-	PayloadCaptureDepth            string `json:"payloadCaptureDepth,omitempty"`
-	PayloadCaptureRetentionMinutes int    `json:"payloadCaptureRetentionMinutes,omitempty"`
-	// Uptime Kuma (or any Push-Monitor-compatible) heartbeat. Off by default:
-	// an operator who has not configured a push URL must not have the gateway
-	// dialling anything on a timer.
-	UptimeKumaEnabled  bool   `json:"uptimeKumaEnabled,omitempty"`
-	UptimeKumaPushURL  string `json:"uptimeKumaPushUrl,omitempty"`
-	UptimeKumaInterval int    `json:"uptimeKumaInterval,omitempty"`
-	// White-label branding (Settings > White-label branding card). Empty means
-	// the project default: the sidebar and login screen fall back to the
-	// built-in name and favicon. LoginLogo and TrayIcon stay separate from
-	// AppLogoUrl because the login tile and the tray render at different sizes
-	// and may be a different mark entirely.
-	AppName        string `json:"appName,omitempty"`
-	AppLogoURL     string `json:"appLogoUrl,omitempty"`
-	AppDescription string `json:"appDescription,omitempty"`
-	AppTagline     string `json:"appTagline,omitempty"`
-	LoginLogoURL   string `json:"loginLogo,omitempty"`
-	TrayAppName    string `json:"trayAppName,omitempty"`
-	TrayIconURL    string `json:"trayIcon,omitempty"`
+	BrowserTitle string `json:"browserTitle,omitempty"`
 }
 
 // ProviderThinking is one provider's operator reasoning override, mirroring
