@@ -274,7 +274,10 @@ func TestThoughtSignatureNoSignature(t *testing.T) {
 		"usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1}
 	}`
 
-	openaiBytes, _, _ := TranslateGeminiResponseToOpenAI([]byte(geminiResp))
+	openaiBytes, _, err := TranslateGeminiResponseToOpenAI([]byte(geminiResp))
+	if err != nil {
+		t.Fatalf("TranslateGeminiResponseToOpenAI: %v", err)
+	}
 	var resp struct {
 		Choices []struct {
 			Message struct {
@@ -284,7 +287,12 @@ func TestThoughtSignatureNoSignature(t *testing.T) {
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	json.Unmarshal(openaiBytes, &resp)
+	if err := json.Unmarshal(openaiBytes, &resp); err != nil {
+		t.Fatalf("unmarshal the translated response: %v", err)
+	}
+	if len(resp.Choices) == 0 {
+		t.Fatal("the translated response has no choices")
+	}
 
 	tc := resp.Choices[0].Message.ToolCalls[0]
 	if strings.Contains(tc.ID, "__ts__") {
@@ -544,8 +552,8 @@ func TestTranslateOpenAIToGemini_MultipleSystemMessagesPreserved(t *testing.T) {
 	}
 }
 
-func TestTranslateOpenAIToGemini_ThinkingBudgetExceedsMaxTokensGuard(t *testing.T) {
-	t.Run("reasoning effort high with small max_tokens raises to the level floor", func(t *testing.T) {
+func TestTranslateOpenAIToGemini_ThinkingOutputFloor(t *testing.T) {
+	t.Run("reasoning effort high with small max_tokens", func(t *testing.T) {
 		openaiJSON := []byte(`{
 			"model": "gemini-3.8-flash-high",
 			"reasoning_effort": "high",
@@ -567,30 +575,22 @@ func TestTranslateOpenAIToGemini_ThinkingBudgetExceedsMaxTokensGuard(t *testing.
 		if !ok {
 			t.Fatal("expected generationConfig")
 		}
-		// A gemini-level model emits thinkingLevel, not thinkingBudget, and the
-		// level's output floor (high = 65535) lifts maxOutputTokens above the
-		// client's small value so thinking can finish.
 		tc, ok := gc["thinkingConfig"].(map[string]any)
 		if !ok {
 			t.Fatal("expected thinkingConfig")
 		}
-		if level := tc["thinkingLevel"]; level != "high" {
-			t.Errorf("thinkingLevel = %v, want high", level)
+		// gemini-3.8 is a gemini-level model: thinkingLevel, not thinkingBudget.
+		if tc["thinkingLevel"] != "high" {
+			t.Errorf("thinkingLevel = %v, want high", tc["thinkingLevel"])
 		}
-		maxTokens := gc["maxOutputTokens"].(float64)
-		if maxTokens < 65535 {
-			t.Errorf("expected maxOutputTokens (%v) >= high floor 65535", maxTokens)
-		}
-		if maxTokens <= 1000 {
-			t.Errorf("expected maxOutputTokens (%v) > client max_tokens 1000", maxTokens)
+		if maxTokens := gc["maxOutputTokens"].(float64); maxTokens != 65535 {
+			t.Errorf("maxOutputTokens = %v, want floor 65535", maxTokens)
 		}
 	})
 
-	t.Run("budget wire keeps the max_tokens guard", func(t *testing.T) {
-		// gemini-2.5-flash is a gemini-budget model: the client's explicit
-		// thinking_budget is kept verbatim and maxOutputTokens must exceed it.
+	t.Run("thinking budget explicit override", func(t *testing.T) {
 		openaiJSON := []byte(`{
-			"model": "gemini-2.5-flash",
+			"model": "gemini-2.5-pro",
 			"thinking_budget": 4096,
 			"max_tokens": 2048,
 			"messages": [{"role": "user", "content": "hi"}]
@@ -607,9 +607,16 @@ func TestTranslateOpenAIToGemini_ThinkingBudgetExceedsMaxTokensGuard(t *testing.
 		}
 
 		gc := m["generationConfig"].(map[string]any)
-		maxTokens := gc["maxOutputTokens"].(float64)
-		if maxTokens <= 4096 {
-			t.Errorf("expected maxOutputTokens (%v) > 4096", maxTokens)
+		tc, ok := gc["thinkingConfig"].(map[string]any)
+		if !ok {
+			t.Fatal("expected thinkingConfig")
+		}
+		if tc["thinkingBudget"] != 4096.0 {
+			t.Errorf("thinkingBudget = %v, want 4096", tc["thinkingBudget"])
+		}
+		// 4096 budget maps to level medium; floor 16384.
+		if maxTokens := gc["maxOutputTokens"].(float64); maxTokens != 16384 {
+			t.Errorf("maxOutputTokens = %v, want 16384", maxTokens)
 		}
 	})
 }
@@ -626,7 +633,7 @@ func TestHardenAntigravityRequest_GuardsThinkingBudget(t *testing.T) {
 		}
 	}`)
 
-	hardened := hardenAntigravityRequest(reqBody)
+	hardened := hardenAntigravityRequest(reqBody, "gemini-3-flash")
 	var m map[string]any
 	if err := json.Unmarshal(hardened, &m); err != nil {
 		t.Fatalf("unmarshal: %v", err)
@@ -721,4 +728,84 @@ func TestTranslateOpenAIToGemini_ToolCallIDDropsThoughtSigSuffix(t *testing.T) {
 			}
 		}
 	}
+}
+func TestTranslateGeminiChunkToOpenAI_DefersRoleAssistant(t *testing.T) {
+	t.Run("empty prefill does not emit role assistant", func(t *testing.T) {
+		state := &GeminiStreamState{}
+		chunk := []byte(`{"candidates": [{"content": {"role": "model", "parts": []}}]}`)
+		out, err := TranslateGeminiChunkToOpenAI(chunk, state)
+		if err != nil {
+			t.Fatalf("TranslateGeminiChunkToOpenAI failed: %v", err)
+		}
+		if out == nil {
+			t.Fatal("expected non-nil output (message start)")
+		}
+		if strings.Contains(string(out), `"role":"assistant"`) {
+			t.Errorf("role assistant must be deferred on empty prefill chunk, got: %s", out)
+		}
+	})
+
+	t.Run("role assistant merges into first real content delta once", func(t *testing.T) {
+		state := &GeminiStreamState{}
+		// Chunk 1: empty prefill — role deferred
+		chunk1 := []byte(`{"candidates": [{"content": {"parts": []}}]}`)
+		if out, err := TranslateGeminiChunkToOpenAI(chunk1, state); err != nil {
+			t.Fatalf("chunk1: %v", err)
+		} else if strings.Contains(string(out), `"role":"assistant"`) {
+			t.Errorf("chunk1 must not emit role assistant, got: %s", out)
+		}
+		// Chunk 2: real text — role assistant appears here, merged with content
+		chunk2 := []byte(`{"candidates": [{"content": {"parts": [{"text": "hi"}]}}]}`)
+		out, err := TranslateGeminiChunkToOpenAI(chunk2, state)
+		if err != nil {
+			t.Fatalf("chunk2: %v", err)
+		}
+		chunks := decodeOpenAISSE(t, out)
+		var found bool
+		for _, c := range chunks {
+			choices, _ := c["choices"].([]any)
+			if len(choices) == 0 {
+				continue
+			}
+			choice, _ := choices[0].(map[string]any)
+			delta, _ := choice["delta"].(map[string]any)
+			if role, _ := delta["role"].(string); role == "assistant" {
+				if content, _ := delta["content"].(string); content != "hi" {
+					t.Errorf("role assistant should carry content, got delta %v", delta)
+				}
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("expected role assistant merged into first content chunk, got: %s", out)
+		}
+	})
+
+	t.Run("premature EOF emits role assistant on terminal finish", func(t *testing.T) {
+		state := &GeminiStreamState{}
+		// No content ever arrives; the stream ends with finishReason STOP only.
+		chunk3 := []byte(`{"candidates": [{"finishReason": "STOP"}]}`)
+		out, err := TranslateGeminiChunkToOpenAI(chunk3, state)
+		if err != nil {
+			t.Fatalf("terminal chunk: %v", err)
+		}
+		chunks := decodeOpenAISSE(t, out)
+		var terminal map[string]any
+		for _, c := range chunks {
+			choice, _ := c["choices"].([]any)
+			if len(choice) > 0 {
+				terminal = choice[0].(map[string]any)
+			}
+		}
+		if terminal == nil {
+			t.Fatalf("no choice chunk found in output: %s", out)
+		}
+		delta, _ := terminal["delta"].(map[string]any)
+		if role, _ := delta["role"].(string); role != "assistant" {
+			t.Errorf("terminal chunk must carry role assistant on premature EOF, got delta %v", delta)
+		}
+		if fr, _ := terminal["finish_reason"].(string); fr != "stop" {
+			t.Errorf("expected finish_reason stop, got %q", fr)
+		}
+	})
 }

@@ -20,6 +20,12 @@ import (
 // so the cap is aligned with that rather than the upstream 64000 constant.
 const maxAntigravityOutputTokens = 65536
 
+// maxHydrogenOutputTokens is the lifted output-token ceiling for Gemini 4
+// Hydrogen models. Hydrogen supports ~1M unified context windows and can
+// produce completions well beyond the 64k Antigravity cap, so the cap is
+// raised to 256k for long-decode continuation hops.
+const maxHydrogenOutputTokens = 256000
+
 // thinkingHeadroomTokens is added on top of thinkingBudget when ensuring
 // maxOutputTokens strictly exceeds it (parity across chat and image paths).
 const thinkingHeadroomTokens = 8192
@@ -159,7 +165,7 @@ func CloakAntigravityRequest(req *GeminiRequest, clientTool string) (*GeminiRequ
 		}
 		seen[decl.Name] = true
 		if decl.Parameters != nil {
-			if b, err := json.Marshal(decl.Parameters); err == nil {
+			if b, err := json.Marshal(decl.Parameters, json.Deterministic(true)); err == nil {
 				cleaned := CleanParametersSchema(b)
 				var cleanedParams any
 				if err := json.Unmarshal(cleaned, &cleanedParams); err == nil {
@@ -324,6 +330,11 @@ var (
 	// other whitespace between the two words, and a port that accepted more
 	// would rewrite phrasings upstream leaves alone.
 	hermesIdentityRegex = regexp.MustCompile(`(?i)You are Hermes(?: Agent)?(?:,\s*(?:an intelligent AI assistant|an AI assistant|an AI agent))?(?:,?\s*(?:built|created)\s+by\s+Nous Research)?\.`)
+	// antigravityOpenClawRegex matches the literal `openclaw` client
+	// identifier upstream rewrites in the system instruction. Upstream's rule
+	// is unbounded and case-insensitive, so `OpenClaw`, `OPENCLAW` and
+	// `openclaw-go` are rewritten too (parity with upstream).
+	antigravityOpenClawRegex = regexp.MustCompile(`(?i)openclaw`)
 )
 
 // normalizeHarnessMarkers neutralizes harness fingerprint tags in system text.
@@ -372,6 +383,23 @@ func rewriteAntigravityBrand(text string) string {
 		case "OpenCode":
 			return "Antigravity"
 		case "OPENCODE":
+			return "ANTIGRAVITY"
+		default:
+			return "antigravity"
+		}
+	})
+}
+
+// rewriteOpenClawBrand rewrites the literal `openclaw` client
+// identifier to `antigravity`, matching upstream's OpenClaw rewrite row.
+// Upstream's replacement preserves the
+// three capitalisations it names and lowercases everything else.
+func rewriteOpenClawBrand(text string) string {
+	return antigravityOpenClawRegex.ReplaceAllStringFunc(text, func(m string) string {
+		switch m {
+		case "OpenClaw":
+			return "Antigravity"
+		case "OPENCLAW":
 			return "ANTIGRAVITY"
 		default:
 			return "antigravity"
@@ -774,14 +802,32 @@ func antigravityUUIDFromSeed(seed string) string {
 	return fmt.Sprintf("%s-%s-%s-%s-%s", hex[0:8], hex[8:12], hex[12:16], hex[16:20], hex[20:32])
 }
 
-// sessionIDArg returns the caller's session when given, else the legacy
-// project-id seed, so the two WrapForAntigravity call shapes (plain and
-// session-scoped retry) land on the same request-id ladder.
-func sessionIDArg(projectID string, sessionID []string) string {
-	if len(sessionID) > 0 && strings.TrimSpace(sessionID[0]) != "" {
-		return strings.TrimSpace(sessionID[0])
+// antigravityNumericSessionID matches an id that is already an integer literal.
+var antigravityNumericSessionID = regexp.MustCompile(`^-?\d+$`)
+
+// AntigravityNumericSessionID ports upstream toNumericSessionId
+// (open-sse/utils/sessionManager.js): an id that is already integral passes
+// through unchanged, anything else becomes "-<decimal>" of the first 63 bits of
+// its SHA-256. The agent lane sends it as a JSON string, exactly as the official
+// agy CLI does ("sessionId": "-3750763034362895579", captured live from 1.5.9).
+//
+// An empty id returns "", so the caller omits the field rather than collapsing
+// every caller onto one shared session — a single bucket for the whole gateway
+// is a fingerprint the official client never produces.
+func AntigravityNumericSessionID(sessionID string) string {
+	s := strings.TrimSpace(sessionID)
+	// Upstream normalizeSessionId rejects blank and >256-char ids before
+	// hashing; keep the same bound so a hostile header cannot force an
+	// unbounded sha256 over client input.
+	if s == "" || len(s) > 256 {
+		return ""
 	}
-	return projectID
+	if antigravityNumericSessionID.MatchString(s) {
+		return s
+	}
+	sum := sha256.Sum256([]byte(s))
+	n := binary.BigEndian.Uint64(sum[:8]) & 0x7fffffffffffffff
+	return "-" + strconv.FormatUint(n, 10)
 }
 
 // antigravityBuildRequestID builds the IDE request ID in the same shape as the
@@ -796,14 +842,48 @@ func antigravityBuildRequestID(sessionID, model, requestType string, contentCoun
 	return fmt.Sprintf("agent/%s/%d/%s/%d", conversationID, time.Now().UnixMilli(), trajectoryID, step)
 }
 
+// isHydrogenModel reports whether modelName identifies a Gemini 4 Hydrogen
+// model. Hydrogen models have a 1M unified context window and can produce
+// completions well beyond the Antigravity cap, so they get a lifted
+// output-token ceiling and long-decode continuation hops.
+func isHydrogenModel(modelName string) bool {
+	return strings.Contains(strings.ToLower(modelName), "hydrogen")
+}
+
+// antigravityCanonicalThinkingLevel spells thinkingLevel with the enum casing
+// the official agy CLI uses ("HIGH", not "high"). It is a scoped byte-level
+// substitution on the JSON value only: re-marshalling the whole body here would
+// re-encode thought signatures on functionCall/thought parts and corrupt them.
+func antigravityCanonicalThinkingLevel(body []byte) []byte {
+	for _, level := range [...]string{"minimal", "low", "medium", "high", "xhigh"} {
+		old := []byte(`"thinkingLevel":"` + level + `"`)
+		if bytes.Contains(body, old) {
+			newValue := []byte(`"thinkingLevel":"` + strings.ToUpper(level) + `"`)
+			body = bytes.ReplaceAll(body, old, newValue)
+		}
+	}
+	return body
+}
+
 // hardenAntigravityRequest strips blacklisted thinking/reasoning fields Google
-// rejects and caps maxOutputTokens at maxAntigravityOutputTokens. It leaves the
-// request byte-for-byte intact when nothing needs changing so thought signatures
+// rejects and caps maxOutputTokens at the model-specific limit. For Hydrogen
+// (Gemini 4) models the cap is lifted to maxHydrogenOutputTokens to prevent
+// truncation of long decode responses. For all other
+// models it caps at maxAntigravityOutputTokens. It leaves the request
+// byte-for-byte intact when nothing needs changing so thought signatures
 // on functionCall/thought parts are never re-encoded (which would corrupt them).
-func hardenAntigravityRequest(geminiBody []byte) []byte {
+func hardenAntigravityRequest(geminiBody []byte, modelName string) []byte {
 	var m map[string]any
 	if err := json.Unmarshal(geminiBody, &m); err != nil {
 		return geminiBody
+	}
+
+	// Hydrogen (Gemini 4) supports output tokens well beyond 64k; lifting
+	// the Antigravity cap for Hydrogen models prevents truncation of long
+	// decode responses.
+	maxCap := maxAntigravityOutputTokens
+	if isHydrogenModel(modelName) {
+		maxCap = maxHydrogenOutputTokens
 	}
 
 	changed := false
@@ -816,8 +896,8 @@ func hardenAntigravityRequest(geminiBody []byte) []byte {
 
 	gc, _ := m["generationConfig"].(map[string]any)
 	if gc != nil {
-		if v, ok := gc["maxOutputTokens"].(float64); ok && v > maxAntigravityOutputTokens {
-			gc["maxOutputTokens"] = float64(maxAntigravityOutputTokens)
+		if v, ok := gc["maxOutputTokens"].(float64); ok && v > float64(maxCap) {
+			gc["maxOutputTokens"] = float64(maxCap)
 			changed = true
 		}
 		// Ensure maxOutputTokens strictly exceeds thinkingBudget to prevent 400 INVALID_ARGUMENT (PR #3981)
@@ -831,8 +911,8 @@ func hardenAntigravityRequest(geminiBody []byte) []byte {
 			curMax, hasMax := gc["maxOutputTokens"].(float64)
 			if !hasMax || curMax <= thinkingBudget {
 				newMax := thinkingBudget + thinkingHeadroomTokens
-				if newMax > maxAntigravityOutputTokens {
-					newMax = maxAntigravityOutputTokens
+				if newMax > float64(maxCap) {
+					newMax = float64(maxCap)
 				}
 				gc["maxOutputTokens"] = newMax
 				changed = true
@@ -843,7 +923,7 @@ func hardenAntigravityRequest(geminiBody []byte) []byte {
 	if !changed {
 		return geminiBody
 	}
-	out, err := json.Marshal(m)
+	out, err := json.Marshal(m, json.Deterministic(true))
 	if err != nil {
 		return geminiBody
 	}
@@ -860,7 +940,7 @@ func StripThoughtSignatures(body []byte) []byte {
 		return body
 	}
 	stripThoughtSignaturesRecursive(v)
-	out, err := json.Marshal(v)
+	out, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return body
 	}
@@ -892,7 +972,7 @@ func ReplaceThoughtSignatures(body []byte, replacement string) []byte {
 		return body
 	}
 	replaceThoughtSignaturesRecursive(v, replacement)
-	out, err := json.Marshal(v)
+	out, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return body
 	}
@@ -987,50 +1067,8 @@ func fixAntigravityContents(req *GeminiRequest, model string) bool {
 	return false
 }
 
-// antigravityNumericSessionID matches an id that is already an integer literal.
-var antigravityNumericSessionID = regexp.MustCompile(`^-?\d+$`)
-
-// AntigravityNumericSessionID ports upstream toNumericSessionId
-// (open-sse/utils/sessionManager.js): an id that is already integral passes
-// through unchanged, anything else becomes "-<decimal>" of the first 63 bits of
-// its SHA-256. The agent lane sends it as a JSON string, exactly as the official
-// agy CLI does ("sessionId": "-3750763034362895579", captured live from 1.5.9).
-//
-// An empty id returns "", so the caller omits the field rather than collapsing
-// every caller onto one shared session — a single bucket for the whole gateway
-// is a fingerprint the official client never produces.
-func AntigravityNumericSessionID(sessionID string) string {
-	str := strings.TrimSpace(sessionID)
-	// Upstream normalizeSessionId rejects blank and >256-char ids before
-	// hashing; keep the same bound so a hostile header cannot force an
-	// unbounded sha256 over client input.
-	if str == "" || len(str) > 256 {
-		return ""
-	}
-	if antigravityNumericSessionID.MatchString(str) {
-		return str
-	}
-	sum := sha256.Sum256([]byte(str))
-	n := binary.BigEndian.Uint64(sum[:8]) & 0x7fffffffffffffff
-	return "-" + strconv.FormatUint(n, 10)
-}
-
-// antigravityCanonicalThinkingLevel spells thinkingLevel with the enum casing
-// the official agy CLI uses ("HIGH", not "high"). It is a scoped byte-level
-// substitution on the JSON value only: re-marshalling the whole body here would
-// re-encode thought signatures on functionCall/thought parts and corrupt them.
-func antigravityCanonicalThinkingLevel(body []byte) []byte {
-	for _, level := range [...]string{"minimal", "low", "medium", "high"} {
-		old := []byte(`"thinkingLevel":"` + level + `"`)
-		if bytes.Contains(body, old) {
-			newValue := []byte(`"thinkingLevel":"` + strings.ToUpper(level) + `"`)
-			body = bytes.ReplaceAll(body, old, newValue)
-		}
-	}
-	return body
-}
-
 // WrapForAntigravity wraps a standard Gemini request in Antigravity API envelope.
+// sessionID scopes conversation and trajectory UUIDs per connection or client session.
 func WrapForAntigravity(geminiBody []byte, projectID, modelName string, sessionID ...string) ([]byte, error) {
 	// The wire id is the registry's upstreamModelId with 9router's own effort
 	// notation stripped, not the bare synonym the lock and quota paths share.
@@ -1061,12 +1099,17 @@ func WrapForAntigravity(geminiBody []byte, projectID, modelName string, sessionI
 			cloaked, _ := CloakAntigravityRequest(cleanedReq, "")
 			cleanedReq = cloaked
 		}
-		if cloakedBytes, err := json.Marshal(cleanedReq); err == nil {
+		if cloakedBytes, err := json.Marshal(cleanedReq, json.Deterministic(true)); err == nil {
 			geminiBody = cloakedBytes
 		}
 	}
-	geminiBody = hardenAntigravityRequest(geminiBody)
+	geminiBody = hardenAntigravityRequest(geminiBody, modelName)
 	geminiBody = antigravityCanonicalThinkingLevel(geminiBody)
+
+	sess := projectID
+	if rawSession != "" {
+		sess = rawSession
+	}
 
 	wrapper := AntigravityRequest{
 		Project:   projectID,
@@ -1075,10 +1118,10 @@ func WrapForAntigravity(geminiBody []byte, projectID, modelName string, sessionI
 		// Omit RequestType (was "agent"): parity with decolua/9router#3986.
 		// Google rejects agent-bucketed requests with false 429s; requestId
 		// keeps its existing agent/<...>/<...>/<...>/<step> shape.
-		RequestID: antigravityBuildRequestID(sessionIDArg(projectID, sessionID), modelName, "agent", contentCount),
+		RequestID: antigravityBuildRequestID(sess, modelName, "agent", contentCount),
 		Request:   geminiBody,
 	}
-	out, err := json.Marshal(wrapper)
+	out, err := json.Marshal(wrapper, json.Deterministic(true))
 	if err != nil {
 		return nil, fmt.Errorf("marshal antigravity wrapper: %w", err)
 	}
@@ -1101,15 +1144,25 @@ func UnwrapAntigravityResponse(raw []byte) []byte {
 	return []byte(envelope.Response)
 }
 
-// MoveSystemInstructionToContents folds a bare systemInstruction into
-// contents[0] and reports whether the body changed. jsontext.Value, not
-// map[string]any: every member the rewrite does not touch keeps its original
-// bytes, so a tool call's thought signature is never re-encoded. The member is
-// looked up under both spellings — systemInstruction, the tag GeminiRequest
-// marshals today, and system_instruction, the spelling the field carried
-// before the rename that older clients and the retry's own tests still send —
-// and whichever the body used is the key the rewrite removes.
+// MoveSystemInstructionToContents folds the systemInstruction of a Gemini
+// request body into contents[0] as a user-role turn and clears
+// systemInstruction. Returns the rewritten body and true when the change
+// was applied; the input bytes are never mutated. When the body carries no
+// systemInstruction, or it is already empty, the original bytes and false
+// are returned unchanged.
+//
+// Used by ForwardGemini as a 1-hop fallback retry: the Antigravity backend
+// answers a bare 429 RESOURCE_EXHAUSTED (no QUOTA_EXHAUSTED details) when
+// it rejects the systemInstruction shape itself, and moving it to
+// contents[0] is the upstream fix.
 func MoveSystemInstructionToContents(body []byte) ([]byte, bool) {
+	// jsontext.Value, not map[string]any: every member the rewrite does not
+	// touch keeps its original bytes, so a tool call's thought signature is
+	// never re-encoded. The member is looked up under both spellings —
+	// systemInstruction, the tag GeminiRequest marshals today, and
+	// system_instruction, the spelling the field carried before the rename
+	// that older clients and the retry's own tests still send — and whichever
+	// the body used is the key the rewrite removes.
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
 		return body, false
@@ -1143,7 +1196,7 @@ func MoveSystemInstructionToContents(body []byte) ([]byte, bool) {
 
 // geminiSystemInstructionWorthMoving reports whether a raw system-instruction
 // member carries at least one part, so an absent, null or empty member leaves
-// the body alone.
+// the request alone.
 func geminiSystemInstructionWorthMoving(raw jsontext.Value) bool {
 	if len(raw) == 0 || raw.Kind() == jsontext.KindNull {
 		return false
@@ -1219,6 +1272,7 @@ func ParseImageConfig(model string) (cleanModel, aspectRatio string) {
 }
 
 // WrapAntigravityImageRequest builds an Antigravity request envelope for image generation.
+// sessionID scopes conversation and trajectory UUIDs per connection or client session.
 func WrapAntigravityImageRequest(prompt, base64Input, projectID, cleanModel, aspectRatio string, sessionID ...string) ([]byte, error) {
 	parts := []GeminiPart{}
 	if base64Input != "" {
@@ -1242,6 +1296,11 @@ func WrapAntigravityImageRequest(prompt, base64Input, projectID, cleanModel, asp
 		},
 	}
 
+	sess := projectID
+	if len(sessionID) > 0 && sessionID[0] != "" {
+		sess = sessionID[0]
+	}
+
 	genConfig := map[string]any{
 		"temperature":     1.0,
 		"topP":            0.95,
@@ -1250,13 +1309,6 @@ func WrapAntigravityImageRequest(prompt, base64Input, projectID, cleanModel, asp
 		"imageConfig": map[string]string{
 			"aspectRatio": aspectRatio,
 		},
-	}
-
-	sess := projectID
-	if len(sessionID) > 0 && strings.TrimSpace(sessionID[0]) != "" {
-		sess = strings.TrimSpace(sessionID[0])
-	} else {
-		sess = fmt.Sprintf("img-%d", time.Now().UnixNano())
 	}
 
 	reqPayload := map[string]any{
