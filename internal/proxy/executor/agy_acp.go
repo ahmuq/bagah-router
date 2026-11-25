@@ -345,33 +345,37 @@ func jsonError(msg string) []byte {
 	return b
 }
 
-// seedToolResults maps tool names to their prior results from the OpenAI
-// message history, so a multi-turn tool call gets the real data instead of an
-// "awaiting result" placeholder.
+// seedToolResults maps prior tool executions to their results from the OpenAI
+// message history, keyed by SeedKey (tool name + canonicalized arguments). The
+// bridge serves a seed only when agy re-invokes the exact same call; an
+// invocation with new arguments is a fresh request and must reach the client.
 func seedToolResults(messages []agy.ChatMessage) map[string]string {
 	byID := map[string]string{}
-	byName := map[string]string{}
+	seedArgs := map[string]string{}
+	out := map[string]string{}
 	for _, m := range messages {
 		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
 			var calls []struct {
 				ID       string `json:"id"`
 				Function struct {
-					Name string `json:"name"`
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
 				} `json:"function"`
 			}
 			if json.Unmarshal(m.ToolCalls, &calls) == nil {
 				for _, c := range calls {
 					byID[c.ID] = c.Function.Name
+					seedArgs[c.Function.Name] = c.Function.Arguments
 				}
 			}
 		}
 		if m.Role == "tool" && m.ToolCallID != "" {
 			if name := byID[m.ToolCallID]; name != "" {
-				byName[name] = chatMessageText(m.Content)
+				out[agy.SeedKey(name, seedArgs[name])] = chatMessageText(m.Content)
 			}
 		}
 	}
-	return byName
+	return out
 }
 
 func chatMessageText(raw json.RawMessage) string {

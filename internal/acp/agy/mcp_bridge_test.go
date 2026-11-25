@@ -78,7 +78,8 @@ func TestMCPBridgeContext(t *testing.T) {
 // A seeded tool result must not re-emit a tool_call: on a fresh session that
 // would restart the round-trip forever instead of letting agy finish the turn.
 func TestMCPBridgeSeededNoToolCall(t *testing.T) {
-	bridge, err := StartMCPBridge(context.Background(), []MCPTool{{Name: "get_weather", InputSchema: map[string]any{}}}, map[string]string{"get_weather": "sunny"})
+	seeded := map[string]string{SeedKey("get_weather", "{}"): "sunny"}
+	bridge, err := StartMCPBridge(context.Background(), []MCPTool{{Name: "get_weather", InputSchema: map[string]any{}}}, seeded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,5 +96,34 @@ func TestMCPBridgeSeededNoToolCall(t *testing.T) {
 	case <-bridge.Calls():
 		t.Fatal("seeded tool call was re-emitted")
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// A call with NEW arguments must reach the client even when the same tool name
+// has a seeded result: keying the seed by name alone answered fresh bash/grep
+// invocations with the previous turn's output, and the model read that as the
+// bridge replaying stale history.
+func TestMCPBridgeNewArgumentsAreForwarded(t *testing.T) {
+	seeded := map[string]string{SeedKey("bash", `{"command":"old"}`): "old output"}
+	bridge, err := StartMCPBridge(context.Background(), []MCPTool{{Name: "bash", InputSchema: map[string]any{}}}, seeded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "bash", "arguments": map[string]any{"command": "nvidia-smi"}}})
+	resp, err := http.Post(bridge.URL(), "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	select {
+	case call := <-bridge.Calls():
+		if call.Name != "bash" || !bytes.Contains(call.Args, []byte("nvidia-smi")) {
+			t.Fatalf("forwarded call = %s %s, want bash nvidia-smi", call.Name, call.Args)
+		}
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("new-arguments call was swallowed by the seed")
 	}
 }

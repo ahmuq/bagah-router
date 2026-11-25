@@ -113,12 +113,15 @@ func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 		args, _ := json.Marshal(params.Arguments)
 		callID := fmt.Sprintf("call_%d", time.Now().UnixNano())
 		// Return a seeded result if one is available. In that case the client
-		// already executed this tool on a previous turn, so do NOT emit a new
-		// tool_call — that would restart the round-trip forever on a fresh
-		// session. Let agy consume the result and finish the turn.
+		// already executed this exact call (same name, same arguments) on a
+		// previous turn, so do NOT emit a new tool_call — that would restart
+		// the round-trip forever on a fresh session. A call with NEW arguments
+		// is a fresh request: it falls through to b.calls so the client
+		// executes it, instead of being answered with a stale result the
+		// model then reads as "the bridge replays old output".
 		text := "tool call accepted; result delivered on the next turn"
 		b.mu.Lock()
-		seeded, hasSeed := b.seeded[params.Name]
+		seeded, hasSeed := b.seeded[SeedKey(params.Name, string(args))]
 		if hasSeed {
 			text = seeded
 		}
@@ -139,6 +142,25 @@ func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 		"id":      req.ID,
 		"result":  result,
 	})
+}
+
+// SeedKey builds the seed lookup key: tool name plus its exact arguments,
+// canonicalized through a JSON round-trip so whitespace and key order in the
+// model's re-invocation do not defeat the match. An empty args string and a
+// missing one canonicalize to the same key. The executor's history seeding and
+// the bridge's tools/call lookup both call this, so the two maps can never
+// disagree on the spelling of a key.
+func SeedKey(name, arguments string) string {
+	var canonical string
+	var parsed any
+	if arguments != "" && json.Unmarshal([]byte(arguments), &parsed) == nil {
+		if b, err := json.Marshal(parsed); err == nil {
+			canonical = string(b)
+		}
+	} else {
+		canonical = arguments
+	}
+	return name + "\x00" + canonical
 }
 
 // ToolsFromOpenAI converts OpenAI tool definitions into MCP tools.
