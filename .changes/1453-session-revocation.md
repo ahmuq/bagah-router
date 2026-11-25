@@ -1,0 +1,7 @@
+### Dashboard: a password change ends every existing session (upstream luqman-v1/9router-go#1453)
+
+- Sessions are stateless HS256 cookies, so nothing ended one early: a token captured before a password change kept working for the rest of its 24 hours. Tokens now carry `tv` (a revocation epoch stored in settings) and `ph` (a sha256 fingerprint of the stored password hash), and verify only while both still match. `ph` catches a password reset that rewrites the hash without bumping the epoch.
+- A password change writes `password` and `tokenVersion` in the same settings update — so no request can observe a new password beside an old epoch — then re-issues the caller's cookie preserving SSO claims. The operator who changed the password stays signed in; every other session is signed out.
+- `tokenVersion` is read-only in `protectedSettingKeys`, and the protected-key check runs before the password change block so a mixed payload is refused whole with 400.
+- `POST /api/auth/reset-password` calls `refreshSessionEpoch` (`auth.LoadSessionEpoch`) immediately after clearing the stored hash so pre-reset tokens stop verifying in-process without a restart.
+- Fork adaptation: omitted the `setup.go` (`HandlePostSetup`) hunk and `TestSetupRevokesOlderSessionsInProcess` because `#1422` (first-run setup wizard) is not ported in this fork, and preserved the fork's `console.password_changed` / `settings.runtime.updated` audit logging in `HandleUpdateSettings`.

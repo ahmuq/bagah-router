@@ -3,6 +3,7 @@ package dashboard
 import (
 	"net/http"
 
+	"9router/proxy/internal/auth"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/middleware"
@@ -59,6 +60,15 @@ func NewDashboardHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *Dashboa
 		h.TokenSaver = ts[0]
 	}
 	return h
+}
+
+// refreshSessionEpoch reinstalls the in-memory revocation state from the stored
+// settings, the way boot does. Every handler that writes a password outside
+// `changeDashboardPassword` (such as password reset) must call this, or a
+// token captured before the write keeps verifying against the stale
+// fingerprint until a restart.
+func (h *DashboardHandler) refreshSessionEpoch() {
+	auth.LoadSessionEpoch(h.Repo)
 }
 
 // importer returns the configured GitHub importer, or the production one.
