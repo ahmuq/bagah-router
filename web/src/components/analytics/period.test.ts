@@ -15,6 +15,7 @@ describe('period label', () => {
   it('labels a custom window rather than showing the raw value', () => {
     expect(periodLabel('14d')).toBe('Last 14 days')
     expect(periodLabel('12h')).toBe('Last 12 hours')
+    expect(periodLabel('month')).toBe('This month')
   })
 
   it('never renders blank for a value it does not recognise', () => {
@@ -26,6 +27,7 @@ describe('custom period input', () => {
   it('accepts days and hours', () => {
     expect(normalizeCustomPeriod('14d')).toBe('14d')
     expect(normalizeCustomPeriod('12h')).toBe('12h')
+    expect(normalizeCustomPeriod('month')).toBe('month')
   })
 
   it('normalizes spacing and case', () => {

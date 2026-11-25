@@ -6,6 +6,7 @@
   import Toggle from '../../lib/ui/Toggle.svelte'
   import { api, type CustomModelBatchEntry } from '../../api/client'
   import { parseModelIds, summarizeBulkModels } from '../../lib/bulk-models'
+  import type { CustomModelData } from './types'
 
   export interface ModelCaps {
     vision: boolean
@@ -27,9 +28,11 @@
     /** Called after a bulk save, so the parent reloads the list the paste changed. */
     onBulkSaved?: () => void
     onClose: () => void
+    /** Stored custom row to edit: id is locked, bulk paste is off, fields are prefilled. */
+    editing?: CustomModelData | null
   }
 
-  let { isOpen, providerAlias, onSave, onBulkSaved, onClose }: Props = $props()
+  let { isOpen, providerAlias, onSave, onBulkSaved, onClose, editing = null }: Props = $props()
 
   // Port of CAPACITY_META (upstream shared/constants/models.js).
   const CAPACITY_META: Record<string, { label: string; desc: string }> = {
@@ -62,7 +65,7 @@
   let plan = $derived(parseModelIds(modelId, providerAlias))
   // More than one id, or something the paste half-failed on: either way the answer is a
   // list, so the list is shown before anything is written.
-  let isPaste = $derived(plan.ids.length > 1 || plan.duplicates.length > 0 || plan.invalid.length > 0)
+  let isPaste = $derived(!editing && (plan.ids.length > 1 || plan.duplicates.length > 0 || plan.invalid.length > 0))
 
   function parseLimit(raw: string): number {
     const n = Number.parseInt(raw, 10)
@@ -81,9 +84,9 @@
   // Reset state when modal opens (upstream parity).
   $effect(() => {
     if (isOpen) {
-      modelId = ''
-      caps = defaultCaps()
-      limits = defaultLimits()
+      modelId = editing?.id ?? ''
+      caps = { ...defaultCaps(), ...editing?.caps }
+      limits = { contextWindow: editing?.contextWindow ?? 0, maxOutput: editing?.maxOutput ?? 0 }
       testStatus = null
       testError = ''
       bulkResult = null
@@ -157,7 +160,7 @@
   }
 </script>
 
-<Modal {isOpen} {onClose} title="Add Custom Model">
+<Modal {isOpen} {onClose} title={editing ? 'Edit Model' : 'Add Custom Model'}>
   <div class="flex flex-col gap-4">
     <div>
       <label class="text-sm font-medium mb-1.5 block" for="add-custom-model-id">Model ID</label>
@@ -166,6 +169,7 @@
           id="add-custom-model-id"
           type="text"
           value={modelId}
+          readonly={!!editing}
           oninput={(e) => {
             modelId = (e.target as HTMLInputElement).value
             bulkResult = null
@@ -329,7 +333,9 @@
         disabled={plan.ids.length === 0 || saving || bulkSaving || !!limitsError}
       >
         {#if saving || bulkSaving}
-          Adding...
+          {editing ? 'Saving...' : 'Adding...'}
+        {:else if editing}
+          Save
         {:else if isPaste}
           Add {plan.ids.length} Model{plan.ids.length === 1 ? '' : 's'}
         {:else}

@@ -104,6 +104,7 @@ export const NAV_GROUPS: NavGroup[] = [
         ],
       },
       { kind: 'link', id: 'proxy-pools', label: 'Proxy Pools', icon: 'lan' },
+      { kind: 'link', id: 'model-breakers', label: 'Model Breakers', icon: 'bolt' },
       { kind: 'link', id: 'skills', label: 'Skills', icon: 'extension' },
       { kind: 'link', id: 'security', label: 'Security', icon: 'shield_lock' },
       { kind: 'link', id: 'jailbreak', label: 'Persona', icon: 'masks' },

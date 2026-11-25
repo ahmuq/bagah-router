@@ -22,6 +22,7 @@ export type ActiveTab =
   | 'media-systemone'
   | 'media-web'
   | 'proxy-pools'
+  | 'model-breakers'
   | 'skills'
   | 'console-log'
   | 'terminal'
@@ -54,6 +55,7 @@ export const TAB_ROUTES: Record<ActiveTab, string> = {
   'media-systemone': '/dashboard/media-providers/systemone',
   'media-web': '/dashboard/media-providers/web',
   'proxy-pools': '/dashboard/proxy-pools',
+  'model-breakers': '/dashboard/model-breakers',
   skills: '/dashboard/skills',
   'console-log': '/dashboard/console-log',
   terminal: '/dashboard/console-log',
@@ -162,6 +164,10 @@ const ROUTE_TO_TAB: Record<string, ActiveTab> = {
   '/dashboard/proxy-pools': 'proxy-pools',
   '/proxy-pools': 'proxy-pools',
 
+  // per-model circuit breakers (distinct from the provider breaker)
+  '/dashboard/model-breakers': 'model-breakers',
+  '/model-breakers': 'model-breakers',
+
   // skills
   '/dashboard/skills': 'skills',
   '/skills': 'skills',
@@ -241,6 +247,7 @@ export function pathToTab(pathname: string): ActiveTab {
   if (normalized.includes('token-saver')) return 'token-saver'
   if (normalized.includes('cli-tools')) return 'cli-tools'
   if (normalized.includes('proxy-pools')) return 'proxy-pools'
+  if (normalized.includes('model-breakers')) return 'model-breakers'
   if (normalized.includes('skills')) return 'skills'
   if (
     normalized.includes('console-log') ||
