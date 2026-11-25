@@ -101,6 +101,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Get("/providers/{id}/overrides", h.HandleGetProviderOverrides)
 		r.Put("/providers/{id}/overrides", h.HandleSaveProviderOverrides)
 		r.Post("/providers/validate", h.HandleValidateProvider)
+		r.Get("/providers/catalog", h.HandleGetProviderCatalog)
 
 		// Provider Nodes (Custom Endpoints)
 		r.Get("/provider-nodes", h.HandleGetProviderNodes)
