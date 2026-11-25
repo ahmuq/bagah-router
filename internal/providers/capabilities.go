@@ -372,6 +372,13 @@ var modelCapabilities = map[string]Capabilities{
 	"claude-fable-5-1": {Vision: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-fable-5-2": {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 128000},
 	"glm-5.2":          {Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingEffortSupported: true, ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 131072},
+	//
+	// glm-5.4 is published by the models.dev coding-plan feed
+	// (`zai-coding-plan`/`zhipuai-coding-plan`) with a 1M window. It is not yet
+	// in upstream's static capabilities table, whose `*glm-5*` catch-all would
+	// otherwise answer 200k. Keep the static fallback here, and let the
+	// catalog alias in catalog_sync.go make the feed authoritative when loaded.
+	"glm-5.4": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 131072},
 	// Upstream b6a9ca43: the exact glm-5.2 entry shadows the *glm-5.2*
 	// pattern completely, so it must repeat the pattern's
 	// ThinkingEffortSupported or reasoning_effort is dropped for GLM-5.2
