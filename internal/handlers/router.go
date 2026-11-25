@@ -204,6 +204,14 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/connections", dashH.HandleGetConnections)
 	r.Get("/api/providers", dashH.HandleGetProvidersClient)
 	r.Get("/api/providers/catalog", dashH.HandleGetProviderCatalog)
+	// Per-model circuit breaker (one provider/model pair, distinct from the
+	// provider breaker). Registered here and in dashboard.RegisterRoutes (a
+	// tests-only table); a route added there alone 404s on the real server.
+	// The bulk reset comes first: chi matches in order, so a route registered
+	// after the parameterised one is read as a model named "reset".
+	r.Get("/api/model-breakers", dashH.HandleGetModelBreakers)
+	r.Post("/api/model-breakers/reset", dashH.HandleResetAllModelBreakers)
+	r.Post("/api/model-breakers/{provider}/{model}/reset", dashH.HandleResetModelBreaker)
 	r.Get("/api/providers/client", dashH.HandleGetProvidersClient)
 	r.Post("/api/connections", dashH.HandleCreateConnection)
 	r.Post("/api/providers/validate", dashH.HandleValidateProvider)

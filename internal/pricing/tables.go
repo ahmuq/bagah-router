@@ -6,6 +6,10 @@ package pricing
 var (
 	// modelPricing is provider-agnostic, keyed by the bare model id.
 	modelPricing = map[string]ModelPricing{
+		"MiniMax-M2.1": {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
+		"MiniMax-M2.5": {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
+		"MiniMax-M2.7": {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
+		"MiniMax-M3":   {InputPer1M: 0.3, OutputPer1M: 1.2, CachedPer1M: 0.06, ReasoningPer1M: 1.8, CacheCreationPer1M: 0.3},
 		// Inception Labs Mercury family. Rates from OpenRouter's public catalog
 		// (inception/mercury-3, -2.5, -2), which is the only published price list —
 		// neither decolua/9router nor its Go port carries an Inception lane, so
@@ -15,10 +19,6 @@ var (
 		"mercury-3":    {InputPer1M: 0.10, OutputPer1M: 0.35, CachedPer1M: 0.01},
 		"mercury-2.5":  {InputPer1M: 0.04, OutputPer1M: 0.15, CachedPer1M: 0.004},
 		"mercury-2":    {InputPer1M: 0.25, OutputPer1M: 0.75, CachedPer1M: 0.025},
-		"MiniMax-M2.1": {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
-		"MiniMax-M2.5": {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
-		"MiniMax-M2.7": {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
-		"MiniMax-M3":   {InputPer1M: 0.3, OutputPer1M: 1.2, CachedPer1M: 0.06, ReasoningPer1M: 1.8, CacheCreationPer1M: 0.3},
 		// Agnes AI. From the vendor's agnes-30-pro doc page: cache read is 10% of
 		// regular input. Reasoning and cache-creation rates are unpublished, so
 		// they stay zero and CalculateCost falls back to output/input the way
@@ -28,8 +28,11 @@ var (
 		"auto":                       {InputPer1M: 2, OutputPer1M: 8, CachedPer1M: 1, ReasoningPer1M: 12, CacheCreationPer1M: 2},
 		"claude-3-5-sonnet-20241022": {InputPer1M: 3, OutputPer1M: 15, CachedPer1M: 1.5, ReasoningPer1M: 15, CacheCreationPer1M: 3},
 		"claude-fable-5":             {InputPer1M: 10, OutputPer1M: 50, CachedPer1M: 1, ReasoningPer1M: 50, CacheCreationPer1M: 12.5},
+		"claude-fable-5-1":           {InputPer1M: 10, OutputPer1M: 50, CachedPer1M: 1, ReasoningPer1M: 50, CacheCreationPer1M: 12.5},
+		"claude-fable-5-2":           {InputPer1M: 8, OutputPer1M: 40, CachedPer1M: 0.2, ReasoningPer1M: 40, CacheCreationPer1M: 10},
 		"claude-haiku-4-5-20251001":  {InputPer1M: 1, OutputPer1M: 5, CachedPer1M: 0.1, ReasoningPer1M: 5, CacheCreationPer1M: 1.25},
 		"claude-haiku-4.5":           {InputPer1M: 0.5, OutputPer1M: 2.5, CachedPer1M: 0.05, ReasoningPer1M: 3.75, CacheCreationPer1M: 0.5},
+		"claude-haiku-5-5":           {InputPer1M: 0.1, OutputPer1M: 0.5, CachedPer1M: 0.01, ReasoningPer1M: 0.5, CacheCreationPer1M: 0.125},
 		"claude-opus-4-20250514":     {InputPer1M: 15, OutputPer1M: 25, CachedPer1M: 7.5, ReasoningPer1M: 112.5, CacheCreationPer1M: 15},
 		"claude-opus-4-5-20251101":   {InputPer1M: 5, OutputPer1M: 25, CachedPer1M: 0.5, ReasoningPer1M: 25, CacheCreationPer1M: 6.25},
 		"claude-opus-4-5-thinking":   {InputPer1M: 5, OutputPer1M: 25, CachedPer1M: 0.5, ReasoningPer1M: 37.5, CacheCreationPer1M: 5},
@@ -100,8 +103,8 @@ var (
 		"gemini-4-argon-medium":      {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 0.1875},
 		"gemini-4-hydrogen":          {InputPer1M: 4, OutputPer1M: 20, CachedPer1M: 0.2, ReasoningPer1M: 20, CacheCreationPer1M: 0.375},
 		"gemini-4-hydrogen-high":     {InputPer1M: 4, OutputPer1M: 20, CachedPer1M: 0.2, ReasoningPer1M: 20, CacheCreationPer1M: 0.375},
-		"gemini-4-hydrogen-low":      {InputPer1M: 4, OutputPer1M: 20, CachedPer1M: 0.2, ReasoningPer1M: 20, CacheCreationPer1M: 0.375},
 		"gemini-4-hydrogen-medium":   {InputPer1M: 4, OutputPer1M: 20, CachedPer1M: 0.2, ReasoningPer1M: 20, CacheCreationPer1M: 0.375},
+		"gemini-4-hydrogen-low":      {InputPer1M: 4, OutputPer1M: 20, CachedPer1M: 0.2, ReasoningPer1M: 20, CacheCreationPer1M: 0.375},
 		"gemini-4-hydrogen-xhigh":    {InputPer1M: 4, OutputPer1M: 20, CachedPer1M: 0.2, ReasoningPer1M: 20, CacheCreationPer1M: 0.375},
 		"gemini-pro-agent":           {InputPer1M: 4, OutputPer1M: 18, CachedPer1M: 0.5, ReasoningPer1M: 27, CacheCreationPer1M: 4},
 		"glm-4.6":                    {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
@@ -134,6 +137,7 @@ var (
 		// Long-context pricing is higher, but this table stores one rate per model.
 		"gpt-6-astra":               {InputPer1M: 10, OutputPer1M: 50, CachedPer1M: 1, ReasoningPer1M: 50, CacheCreationPer1M: 12.5},
 		"gpt-6.1-sol":               {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
+		"gpt-6.1-terra":             {InputPer1M: 1, OutputPer1M: 5, CachedPer1M: 0.05, ReasoningPer1M: 5, CacheCreationPer1M: 1.25},
 		"gpt-6-sol":                 {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.2, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
 		"gpt-6-luna":                {InputPer1M: 0.1, OutputPer1M: 0.5, CachedPer1M: 0.01, ReasoningPer1M: 0.5, CacheCreationPer1M: 0.125},
 		"gpt-oss-120b-medium":       {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
@@ -332,7 +336,53 @@ var (
 			"claude-sonnet-5":                       {InputPer1M: 2.0, OutputPer1M: 10.0, CachedPer1M: 0.2, CacheCreationPer1M: 2.5},
 			"claude-sonnet-5-5":                     {InputPer1M: 2.0, OutputPer1M: 10.0, CachedPer1M: 0.2, CacheCreationPer1M: 2.5},
 			"claude-sonnet-4-6":                     {InputPer1M: 3.0, OutputPer1M: 15.0, CachedPer1M: 0.3, CacheCreationPer1M: 3.75},
-			"claude-fable-5-1":                      {InputPer1M: 10.0, OutputPer1M: 50.0, CachedPer1M: 0.25, CacheCreationPer1M: 12.5},
+			"claude-fable-5-1":                      {InputPer1M: 10.0, OutputPer1M: 50.0, CachedPer1M: 1.0, CacheCreationPer1M: 12.5},
+			"claude-fable-5":                        {InputPer1M: 10.0, OutputPer1M: 50.0, CachedPer1M: 1.0, CacheCreationPer1M: 12.5},
+			"claude-opus-5":                         {InputPer1M: 5.0, OutputPer1M: 25.0, CachedPer1M: 0.5, CacheCreationPer1M: 6.25},
+			"claude-opus-4-8":                       {InputPer1M: 5.0, OutputPer1M: 25.0, CachedPer1M: 0.5, CacheCreationPer1M: 6.25},
+			"claude-opus-4-7":                       {InputPer1M: 5.0, OutputPer1M: 25.0, CachedPer1M: 0.5, CacheCreationPer1M: 6.25},
+			"claude-opus-5-5":                       {InputPer1M: 4.0, OutputPer1M: 20.0, CachedPer1M: 0.2, CacheCreationPer1M: 5.0},
+			"claude-haiku-4-5-20251001":             {InputPer1M: 1.0, OutputPer1M: 5.0, CachedPer1M: 0.1, CacheCreationPer1M: 1.25},
+			"deepseek/deepseek-v4-pro":              {InputPer1M: 0.66, OutputPer1M: 1.98, CachedPer1M: 0.022},
+			"deepseek/deepseek-v4-flash":            {InputPer1M: 0.15, OutputPer1M: 0.6, CachedPer1M: 0.003},
+			"deepseek/deepseek-v4-flash-vision-exp": {InputPer1M: 0.15, OutputPer1M: 0.6, CachedPer1M: 0.003},
+			"deepseek/deepseek-v4.1-flash":          {InputPer1M: 0.15, OutputPer1M: 0.6, CachedPer1M: 0.003},
+			"deepseek/deepseek-v4-flash-fast":       {InputPer1M: 0.28, OutputPer1M: 0.56, CachedPer1M: 0.07},
+			"deepseek/deepseek-v4.1-flash-fast":     {InputPer1M: 0.16, OutputPer1M: 0.58, CachedPer1M: 0.016},
+			"moonshotai/Kimi-K3":                    {InputPer1M: 3.0, OutputPer1M: 15.0, CachedPer1M: 0.3},
+			"moonshotai/Kimi-K2.7-Code":             {InputPer1M: 0.95, OutputPer1M: 4.0, CachedPer1M: 0.19},
+			"moonshotai/Kimi-K2.7-Code-Highspeed":   {InputPer1M: 1.9, OutputPer1M: 8.0, CachedPer1M: 0.38},
+			"moonshotai/Kimi-K2.6":                  {InputPer1M: 0.95, OutputPer1M: 4.0, CachedPer1M: 0.16},
+			"moonshotai/Kimi-K2.5":                  {InputPer1M: 0.6, OutputPer1M: 3.0, CachedPer1M: 0.1},
+			"z-ai/glm-5.3-flash":                    {InputPer1M: 0.15, OutputPer1M: 0.5, CachedPer1M: 0.03},
+			"z-ai/glm-5.3-flashx":                   {InputPer1M: 0.37, OutputPer1M: 1.25, CachedPer1M: 0.075},
+			"zai-org/GLM-5.3":                       {InputPer1M: 1.4, OutputPer1M: 4.4, CachedPer1M: 0.26},
+			"zai-org/GLM-5.2":                       {InputPer1M: 1.4, OutputPer1M: 4.4, CachedPer1M: 0.26},
+			"zai-org/GLM-5.1":                       {InputPer1M: 1.4, OutputPer1M: 4.4, CachedPer1M: 0.26},
+			"zai-org/GLM-5.2-Fast":                  {InputPer1M: 3.0, OutputPer1M: 10.25, CachedPer1M: 0.5},
+			"zai-org/GLM-5":                         {InputPer1M: 1.0, OutputPer1M: 3.2, CachedPer1M: 0.2},
+			"MiniMaxAI/MiniMax-M3":                  {InputPer1M: 0.3, OutputPer1M: 1.2, CachedPer1M: 0.06},
+			"MiniMaxAI/MiniMax-M2.7":                {InputPer1M: 0.3, OutputPer1M: 1.2, CachedPer1M: 0.06},
+			"MiniMaxAI/MiniMax-M2.5":                {InputPer1M: 0.3, OutputPer1M: 1.2, CachedPer1M: 0.03},
+			"Qwen/Qwen3.8-Flash":                    {InputPer1M: 0.16, OutputPer1M: 0.47, CachedPer1M: 0.016},
+			"Qwen/Qwen3.8-Omni-Flash":               {InputPer1M: 0.15, OutputPer1M: 0.47, CachedPer1M: 0.016},
+			"Qwen/Qwen3.8-Max":                      {InputPer1M: 2.0, OutputPer1M: 6.0, CachedPer1M: 0.25, CacheCreationPer1M: 2.5},
+			"Qwen/Qwen3.8-27B":                      {InputPer1M: 0.4, OutputPer1M: 3.0, CachedPer1M: 0.04},
+			"stepfun/Step-3.7-Flash":                {InputPer1M: 0.2, OutputPer1M: 1.15, CachedPer1M: 0.04},
+			"stepfun/Step-3.5-Flash":                {InputPer1M: 0.09, OutputPer1M: 0.3, CachedPer1M: 0.02},
+			"stepfun/Step-5-Preview":                {InputPer1M: 1.0, OutputPer1M: 2.7, CachedPer1M: 0.05},
+			"nvidia/nemotron-3-ultra-550b-a55b":     {InputPer1M: 0.6, OutputPer1M: 2.4, CachedPer1M: 0.12},
+			"typesafe/jev":                          {InputPer1M: 0.042, OutputPer1M: 0.0},
+		},
+		// The documented Provider API bills at the underlying model rates with
+		// no markup, so it shares the `commandcode` tariff row for row. Kept as
+		// its own key because the two surfaces are separate connections and an
+		// operator must be able to see which one spent the credit.
+		"commandcode-goat": {
+			"claude-sonnet-5":                       {InputPer1M: 2.0, OutputPer1M: 10.0, CachedPer1M: 0.2, CacheCreationPer1M: 2.5},
+			"claude-sonnet-5-5":                     {InputPer1M: 2.0, OutputPer1M: 10.0, CachedPer1M: 0.2, CacheCreationPer1M: 2.5},
+			"claude-sonnet-4-6":                     {InputPer1M: 3.0, OutputPer1M: 15.0, CachedPer1M: 0.3, CacheCreationPer1M: 3.75},
+			"claude-fable-5-1":                      {InputPer1M: 10.0, OutputPer1M: 50.0, CachedPer1M: 1.0, CacheCreationPer1M: 12.5},
 			"claude-fable-5":                        {InputPer1M: 10.0, OutputPer1M: 50.0, CachedPer1M: 1.0, CacheCreationPer1M: 12.5},
 			"claude-opus-5":                         {InputPer1M: 5.0, OutputPer1M: 25.0, CachedPer1M: 0.5, CacheCreationPer1M: 6.25},
 			"claude-opus-4-8":                       {InputPer1M: 5.0, OutputPer1M: 25.0, CachedPer1M: 0.5, CacheCreationPer1M: 6.25},

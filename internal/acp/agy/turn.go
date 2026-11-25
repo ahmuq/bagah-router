@@ -246,11 +246,87 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 	// a lone diagnostic into a classified error instead.
 	var lead strings.Builder
 	leadAlive := false // real output seen; leading text is no longer suspect
-	flushLead := func() {
-		if lead.Len() > 0 {
-			onEvent(TurnEvent{Kind: UpdateText, Text: lead.String()})
-			lead.Reset()
+	// emit checks the caller's context right after every delivered event:
+	// onEvent may cancel (client disconnect), and the prompt result can be
+	// delivered in the same select iteration. Returning success after that
+	// would bill a cancelled turn as a completed one (CI run 45047563683).
+	emit := func(ev TurnEvent) error {
+		onEvent(ev)
+		if err := ctx.Err(); err != nil {
+			_ = client.Notification("session/cancel", map[string]any{"sessionId": sid})
+			return err
 		}
+		return nil
+	}
+	flushLead := func() error {
+		if lead.Len() == 0 {
+			return nil
+		}
+		text := lead.String()
+		lead.Reset()
+		return emit(TurnEvent{Kind: UpdateText, Text: text})
+	}
+	handleNote := func(note notification) (bool, error) {
+		if note.Method != "session/update" && note.Method != "$/update" {
+			return false, nil
+		}
+		kind, text, update, err := ParseUpdate(note.Params)
+		if err != nil {
+			return false, nil
+		}
+		switch kind {
+		case UpdateText:
+			if text == "" {
+				return false, nil
+			}
+			if leadAlive {
+				if err := emit(TurnEvent{Kind: UpdateText, Text: text}); err != nil {
+					return true, err
+				}
+				return false, nil
+			}
+			lead.WriteString(text)
+			// Hold a possible status line: "checking model/config in
+			// background" must not be flushed as a fake answer.
+			if !isAgentDiagnosticPrefix(lead.String()) && !isDeferredStatus(lead.String()) {
+				leadAlive = true
+				flushLead()
+			}
+		case UpdateThinking:
+			leadAlive = true
+			if err := flushLead(); err != nil {
+				return true, err
+			}
+			if err := emit(TurnEvent{Kind: UpdateThinking, Text: text}); err != nil {
+				return true, err
+			}
+		case UpdateToolCall:
+			// agy calls client tools through loopback MCP, not through
+			// session/update. A tool_call notification here is advisory;
+			// the bridge emits the actual OpenAI tool_call.
+			return false, nil
+		case UpdateError:
+			return true, classifyError(fmt.Errorf("agy-acp: %s", text))
+		case UpdateDone:
+			d := strings.TrimSpace(lead.String())
+			if !leadAlive {
+				if isAgentDiagnostic(d) {
+					return true, classifyError(fmt.Errorf("agy-acp: %s", d))
+				}
+				if isDeferredStatus(d) {
+					return true, errStatusOnly
+				}
+				if err := flushLead(); err != nil {
+					return true, err
+				}
+			}
+			if err := emit(TurnEvent{Kind: UpdateDone, Done: true}); err != nil {
+				return true, err
+			}
+			return true, nil
+		}
+		_ = update
+		return false, nil
 	}
 	for {
 		// select picks a ready channel at random; check cancellation first so
@@ -269,10 +345,32 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 			case <-client.done:
 			case <-time.After(2 * time.Second):
 			}
+		drainCancelNotes:
+			for {
+				select {
+				case <-client.Notifications():
+				default:
+					break drainCancelNotes
+				}
+			}
 			return ctx.Err()
 		case err := <-promptErrCh:
 			return classifyError(err)
 		case res := <-promptResultCh:
+			// client.dispatch() enqueues every preceding session/update into
+			// Notifications() before delivering the session/prompt response, so drain
+			// all already-queued notifications before finalizing the turn.
+		drainNotes:
+			for {
+				select {
+				case note := <-client.Notifications():
+					if done, err := handleNote(note); done {
+						return err
+					}
+				default:
+					break drainNotes
+				}
+			}
 			text, stop := FinalResult(res)
 			if text != "" {
 				whole := strings.TrimSpace(lead.String() + text)
@@ -282,8 +380,12 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 					}
 					return classifyError(fmt.Errorf("agy-acp: %s", whole))
 				}
-				flushLead()
-				onEvent(TurnEvent{Kind: UpdateText, Text: text})
+				if err := flushLead(); err != nil {
+					return err
+				}
+				if err := emit(TurnEvent{Kind: UpdateText, Text: text}); err != nil {
+					return err
+				}
 			}
 			d := strings.TrimSpace(lead.String())
 			if !leadAlive {
@@ -293,65 +395,27 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 				if isDeferredStatus(d) {
 					return errStatusOnly
 				}
-				flushLead()
+				if err := flushLead(); err != nil {
+					return err
+				}
 			}
-			onEvent(TurnEvent{Kind: UpdateDone, Done: true})
+			if err := emit(TurnEvent{Kind: UpdateDone, Done: true}); err != nil {
+				return err
+			}
 			return stopReasonError(stop)
 		case note := <-client.Notifications():
-			if note.Method != "session/update" && note.Method != "$/update" {
-				continue
+			if done, err := handleNote(note); done {
+				return err
 			}
-			kind, text, update, err := ParseUpdate(note.Params)
-			if err != nil {
-				continue
-			}
-			switch kind {
-			case UpdateText:
-				if text == "" {
-					continue
-				}
-				if leadAlive {
-					onEvent(TurnEvent{Kind: UpdateText, Text: text})
-					continue
-				}
-				lead.WriteString(text)
-				// Hold a possible status line: "checking model/config in
-				// background" must not be flushed as a fake answer.
-				if !isAgentDiagnosticPrefix(lead.String()) && !isDeferredStatus(lead.String()) {
-					leadAlive = true
-					flushLead()
-				}
-			case UpdateThinking:
-				leadAlive = true
-				flushLead()
-				onEvent(TurnEvent{Kind: UpdateThinking, Text: text})
-			case UpdateToolCall:
-				// agy calls client tools through loopback MCP, not through
-				// session/update. A tool_call notification here is advisory;
-				// the bridge emits the actual OpenAI tool_call.
-				continue
-			case UpdateError:
-				return classifyError(fmt.Errorf("agy-acp: %s", text))
-			case UpdateDone:
-				d := strings.TrimSpace(lead.String())
-				if !leadAlive {
-					if isAgentDiagnostic(d) {
-						return classifyError(fmt.Errorf("agy-acp: %s", d))
-					}
-					if isDeferredStatus(d) {
-						return errStatusOnly
-					}
-					flushLead()
-				}
-				onEvent(TurnEvent{Kind: UpdateDone, Done: true})
-				return nil
-			}
-			_ = update
 		case call := <-bridgeCalls(bridge):
-			flushLead()
-			onEvent(TurnEvent{Kind: UpdateToolCall, ToolCall: &ToolCall{
+			if err := flushLead(); err != nil {
+				return err
+			}
+			if err := emit(TurnEvent{Kind: UpdateToolCall, ToolCall: &ToolCall{
 				ID: call.ID, Name: call.Name, Input: call.Args,
-			}})
+			}}); err != nil {
+				return err
+			}
 			return nil // turn ends; the client will send the result next turn
 		case <-client.done:
 			return classifyError(client.processError())

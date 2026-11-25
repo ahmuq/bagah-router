@@ -103,6 +103,14 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Post("/providers/validate", h.HandleValidateProvider)
 		r.Get("/providers/catalog", h.HandleGetProviderCatalog)
 
+		// Per-model circuit breaker (one provider/model pair, distinct from the
+		// provider breaker above). Static before the parameterised reset so a
+		// request to reset everything is not read as a reset of the model named
+		// "reset".
+		r.Get("/model-breakers", h.HandleGetModelBreakers)
+		r.Post("/model-breakers/reset", h.HandleResetAllModelBreakers)
+		r.Post("/model-breakers/{provider}/{model}/reset", h.HandleResetModelBreaker)
+
 		// Provider Nodes (Custom Endpoints)
 		r.Get("/provider-nodes", h.HandleGetProviderNodes)
 		r.Post("/provider-nodes", h.HandleCreateProviderNode)
