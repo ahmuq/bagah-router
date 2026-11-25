@@ -60,6 +60,11 @@ func NewViperWithFile(configFile string) *viper.Viper {
 				log.Warn("config", "read config file failed", "file", configFile, "error", err)
 			}
 		}
+		if os.Getenv("MAX_JSON_BODY_SIZE_MB") == "" {
+			if val := strings.TrimSpace(v.GetString("MAX_JSON_BODY_SIZE_MB")); val != "" {
+				_ = os.Setenv("MAX_JSON_BODY_SIZE_MB", val)
+			}
+		}
 	}
 
 	return v

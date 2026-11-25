@@ -1021,6 +1021,12 @@ func ensureMessagesFor(body []byte, provider, model string) []byte {
 	if provider == "minimax" || provider == "minimax-cn" {
 		delete(reqMap, "output_config")
 	}
+	// 6. Carry an OpenAI response_format onto the Claude request. It is an
+	// OpenAI-only field the strict Claude API rejects, and dropping it silently
+	// turns a structured-output ask into free text. Runs last, after every
+	// tool/tool_choice/thinking normalization above, so its decision (forced
+	// tool vs system-prompt instruction) is made on the final request state.
+	translator.CarryClaudeStructuredOutput(reqMap)
 
 	updated, err := json.Marshal(reqMap)
 	if err != nil {
@@ -1311,17 +1317,26 @@ func convertOpenAIMessagesToClaude(messages []any) (systemText string, claudeMes
 		}
 		role, _ := msgMap["role"].(string)
 
-		if role == "system" {
+		// Anthropic allows only user/assistant/system; OpenAI's newer
+		// "developer" role is the same thing as system.
+		if role == "system" || role == "developer" {
+			// Upstream #5739: client billing headers vary per Claude Code turn and
+			// must not enter the cached system prompt. Anthropic only ignores the
+			// header when it is the separate system[0] block supplied by cloaking.
 			switch c := msgMap["content"].(type) {
 			case string:
-				if strings.TrimSpace(c) != "" {
-					systemParts = append(systemParts, c)
+				text := translator.StripAnthropicBillingHeader(c)
+				if strings.TrimSpace(text) != "" {
+					systemParts = append(systemParts, text)
 				}
 			case []any:
 				for _, block := range c {
 					if bMap, ok := block.(map[string]any); ok {
-						if text, ok := bMap["text"].(string); ok && strings.TrimSpace(text) != "" {
-							systemParts = append(systemParts, text)
+						if text, ok := bMap["text"].(string); ok {
+							text = translator.StripAnthropicBillingHeader(text)
+							if strings.TrimSpace(text) != "" {
+								systemParts = append(systemParts, text)
+							}
 						}
 					}
 				}
