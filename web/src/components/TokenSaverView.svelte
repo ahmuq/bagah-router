@@ -135,6 +135,7 @@
   let ponytailLevel = $state('full')
   let adhdEnabled = $state(false)
   let adhdLevel = $state('full')
+  let reaAllowEnabled = $state(false)
   let semanticCacheEnabled = $state(false)
   let semanticCacheTTL = $state('1440')
   let semanticCacheMaxEntries = $state('1000')
@@ -261,6 +262,7 @@
       if (typeof settings.ponytailLevel === 'string' && settings.ponytailLevel) ponytailLevel = settings.ponytailLevel
       if (typeof settings.adhdEnabled === 'boolean') adhdEnabled = settings.adhdEnabled
       if (typeof settings.adhdLevel === 'string' && settings.adhdLevel) adhdLevel = settings.adhdLevel
+      if (typeof settings.reaAllowEnabled === 'boolean') reaAllowEnabled = settings.reaAllowEnabled
       if (typeof settings.semanticCacheEnabled === 'boolean') semanticCacheEnabled = settings.semanticCacheEnabled
       if (typeof settings.semanticCacheTTL === 'number' && settings.semanticCacheTTL > 0) semanticCacheTTL = String(settings.semanticCacheTTL)
       if (typeof settings.semanticCacheMaxEntries === 'number' && settings.semanticCacheMaxEntries > 0) semanticCacheMaxEntries = String(settings.semanticCacheMaxEntries)
@@ -733,6 +735,11 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
   function handleSelectADHDLevel(levelId: string) {
     adhdLevel = levelId
     patchSetting({ adhdLevel: levelId })
+  }
+
+  function handleToggleReaAllow(value: boolean) {
+    reaAllowEnabled = value
+    patchSetting({ reaAllowEnabled: value })
   }
 
   function copyInstallCommand() {
@@ -1842,6 +1849,30 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
         </p>
       </div>
     {/if}
+
+    <!-- REA allow toggle -->
+    <div class="flex items-center justify-between pt-4 mt-4 border-t border-border gap-4 flex-wrap">
+      <div class="min-w-0 flex-1">
+        <p class="font-medium">
+          REA allow{' '}
+          <a
+            href="https://github.com/morluto/rea"
+            target="_blank"
+            rel="noreferrer"
+            class="text-xs font-normal text-primary underline hover:opacity-80"
+          >
+            morluto/rea
+          </a>
+        </p>
+        <p class="text-sm text-text-muted">
+          Replaces the built-in security-policy paragraphs with REA reverse-engineering guidance and injects it into requests that carry none
+        </p>
+      </div>
+      <Toggle
+        checked={reaAllowEnabled}
+        onChange={() => handleToggleReaAllow(!reaAllowEnabled)}
+      />
+    </div>
 
     <!-- 6. Prompt & Response Cache -->
     <div class="flex items-center justify-between pt-4 mt-4 border-t border-border gap-4 flex-wrap">

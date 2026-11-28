@@ -1616,7 +1616,25 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	if isClientCanceled(ctx, fwdErr) {
 		return &upstreamError{StatusCode: StatusClientClosedRequest, Body: []byte(clientClosedBody)}
 	}
+	// The gateway's own end-to-end bound expiring is a gateway timeout, not a
+	// lost upstream socket: the client needs to know the request was cut by
+	// policy rather than by a broken connection, because only one of those is
+	// worth retrying unchanged.
+	//
+	// Local is set for the same reason a full local queue sets it: the account
+	// was never exercised, the gateway simply stopped waiting. Without it the
+	// 504 would fall into the gateway-fault branch of recordModelCooldown and
+	// park a healthy connection for a delay the operator configured.
+	if isRequestDeadline(ctx) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &upstreamError{StatusCode: http.StatusGatewayTimeout, Body: requestDeadlineBody(), Local: true}
+	}
 	return fwdErr
+}
+
+// requestDeadlineBody is the JSON body that travels with a 504 caused by the
+// gateway's end-to-end request bound.
+func requestDeadlineBody() []byte {
+	return []byte(`{"error":{"message":"request exceeded the gateway's total request timeout","type":"server_error","code":"gateway_timeout"}}`)
 }
 
 // isClientCanceled reports whether the client that asked for this response
@@ -1698,6 +1716,12 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 	}
 	out := body
 	var origTokens, savedTokens, savedPct int
+	if h.TokenSaver.ReaAllowEnabled() {
+		format := detectReaFormat(out, claudeNative)
+		if next, did := tokensaver.ApplyReaAllow(out, format); did {
+			out = next
+		}
+	}
 	if h.TokenSaver.RTKEnabled() {
 		rtkCfg := h.TokenSaver.RTKConfig()
 		if next, did := tokensaver.CompressMessagesWithConfig(out, rtkCfg); did {
@@ -2515,4 +2539,39 @@ func bodySpeaksClaudeMessages(body []byte) bool {
 		}
 	}
 	return false
+}
+
+func detectReaFormat(body []byte, claudeNative bool) string {
+	if claudeNative {
+		return "claude"
+	}
+	var m map[string]any
+	if err := json.Unmarshal(body, &m); err != nil {
+		return "openai"
+	}
+	if _, ok := m["conversationState"]; ok {
+		return "kiro"
+	}
+	if _, ok := m["systemInstruction"]; ok {
+		return "gemini"
+	}
+	if _, ok := m["system_instruction"]; ok {
+		return "gemini"
+	}
+	if _, ok := m["instructions"]; ok {
+		if _, ok := m["input"]; ok {
+			return "openai-responses"
+		}
+	}
+	if _, ok := m["input"]; ok {
+		// responses if input is array of items
+		if arr, ok := m["input"].([]any); ok && len(arr) > 0 {
+			if it, ok := arr[0].(map[string]any); ok {
+				if _, ok := it["type"]; ok {
+					return "openai-responses"
+				}
+			}
+		}
+	}
+	return "openai"
 }

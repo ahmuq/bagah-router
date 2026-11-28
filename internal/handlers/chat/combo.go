@@ -960,6 +960,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 	// operation must never be repeated against another connection or model.
 	var noReplay bool
 	var retry passRetry
+	settings := h.settingsForRequest(ctx)
 	// Connections that failed with a retryable status this request; remaining
 	// combo models must not re-select them (same account = same 429 quota).
 	var excludeIDs []string
@@ -1063,8 +1064,22 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			// left it selectable, so without this the next connection attempt
 			// picked the same account and resent the same request.
 			var tried []string
+			// memberCap bounds the failed accounts this entry may spend before
+			// the combo moves on; 0 keeps the exhaustive ten-connection walk.
+			memberCap := db.ComboMemberAttemptCapFor(settings, modelInfo.Provider)
 			// Try up to 10 connections for this model entry
 			for connAttempt := 0; connAttempt < 10; connAttempt++ {
+				// The cap counts failed accounts, not iterations: a connection
+				// skipped as locked or unavailable costs no attempt, so only
+				// `tried` is compared against it. Breaking here leaves the
+				// entry to the next combo member, which is the whole point of
+				// the setting.
+				if memberCap > 0 && len(tried) >= memberCap {
+					log.Warn("combo", "member attempt cap reached, next member",
+						"provider", modelInfo.Provider, "model", modelInfo.Model,
+						"failed", len(tried), "cap", memberCap)
+					break
+				}
 				var connID string
 				var picked *ProviderConnection
 				var connData *ConnectionData
@@ -1179,6 +1194,15 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 						break
 					}
 					if ctx.Err() != nil {
+						// The gateway's own bound expiring is a 504, not a 499:
+						// the client is still there and needs to know the cut
+						// was policy, not a hangup.
+						if isRequestDeadline(ctx) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+							// Local: the account was never exercised, so the 504
+							// must not cool it (see the same branch in fallback.go).
+							lastErr = &upstreamError{StatusCode: http.StatusGatewayTimeout, Body: requestDeadlineBody(), Local: true}
+							break
+						}
 						lastErr = &upstreamError{StatusCode: StatusClientClosedRequest, Body: []byte(clientClosedBody)}
 						break
 					}
@@ -1394,6 +1418,9 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 	// operation must never be repeated against another connection or model.
 	var noReplay bool
 	var retry passRetry
+	// Read once per request, like the chat loop: the member attempt cap is
+	// resolved per provider inside the entry loop.
+	settings := h.settingsForRequest(ctx)
 
 	// Auto-capability-switch: convert body to JSON for detection
 	bodyJSON, _ := json.Marshal(translatedReq)
@@ -1482,8 +1509,19 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			// See the chat loop: never resend this entry to a connection it
 			// already tried.
 			var tried []string
+			// See the chat loop: the same cap, resolved from the same settings
+			// row, so a business request and a chat request agree on how long a
+			// member may grind its pool.
+			memberCap := db.ComboMemberAttemptCapFor(settings, modelInfo.Provider)
 			// Try up to 10 connections for this model entry
 			for connAttempt := 0; connAttempt < 10; connAttempt++ {
+				// See the chat loop: only failed accounts count toward the cap.
+				if memberCap > 0 && len(tried) >= memberCap {
+					log.Warn("combo", "member attempt cap reached, next member",
+						"provider", modelInfo.Provider, "model", modelInfo.Model,
+						"failed", len(tried), "cap", memberCap)
+					break
+				}
 				var connID string
 				var picked *ProviderConnection
 				var connData *ConnectionData
@@ -1590,6 +1628,15 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 						break
 					}
 					if ctx.Err() != nil {
+						// The gateway's own bound expiring is a 504, not a 499:
+						// the client is still there and needs to know the cut
+						// was policy, not a hangup.
+						if isRequestDeadline(ctx) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+							// Local: the account was never exercised, so the 504
+							// must not cool it (see the same branch in fallback.go).
+							lastErr = &upstreamError{StatusCode: http.StatusGatewayTimeout, Body: requestDeadlineBody(), Local: true}
+							break
+						}
 						lastErr = &upstreamError{StatusCode: StatusClientClosedRequest, Body: []byte(clientClosedBody)}
 						break
 					}

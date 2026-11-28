@@ -24,13 +24,15 @@ import (
 	"9router/proxy/internal/usagetracker"
 )
 
-// shouldLogRequestDetail checks if request detail logging is enabled by settings.
-func shouldLogRequestDetail(repo *db.Repo, isError bool) bool {
-	if repo == nil {
+// shouldLogRequestDetail reports whether a request detail row may be written.
+// The settings row is the request's own holder, so the check costs no read of
+// its own on the request path.
+func (h *ChatHandler) shouldLogRequestDetail(ctx context.Context, isError bool) bool {
+	if h == nil || h.Repo == nil {
 		return true
 	}
-	settings, err := repo.GetSettings()
-	if err != nil || settings == nil {
+	settings := h.settingsForRequest(ctx)
+	if settings == nil {
 		return true
 	}
 	if settings.ObservabilityMode == "off" {
@@ -192,7 +194,7 @@ func (h *ChatHandler) LogFailure(
 	if marshalErr != nil {
 		return
 	}
-	if shouldLogRequestDetail(h.Repo, true) {
+	if h.shouldLogRequestDetail(ctx, true) {
 		if insertErr := h.Repo.InsertRequestDetail(
 			reqID,
 			info.Provider,
@@ -584,7 +586,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		log.Error("usage", "marshal request detail failed", "error", err)
 		return
 	}
-	if shouldLogRequestDetail(h.Repo, false) {
+	if h.shouldLogRequestDetail(ctx, false) {
 		if err := h.Repo.InsertRequestDetail(reqID, info.Provider, info.Model, info.ConnectionID, "success", string(reqData)); err != nil {
 			log.Error("usage", "insert request detail failed", "error", err)
 		}

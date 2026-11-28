@@ -46,6 +46,7 @@ func ForwardOpenAI(ctx context.Context, client *http.Client, cfg *providers.Prov
 	if isStream && !hasHeaderFold(headers, "Accept-Encoding") {
 		headers["Accept-Encoding"] = "identity"
 	}
+	headers = providers.ApplyHeaderOverrides(headers, cfg.HeaderOverrides)
 	resp, err := DoRequest(ctx, client, "POST", cfg.BaseURL, headers, body)
 	if err != nil {
 		return nil, fmt.Errorf("forward to %s: %w", cfg.BaseURL, err)

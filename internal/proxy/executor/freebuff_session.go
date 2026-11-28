@@ -197,6 +197,9 @@ func releaseFreebuffSession(ctx context.Context, client *http.Client, baseURL, t
 	if err != nil {
 		return 0, fmt.Errorf("create freebuff session release request: %w", err)
 	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("User-Agent", freebuffCLIUserAgent)
 	req.Header.Set(freebuffInstanceHeader, instanceID)
@@ -407,12 +410,14 @@ func postFreebuffSession(ctx context.Context, client *http.Client, baseURL, toke
 	if err != nil {
 		return nil, fmt.Errorf("create freebuff session request: %w", err)
 	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("User-Agent", freebuffCLIUserAgent)
 	applyRelayHeaders(req, headers, freebuffSessionPath)
 	req.Header.Set("x-freebuff-model", model)
-
 	resp, err := DoFreebuffHTTP(ctx, client, req)
 	if err != nil {
 		return nil, fmt.Errorf("freebuff session request failed: %w", err)
