@@ -138,8 +138,8 @@ const (
 // usageSupportedProviders mirrors upstream USAGE_SUPPORTED_PROVIDERS
 // (registry features.usage).
 var usageSupportedProviders = []string{
-	"antigravity", "claude", "codebuddy-cn", "codebuddy-intl", "codex",
-	"commandcode", "deepseek", "gemini-cli", "gemini-web", "github", "glm", "glm-cn",
+	"agy-acp", "antigravity", "claude", "clinepass", "cloudflare-ai", "codebuddy-cn", "codebuddy-intl", "codex",
+	"commandcode", "commandcode-goat", "deeprelay", "deepseek", "gemini-cli", "gemini-web", "github", "glm", "glm-cn",
 	"grok-cli", "groq", "kimi", "kiro", "minimax", "minimax-cn", "minimax-code",
 	"minimax-code-global", "ollama",
 	"opencode-go", "opencode-zen", "qoder", "qoder-cn", "trae",
@@ -924,6 +924,7 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 		"isActive": isActive,
 		"priority": priority,
 	})
+	liveModelsCatalog.invalidate(id)
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
 }
@@ -1017,6 +1018,7 @@ func (h *DashboardHandler) HandleDeleteConnection(w http.ResponseWriter, r *http
 	}
 	h.recordAudit(r, "provider_account.deleted", id, nil)
 	connlimit.Close(id) // release breaker/backoff state so nothing leaks
+	liveModelsCatalog.invalidate(id)
 	if provider != "" && remaining == 0 {
 		h.pruneDeletedProviderFromCombosBestEffort(r.Context(), provider)
 	}
@@ -1037,7 +1039,15 @@ func (h *DashboardHandler) HandleGetConnectionModels(w http.ResponseWriter, r *h
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing connection id")
 		return
 	}
-	h.writeConnectionModels(w, r, id)
+	// Reopening the panel, a double click and the free-only press right after a
+	// plain import all ask the same question within seconds. serve collapses
+	// them into one upstream call and replays the answer for a minute, so the
+	// second open of a 460-model catalogue is not another 2.6 s round trip.
+	// Cache-Control: no-store below is set by the JSON writers; the replay sets
+	// X-Models-Cache so a hit is visible in the network panel.
+	liveModelsCatalog.serve(w, r, id, func(cw http.ResponseWriter, cr *http.Request) {
+		h.writeConnectionModels(cw, cr, id)
+	})
 }
 
 // writeConnectionModels is HandleGetConnectionModels with the connection id
