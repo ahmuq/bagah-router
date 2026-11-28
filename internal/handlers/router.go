@@ -94,6 +94,8 @@ func SetupRoutes(r interface {
 
 	// Media, Audio, Video & Web Tools Domain
 	r.Post("/embeddings", mediaH.HandleEmbeddings)
+	r.Post("/multimodal-embeddings", mediaH.HandleEmbeddings)
+	r.Post("/v1/multimodal-embeddings", mediaH.HandleEmbeddings)
 	r.Post("/rerank", mediaH.HandleRerank)
 	// /v1/responses needs model resolution, combos, account fallback and usage
 	// logging, none of which the media passthrough has, so it lives with the
@@ -112,6 +114,8 @@ func SetupRoutes(r interface {
 	r.Get("/api/media-providers/tts/deepgram/voices", mediaH.HandleAudioVoices)
 	r.Get("/api/media-providers/tts/elevenlabs/voices", mediaH.HandleAudioVoices)
 	r.Post("/audio/transcriptions", mediaH.HandleAudioTranscriptions)
+	r.Post("/audio/translations", mediaH.HandleAudioTranslations)
+	r.Post("/v1/audio/translations", mediaH.HandleAudioTranslations)
 	r.Post("/audio/sound-generation", mediaH.HandleAudioSoundGeneration)
 	r.Post("/v1/audio/sound-generation", mediaH.HandleAudioSoundGeneration)
 	r.Post("/videos/generations", mediaH.HandleVideoGenerations)
@@ -341,6 +345,8 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/keys", dashH.HandleGetApiKeys)
 	r.Get("/api/keys/banned", dashH.HandleListBannedKeys)
 	r.Post("/api/keys", dashH.HandleCreateApiKey)
+	// Static segment before /api/keys/{id}, which would read "import" as an id.
+	r.Post("/api/keys/import", dashH.HandleImportApiKey)
 	r.Delete("/api/keys/{id}", dashH.HandleDeleteApiKey)
 	r.Put("/api/keys/{id}/toggle", dashH.HandleToggleApiKey)
 	r.Post("/api/keys/{id}/rotate", dashH.HandleRotateApiKey)

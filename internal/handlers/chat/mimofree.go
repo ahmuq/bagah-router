@@ -31,6 +31,17 @@ const mimoChatURL = "https://api.xiaomimimimo.com/api/free-ai/openai/chat"
 // mimoProviderID is the provider key the thinking-level table is filed under.
 const mimoProviderID = "mimo-free"
 
+const maxMimoBootstrapBytes = 1 << 20
+
+var mimoDefaultHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
+func mimoHTTPClient(client *http.Client) *http.Client {
+	if client != nil {
+		return client
+	}
+	return mimoDefaultHTTPClient
+}
+
 const sessionIDLength = 24
 const sessionAffixPrefix = "ses_"
 const sessionChars = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -70,7 +81,8 @@ func generateMimoFingerprint() string {
 // It bootstraps a JWT if needed, injects the anti-abuse system message marker,
 // and forwards the request to the MiMo free endpoint.
 func (h *ChatHandler) MimoFreeChat(ctx context.Context, w http.ResponseWriter, body []byte, isStream bool, metrics *streamMetrics) error {
-	jwt, err := getMimoJWT()
+	client := mimoHTTPClient(h.Client)
+	jwt, err := getMimoJWT(ctx, client)
 	if err != nil {
 		return fmt.Errorf("mimo bootstrap: %w", err)
 	}
@@ -96,34 +108,41 @@ func (h *ChatHandler) MimoFreeChat(ctx context.Context, w http.ResponseWriter, b
 		req.Header.Set("Accept", "text/event-stream")
 	}
 
-	resp, err := h.Client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("mimo upstream: %w", err)
 	}
 
 	// On auth failure, re-bootstrap and retry once
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		mimoJWTMu.Lock()
 		mimoJWT = ""
 		mimoJWTExp = time.Time{}
 		mimoJWTMu.Unlock()
 
-		jwt, err = getMimoJWT()
+		jwt, err = getMimoJWT(ctx, client)
 		if err != nil {
 			return fmt.Errorf("mimo re-bootstrap: %w", err)
 		}
+		if req.GetBody != nil {
+			rewindBody, rErr := req.GetBody()
+			if rErr != nil {
+				return fmt.Errorf("mimo rewind request: %w", rErr)
+			}
+			req.Body = rewindBody
+		}
 		req.Header.Set(constants.HeaderAuthorization, constants.AuthPrefixBearer+jwt)
-		resp, err = h.Client.Do(req)
+		resp, err = client.Do(req)
 		if err != nil {
 			return fmt.Errorf("mimo retry: %w", err)
 		}
 	}
 
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		errBody, _ := io.ReadAll(resp.Body)
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
 		return &upstreamError{StatusCode: resp.StatusCode, Body: errBody}
 	}
 
@@ -147,7 +166,7 @@ func (h *ChatHandler) MimoFreeChat(ctx context.Context, w http.ResponseWriter, b
 }
 
 // getMimoJWT returns a valid JWT, bootstrapping one if necessary.
-func getMimoJWT() (string, error) {
+func getMimoJWT(ctx context.Context, client *http.Client) (string, error) {
 	mimoJWTMu.Lock()
 	defer mimoJWTMu.Unlock()
 
@@ -161,11 +180,16 @@ func getMimoJWT() (string, error) {
 		return "", fmt.Errorf("bootstrap marshal: %w", err)
 	}
 
-	resp, err := http.Post(mimoBootstrapURL, "application/json", bytes.NewReader(bootstrapBody))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, mimoBootstrapURL, bytes.NewReader(bootstrapBody))
 	if err != nil {
 		return "", fmt.Errorf("bootstrap request: %w", err)
 	}
-	defer resp.Body.Close()
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := mimoHTTPClient(client).Do(req)
+	if err != nil {
+		return "", fmt.Errorf("bootstrap request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("bootstrap status: %d", resp.StatusCode)
@@ -174,7 +198,7 @@ func getMimoJWT() (string, error) {
 	var result struct {
 		JWT string `json:"jwt"`
 	}
-	if err := json.UnmarshalRead(resp.Body, &result); err != nil {
+	if err := json.UnmarshalRead(io.LimitReader(resp.Body, maxMimoBootstrapBytes), &result); err != nil {
 		return "", fmt.Errorf("bootstrap decode: %w", err)
 	}
 	if result.JWT == "" {
