@@ -344,7 +344,6 @@ func TestNormalizeToolSchemasForProvider_StripsAgentIsolation(t *testing.T) {
 	}
 }
 
-
 func TestEffortToBudget_AndExtractThoughtSig(t *testing.T) {
 	if got, ok := thinking.EffortToBudget("high"); !ok || got != 24576 {
 		t.Errorf("EffortToBudget(high) = %d, %v, want 32000", got, ok)

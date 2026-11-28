@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"9router/proxy/internal/log"
 	"9router/proxy/internal/proxy"
 )
 
@@ -299,6 +300,13 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 	queueWaitStart := time.Now()
 	statusPollsEnabled := true
 	readyReplayUsed := false
+	queuedSeen := false
+	defer func() {
+		if queuedSeen {
+			qoderQueueFinish(context.Background(), req.Client, targetURL, creds,
+				qoderPayloadString(built.Payload, "request_set_id"), built.QoderKey, queueWaitStart)
+		}
+	}()
 	for {
 		resp, err := sendAttempt()
 		if err != nil {
@@ -309,13 +317,25 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 		var queueInfo *qoderQueueInfo
 		if peekErr == nil && peek.parsed && peek.envelope.StatusCodeValue != 200 {
 			queueInfo = qoderQueueInfoFromEnvelope(peek.envelope.Body)
+			if queueInfo == nil {
+				// A first-frame refusal that is not a queue signal is the
+				// upstream error itself — a billing block or a hard failure,
+				// carrying no completion bytes. Raise it as that HTTP status
+				// instead of relaying the marker inside a 200 stream.
+				_ = resp.Body.Close()
+				return qoderFirstFrameError(peek.envelope)
+			}
 		}
 
+		queuedSeen = queuedSeen || queueInfo != nil
+		if queueInfo != nil {
+			log.Warn("qoder", "queue wait", "status", qoderQueueSays(queueInfo))
+		}
 		if queueInfo == nil {
-			// Not a queue signal: a first-frame error is a genuine failure the
-			// coalescer surfaces, and a clean stream just continues. The peek
-			// consumed the head, so hand the already-read bytes back instead
-			// of re-sending — one upstream call per attempt.
+			// Not a queue signal: a mid-stream error is marked by the
+			// coalescer and a clean stream just continues. The peek consumed
+			// the head, so hand the already-read bytes back instead of
+			// re-sending — one upstream call per attempt.
 			defer func() { _ = resp.Body.Close() }()
 			rewoundR, rewoundW := io.Pipe()
 			go func() {
@@ -333,19 +353,14 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 		}
 
 		// Queued: the model is briefly out of capacity, so hold the request
-		// open and replay rather than failing it as a billing block.
-		_, _ = io.Copy(io.Discard, peek.reader)
+		// open and replay rather than failing it as a billing block. Closing
+		// without draining avoids blocking on an SSE stream held open across
+		// the queue window.
 		_ = resp.Body.Close()
 
 		waited := time.Since(queueWaitStart)
 		if waited >= time.Duration(maxQueueWait)*time.Millisecond {
-			return &proxy.UpstreamError{
-				StatusCode: http.StatusServiceUnavailable,
-				Body: qoderErrorBody(fmt.Sprintf(
-					"qoder model %q is still queued after %ds (queueType=%s); retry shortly",
-					built.QoderKey, int(waited.Seconds()), orDefault(queueInfo.QueueType, "?"),
-				), http.StatusServiceUnavailable),
-			}
+			return qoderQueuedTimeout(built.QoderKey, queueInfo, waited)
 		}
 
 		delayMs := computeQoderQueueDelayMs(queueInfo, false)
@@ -357,10 +372,13 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 				RequestID:    qoderPayloadString(built.Payload, "request_id"),
 				SessionID:    qoderPayloadString(built.Payload, "session_id"),
 			})
+			if ok {
+				log.Warn("qoder", "queue status", "status", qoderQueueSays(polled))
+			}
 			if !ok {
 				// No usable status endpoint — keep the timed-replay behaviour.
 				statusPollsEnabled = false
-			} else if polled.IsQueued != nil && !*polled.IsQueued {
+			} else if qoderQueueReady(polled) {
 				// The status endpoint has been observed saying ready while the
 				// inference call is still refused. Replay once on its word; if
 				// that is refused too, stop trusting it.
@@ -379,8 +397,11 @@ func ForwardQoder(w http.ResponseWriter, req *Request) error {
 		}
 
 		if delayMs > 0 {
+			if !qoderQueueFitsBudget(ctx, delayMs, time.Since(queueWaitStart), maxQueueWait) {
+				return qoderQueuedTimeout(built.QoderKey, queueInfo, time.Since(queueWaitStart))
+			}
 			if sleepErr := qoderSleep(ctx, delayMs); sleepErr != nil {
-				return fmt.Errorf("ForwardQoder: %w", sleepErr)
+				return qoderQueuedTimeout(built.QoderKey, queueInfo, time.Since(queueWaitStart))
 			}
 		}
 	}
@@ -602,21 +623,53 @@ func qoderRewoundStreamError(body []byte) error {
 		if err := json.Unmarshal(frame, &chunk); err != nil {
 			continue
 		}
+		if billing, ok := chunk["error"].(map[string]any); ok {
+			message, _ := billing["message"].(string)
+			status := int(qoderNumber(billing["status"]))
+			if status == 0 {
+				status = http.StatusForbidden
+			}
+			if message == "" {
+				message = "qoder billing block"
+			}
+			return &proxy.UpstreamError{StatusCode: status, Body: qoderErrorBody(message, status)}
+		}
 		marker, ok := chunk["qoder_error"].(map[string]any)
 		if !ok {
 			continue
 		}
-		status, _ := marker["status"].(float64)
+		status := int(qoderNumber(marker["status"]))
 		message, _ := marker["message"].(string)
 		if message == "" {
 			message = "qoder upstream error"
 		}
 		return &proxy.UpstreamError{
-			StatusCode: int(status),
-			Body:       qoderErrorBody(message, int(status)),
+			StatusCode: status,
+			Body:       qoderErrorBody(message, status),
 		}
 	}
 	return nil
+}
+
+// qoderFirstFrameError raises a refusal Qoder put on the very first SSE frame
+// as the HTTP error it already is: 403 for a billing block, the envelope's own
+// status when it is a 4xx/5xx, and 502 for anything else.
+func qoderFirstFrameError(envelope qoderEnvelope) error {
+	inner := qoderEnvelopeBody(envelope.Body)
+	if qoderIsBillingBlock(inner) {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusForbidden,
+			Body:       qoderErrorBody(inner, http.StatusForbidden),
+		}
+	}
+	status := envelope.StatusCodeValue
+	if status < 400 || status > 599 {
+		status = http.StatusBadGateway
+	}
+	return &proxy.UpstreamError{
+		StatusCode: status,
+		Body:       qoderErrorBody(orDefault(inner, fmt.Sprintf("upstream status %d", status)), status),
+	}
 }
 
 // qoderErrorBody wraps an upstream message in the OpenAI error envelope the
@@ -630,4 +683,54 @@ func qoderErrorBody(message string, status int) []byte {
 		},
 	})
 	return body
+}
+
+// qoderQueuedTimeout reports a model that is still capacity-throttled. 503 is
+// the retryable status: 10605/RESOURCE_LIMIT is a transient queue signal, not
+// a quota block, so callers may replay it. The "still queued" wording is
+// load-bearing — isModelQuotaText matches it, so the timeout locks the model
+// alone and never the connection. The message also names the queue so an
+// operator reading the dashboard sees "throttled upstream" rather than a
+// transport failure.
+func qoderQueuedTimeout(modelKey string, info *qoderQueueInfo, waited time.Duration) error {
+	queueType := "?"
+	if info != nil {
+		queueType = orDefault(info.QueueType, "?")
+		log.Warn("qoder", "queue timeout", "status", qoderQueueSays(info))
+	}
+	return &proxy.UpstreamError{
+		StatusCode: http.StatusServiceUnavailable,
+		Body: qoderErrorBody(fmt.Sprintf(
+			"qoder model %q is still queued after %ds (queueType=%s); retry shortly",
+			modelKey, int(waited.Seconds()), queueType,
+		), http.StatusServiceUnavailable),
+	}
+}
+
+// qoderQueueAttemptReserve is the time kept back from a caller's deadline so
+// the request that follows a queue window can still complete and, if it is
+// refused again, answer. Without it a window that "fits" exactly consumes the
+// whole budget and the caller learns nothing it did not already know.
+const qoderQueueAttemptReserve = 2 * time.Second
+
+// qoderQueueFitsBudget reports whether one more queue window leaves room to
+// act on the result, inside both the executor's budget and the caller's
+// deadline.
+//
+// Waiting when it cannot is what made a throttled model feel broken: Qoder
+// answers 10605 with retryAfterSeconds=30, the dashboard probe allows 45s, and
+// the gateway slept through window after window until the deadline expired —
+// so a click took 45s to learn what the first response already said. Refusing
+// here keeps the 503 and its queue reason but returns it in the time the
+// refusal took.
+func qoderQueueFitsBudget(ctx context.Context, delayMs int, waited time.Duration, maxWaitMs int) bool {
+	delay := time.Duration(delayMs) * time.Millisecond
+	if waited+delay+qoderQueueAttemptReserve > time.Duration(maxWaitMs)*time.Millisecond {
+		return false
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return true
+	}
+	return time.Now().Add(delay + qoderQueueAttemptReserve).Before(deadline)
 }

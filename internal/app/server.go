@@ -13,9 +13,9 @@ import (
 
 	"go.uber.org/fx"
 
+	"9router/proxy/internal/acp/agy"
 	"9router/proxy/internal/config"
 	"9router/proxy/internal/db"
-	"9router/proxy/internal/acp/agy"
 	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy/executor"
@@ -124,6 +124,10 @@ func ProvideServer(p ServerParams) *http.Server {
 			executor.StartGeminiWebRotation(shutdown.Context(), p.Repo)
 			startAutoPingScheduler(shutdown.Context(), p.Repo, p.ChatHandler)
 			startModelHealthScheduler(shutdown.Context(), p.Repo, p.ChatHandler)
+			// Keep /v1/models warm before the first client and every 4 minutes
+			// after; a cold live feed on a slow upstream used to put 3-24s on
+			// that first request.
+			startLiveCatalogPrewarm(shutdown.Context(), p.Repo, p.ChatHandler)
 			startPayloadCapture(shutdown.Context(), p.Repo, p.Config)
 			startUptimeHeartbeat(shutdown.Context(), p.Repo)
 
