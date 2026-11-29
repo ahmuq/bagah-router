@@ -200,6 +200,12 @@ func applyPromptSettings(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["reaAllowEnabled"].(bool); ok {
 		s.ReaAllowEnabled = v
 	}
+	if v, ok := raw["toolDedupEnabled"].(bool); ok {
+		s.ToolDedupEnabled = v
+	}
+	if v, ok := raw["compactEnabled"].(bool); ok {
+		s.CompactEnabled = v
+	}
 }
 
 func applyHeadroomSettings(s *SettingsData, raw map[string]any) {
@@ -230,6 +236,9 @@ func applyHeadroomSettings(s *SettingsData, raw map[string]any) {
 }
 
 func applyCacheSettings(s *SettingsData, raw map[string]any) {
+	if v, ok := raw["promptCacheEnabled"].(bool); ok {
+		s.PromptCacheEnabled = v
+	}
 	if v, ok := raw["semanticCacheEnabled"].(bool); ok {
 		s.SemanticCacheEnabled = v
 	}

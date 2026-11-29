@@ -2,11 +2,38 @@ package chat
 
 import (
 	"context"
+	"strings"
+	"sync"
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/translator"
 )
+
+// requestJailbreakKey types the context key that carries this request's
+// jailbreak-doc memo.
+type requestJailbreakKey struct{}
+
+// requestJailbreakHolder memoizes the jailbreak doc lookup for one request: a
+// combo forwards N legs and each leg used to re-run the keyword/exclude kv
+// scans for the same ids. The memo is keyed by key id plus the exact id list.
+type requestJailbreakHolder struct {
+	mu  sync.Mutex
+	doc map[string]*db.JailbreakDoc
+}
+
+// withRequestJailbreak installs the request's jailbreak memo next to the other
+// request holders. Idempotent, like them: a nested re-install keeps the first
+// holder. A context without it resolves per call, as before.
+func withRequestJailbreak(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Value(requestJailbreakKey{}).(*requestJailbreakHolder); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, requestJailbreakKey{}, &requestJailbreakHolder{doc: map[string]*db.JailbreakDoc{}})
+}
 
 // resolveJailbreak returns the injection document for a request, or nil when
 // nothing should be injected. ids are the candidate model ids in specificity
@@ -14,10 +41,28 @@ import (
 // to — and the resolver applies exact bindings, keyword rules, and the
 // exclude lists (see internal/db/jailbreak_keywords.go for the precedence).
 // An empty document means pass-through, exactly like a toggle left off.
-func (h *ChatHandler) resolveJailbreak(ids ...string) *db.JailbreakDoc {
+func (h *ChatHandler) resolveJailbreak(ctx context.Context, ids ...string) *db.JailbreakDoc {
 	if h.Repo == nil {
 		return nil
 	}
+	memoKey := strings.Join(ids, "\x00")
+	if holder, ok := ctx.Value(requestJailbreakKey{}).(*requestJailbreakHolder); ok && holder != nil {
+		holder.mu.Lock()
+		cached, hit := holder.doc[memoKey]
+		holder.mu.Unlock()
+		if hit {
+			return cached
+		}
+		doc := h.resolveJailbreakUncached(ids)
+		holder.mu.Lock()
+		holder.doc[memoKey] = doc
+		holder.mu.Unlock()
+		return doc
+	}
+	return h.resolveJailbreakUncached(ids)
+}
+
+func (h *ChatHandler) resolveJailbreakUncached(ids []string) *db.JailbreakDoc {
 	doc, err := h.Repo.ResolveJailbreakDoc(ids...)
 	if err != nil {
 		log.Warn("jailbreak", "doc lookup failed", "ids", ids, "error", err)
@@ -39,7 +84,7 @@ func (h *ChatHandler) resolveJailbreak(ids ...string) *db.JailbreakDoc {
 // actually forwarded to, so a keyword such as "deepseek" covers a combo leg
 // like providerx/deepseek-4-pro without arming that id.
 func (h *ChatHandler) applyJailbreak(ctx context.Context, body map[string]any, requestedModel string, legIDs ...string) context.Context {
-	doc := h.resolveJailbreak(append([]string{requestedModel}, legIDs...)...)
+	doc := h.resolveJailbreak(ctx, append([]string{requestedModel}, legIDs...)...)
 	if doc == nil {
 		return ctx
 	}

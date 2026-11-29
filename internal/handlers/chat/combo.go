@@ -145,7 +145,17 @@ func DetectRequiredCapabilities(body []byte) map[string]bool {
 			if !ok {
 				continue
 			}
-			if tm["type"] == "function" || tm["function"] != nil || tm["functionDeclarations"] != nil {
+			// Three spellings of one tool declaration, because three
+			// surfaces reach this loop: the OpenAI wrapper
+			// ({"type":"function","function":{...}}), Gemini's
+			// functionDeclarations, and the native Anthropic Messages
+			// shape ({"name":...,"input_schema":{...}}) Claude Code
+			// sends on /v1/messages. A detector that only knew the first
+			// left the whole requirement unarmed on that surface, so a
+			// steered request passed every candidate there.
+			if tm["type"] == "function" || tm["function"] != nil ||
+				tm["functionDeclarations"] != nil || tm["name"] != nil ||
+				tm["input_schema"] != nil {
 				required["tools"] = true
 				break
 			}
@@ -1000,6 +1010,15 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			}
 			models = reordered
 		}
+		// A request-level provider.order outranks every ranking above: the
+		// strategies reorder by their own logic (smart evaluation, cascade
+		// price, rotation), so the client's steer is reapplied last. Its
+		// first choice is tried first; everything else keeps the strategy's
+		// relative order behind it.
+		if prefs := providerPreferencesFromContext(ctx); prefs.active() {
+			prefixToNode, _ := h.nodePrefixToIDMap()
+			models = prefs.reorder(models, prefixToNode)
+		}
 	}
 
 	// If every model fails, retry the whole pass once after a bounded
@@ -1358,8 +1377,29 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			if cw.IsCommitted() {
 				return
 			}
+			targetModels := target.models
+			// The fallback combo's members are fresh entries that never
+			// passed the request's steer, so they face the same filter
+			// here — an excluded provider must not become reachable
+			// through a fallback combo after the primary one failed. A
+			// survivor-empty set skips this fallback rather than
+			// dispatching to an excluded provider.
+			if prefs := providerPreferencesFromContext(ctx); prefs.active() {
+				prefixToNode, nerr := h.nodePrefixToIDMap()
+				if nerr != nil {
+					log.Warn("combo", "fallback combo skipped, provider preferences cannot be enforced", "combo", target.name, "error", nerr)
+					continue
+				}
+				kept, ferr := prefs.filterCandidates(targetModels, prefixToNode)
+				if ferr != nil {
+					log.Info("combo", "fallback combo excluded by provider preferences", "combo", target.name, "reason", ferr)
+					continue
+				}
+				targetModels = kept
+			}
+			clearRouteHeaders(cw)
 			log.Info("combo", "trying fallback combo", "from", comboName, "combo", target.name)
-			h.handleComboFallbackWithVisited(ctx, cw, body, target.models, target.strategy, isStream, translateResponse, target.name, target.sticky, target.visited, false, adapterModels...)
+			h.handleComboFallbackWithVisited(ctx, cw, body, targetModels, target.strategy, isStream, translateResponse, target.name, target.sticky, target.visited, false, adapterModels...)
 			if cw.IsCommitted() {
 				return
 			}
@@ -1446,6 +1486,15 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 		if required := DetectRequiredCapabilities(bodyJSON); len(required) > 0 && len(models) > 0 {
 			reordered := ReorderByCapabilities(models, required)
 			models = reordered
+		}
+		// A request-level provider.order outranks every ranking above: the
+		// strategies reorder by their own logic (smart evaluation, cascade
+		// price, rotation), so the client's steer is reapplied last. Its
+		// first choice is tried first; everything else keeps the strategy's
+		// relative order behind it.
+		if prefs := providerPreferencesFromContext(ctx); prefs.active() {
+			prefixToNode, _ := h.nodePrefixToIDMap()
+			models = prefs.reorder(models, prefixToNode)
 		}
 	}
 
@@ -1592,11 +1641,12 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 					streamPeeker = internalproxy.NewStreamContentPeeker(cw)
 					targetWriter = streamPeeker
 				}
-				// A Claude-native member answers in the client's own wire
-				// format, so the reply must pass through rather than be
-				// "translated" from OpenAI — that path yields zero chunks on a
-				// Messages SSE stream and trips the zero-content fallback.
-				translateResp := !h.claudeNativeMember(modelInfo.Provider) && !translator.IsResponsesClient(ctx)
+				var providerCfg *providers.ProviderConfig
+				if cfg, err := h.getProviderConfigCtx(ctx, modelInfo.Provider, nil); err == nil {
+					providerCfg = cfg
+				}
+				upstreamClaude := modelInfo.Provider == "claude" || modelInfo.Provider == "anthropic" || strings.HasPrefix(modelInfo.Provider, "anthropic-compatible-") || servesClaudeMessages(modelInfo.Provider, providerCfg)
+				translateResp := !upstreamClaude && !translator.IsResponsesClient(ctx)
 
 				fwdErr := h.tryForwardWithConnection(forwardRequestParams{
 					Ctx: fwdCtx, W: targetWriter, Provider: modelInfo.Provider, Model: modelInfo.Model,
@@ -1781,8 +1831,29 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			if cw.IsCommitted() {
 				return
 			}
+			targetModels := target.models
+			// The fallback combo's members are fresh entries that never
+			// passed the request's steer, so they face the same filter
+			// here — an excluded provider must not become reachable
+			// through a fallback combo after the primary one failed. A
+			// survivor-empty set skips this fallback rather than
+			// dispatching to an excluded provider.
+			if prefs := providerPreferencesFromContext(ctx); prefs.active() {
+				prefixToNode, nerr := h.nodePrefixToIDMap()
+				if nerr != nil {
+					log.Warn("combo", "fallback combo skipped, provider preferences cannot be enforced", "combo", target.name, "error", nerr)
+					continue
+				}
+				kept, ferr := prefs.filterCandidates(targetModels, prefixToNode)
+				if ferr != nil {
+					log.Info("combo", "fallback combo excluded by provider preferences", "combo", target.name, "reason", ferr)
+					continue
+				}
+				targetModels = kept
+			}
+			clearRouteHeaders(cw)
 			log.Info("combo", "trying fallback combo", "from", comboName, "combo", target.name)
-			h.handleMessagesComboFallbackWithVisited(ctx, cw, translatedReq, target.models, target.strategy, isStream, target.name, target.sticky, target.visited, false, adapterModels...)
+			h.handleMessagesComboFallbackWithVisited(ctx, cw, translatedReq, targetModels, target.strategy, isStream, target.name, target.sticky, target.visited, false, adapterModels...)
 			if cw.IsCommitted() {
 				return
 			}

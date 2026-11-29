@@ -141,18 +141,14 @@ func (h *ChatHandler) LogFailure(
 			info.ReportedModel = probe.Model
 		}
 	}
-	// Loop / stuck-tool detection runs over the history the request carried, so
-	// the drawer can say "this request repeated the same call" instead of leaving
-	// the operator to count rows by hand. The raw body is parsed into the OpenAI
-	// shape because the lossy logging view drops tool_calls — and a tool loop is
-	// exactly what that shape must carry.
 	var failureReq translator.OpenAIRequest
 	_ = json.Unmarshal(requestBody, &failureReq)
 	failureFindings := detection.DetectLoops(
 		detection.ExtractToolCallsFromOpenAIMessages(failureReq.Messages),
 		message,
 	)
-	reqData, marshalErr := json.Marshal(map[string]any{
+	logDetail := h.shouldLogRequestDetail(ctx, true)
+	failureDetail := map[string]any{
 		"id":              reqID,
 		"provider":        info.Provider,
 		"model":           info.Model,
@@ -190,11 +186,15 @@ func (h *ChatHandler) LogFailure(
 		"tokens":        tokens,
 		"request":       map[string]any{"messages": extractRequestMessages(requestBody)},
 		"response":      map[string]any{"error": message, "status": statusCode, "content": responseContent},
-	})
+	}
+	if logDetail {
+		failureDetail = redactStoredSecrets(failureDetail)
+	}
+	reqData, marshalErr := json.Marshal(failureDetail)
 	if marshalErr != nil {
 		return
 	}
-	if h.shouldLogRequestDetail(ctx, true) {
+	if logDetail {
 		if insertErr := h.Repo.InsertRequestDetail(
 			reqID,
 			info.Provider,
@@ -548,7 +548,8 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	if len(successFindings) > 0 {
 		successLoopWarning = successFindings[0].Message
 	}
-	reqData, err := json.Marshal(map[string]any{
+	logDetail := h.shouldLogRequestDetail(ctx, false)
+	detailPayload := map[string]any{
 		"id":              reqID,
 		"provider":        info.Provider,
 		"anomalies":       optionalFindings(successFindings),
@@ -581,12 +582,16 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		"cost":            cost,
 		"request":         map[string]any{"messages": reqMsgs},
 		"response":        map[string]any{"content": respContent},
-	})
+	}
+	if logDetail {
+		detailPayload = redactStoredSecrets(detailPayload)
+	}
+	reqData, err := json.Marshal(detailPayload)
 	if err != nil {
 		log.Error("usage", "marshal request detail failed", "error", err)
 		return
 	}
-	if h.shouldLogRequestDetail(ctx, false) {
+	if logDetail {
 		if err := h.Repo.InsertRequestDetail(reqID, info.Provider, info.Model, info.ConnectionID, "success", string(reqData)); err != nil {
 			log.Error("usage", "insert request detail failed", "error", err)
 		}
@@ -923,6 +928,9 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig, savedTokens int) string
 	hasCaveman := false
 	hasPonytail := false
 	hasADHD := false
+	hasHeadroom := false
+	hasDedup := false
+	hasCompact := false
 
 	if ts != nil {
 		if ts.RTKEnabled() {
@@ -931,6 +939,9 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig, savedTokens int) string
 		hasCaveman = ts.CavemanEnabled()
 		hasPonytail = ts.PonytailEnabled()
 		hasADHD = ts.ADHDEnabled()
+		hasHeadroom = ts.HeadroomEnabled()
+		hasDedup = ts.DedupEnabled()
+		hasCompact = ts.CompactEnabled()
 	}
 
 	personaCount := 0
@@ -944,11 +955,32 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig, savedTokens int) string
 		personaCount++
 	}
 
-	if (hasRTK && personaCount > 0) || personaCount > 1 {
+	// "stacked" means more than one distinct stage acted on the same request:
+	// RTK, dedup, headroom and the style prompts are all separate stages.
+	stageCount := personaCount
+	if hasRTK {
+		stageCount++
+	}
+	if hasDedup {
+		stageCount++
+	}
+	if hasCompact {
+		stageCount++
+	}
+	if hasHeadroom {
+		stageCount++
+	}
+	if stageCount > 1 {
 		return "stacked"
 	}
 	if hasRTK {
 		return "rtk"
+	}
+	if hasDedup {
+		return "dedup"
+	}
+	if hasCompact {
+		return "compact"
 	}
 	if hasCaveman {
 		return "caveman"

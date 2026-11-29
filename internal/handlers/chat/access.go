@@ -7,6 +7,7 @@ import (
 	"9router/proxy/internal/middleware"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -292,40 +293,14 @@ func parseAllowRules(patterns []string) (allows, denies []string, entries int) {
 // allowlist written as `gpt-4o` covers an `openai/gpt-4o` call and vice versa.
 // It only READS the resolved provider, for matching; it never substitutes one.
 func (h *ChatHandler) accessCandidates(modelID string) []string {
-	bare := stripModelContextMarker(strings.TrimSpace(modelID))
-	out := make([]string, 0, 3)
-	add := func(v string) {
-		if v == "" {
-			return
-		}
-		for _, existing := range out {
-			if existing == v {
-				return
-			}
-		}
-		out = append(out, v)
-	}
-
-	add(bare)
-	add(modelID)
-	if info, err := h.resolveModel(bare); err == nil && info != nil && info.Provider != "" {
-		add(info.Provider + "/" + info.Model)
-	}
-	return out
+	return h.accessCandidatesCtx(context.Background(), modelID)
 }
 
 // checkModelAccess is the dispatch gate. Callers run it after the bypass path
 // (synthetic warmup/keepalive traffic never reaches a provider and so is never
 // a real access request) and before any connection selection.
 func (h *ChatHandler) checkModelAccess(key *models.APIKey, modelID string) error {
-	patterns, err := h.effectiveAllowedModels(key)
-	if err != nil {
-		return err
-	}
-	if modelAllowed(patterns, h.accessCandidates(modelID)...) {
-		return nil
-	}
-	return &ErrModelNotAllowed{Model: modelID}
+	return h.checkModelAccessCtx(context.Background(), key, modelID)
 }
 
 // writeModelAccessError maps a gate error onto the wire: a policy failure is 503,
@@ -389,7 +364,7 @@ func (h *ChatHandler) enforceModelAccess(w http.ResponseWriter, r *http.Request,
 	if modelID == "" {
 		return true
 	}
-	err := h.checkModelAccess(requestKey(r), modelID)
+	err := h.checkModelAccessCtx(r.Context(), requestKey(r), modelID)
 	if err == nil {
 		return true
 	}

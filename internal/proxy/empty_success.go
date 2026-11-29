@@ -240,6 +240,52 @@ func errorEnvelopeMessage(raw jsontext.Value) string {
 	return "error object"
 }
 
+// errorEnvelopeStatus reads the status a `{"error":{...}}` envelope carries,
+// so an error that arrived inside a 200 body is reported with the status the
+// provider meant. Only the `status` field is read: `code` is not an HTTP
+// status in the OpenAI family, so reading it as one would turn `"code":404`
+// into a 404 for what is an application-level "not found". Anything outside
+// 400..599, or a value that is not an integer, falls back to 502.
+func errorEnvelopeStatus(raw jsontext.Value) int {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return http.StatusBadGateway
+	}
+	var envelope struct {
+		Status jsontext.Value `json:"status"`
+	}
+	if err := json.Unmarshal(trimmed, &envelope, handlerutil.UpstreamBody); err != nil {
+		return http.StatusBadGateway
+	}
+	if status, ok := statusFromValue(envelope.Status); ok {
+		return status
+	}
+	return http.StatusBadGateway
+}
+
+// statusFromValue accepts both the numeric form (`"status":429`) and the
+// string form (`"status":"429"`), which providers use interchangeably.
+func statusFromValue(v jsontext.Value) (int, bool) {
+	trimmed := bytes.TrimSpace(v)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0, false
+	}
+	var numeric float64
+	if err := json.Unmarshal(trimmed, &numeric, handlerutil.UpstreamBody); err == nil {
+		if status := int(numeric); status >= 400 && status <= 599 {
+			return status, true
+		}
+		return 0, false
+	}
+	var text string
+	if err := json.Unmarshal(trimmed, &text, handlerutil.UpstreamBody); err == nil {
+		if status, err := strconv.Atoi(strings.TrimSpace(text)); err == nil && status >= 400 && status <= 599 {
+			return status, true
+		}
+	}
+	return 0, false
+}
+
 // describeBodyKind names a non-JSON body for the log, since "non-JSON" and
 // "HTML error page" point at different faults.
 func describeBodyKind(trimmed []byte) string {
