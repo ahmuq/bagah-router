@@ -34,7 +34,11 @@ export const COMBO_STRATEGIES = [
   { value: 'sticky', label: 'Sticky — stay until the limit' },
   { value: 'capacity', label: 'Capacity — prefer free tiers' },
   { value: 'smart', label: 'Smart Router — System One' },
-  { value: 'fusion', label: 'Fusion — panel + judge' }
+  { value: 'fusion', label: 'Fusion — panel + judge' },
+  { value: 'lkgp', label: 'Last Known Good — last served first' },
+  { value: 'least-used', label: 'Least Used — spread requests' },
+  { value: 'random', label: 'Random — shuffle per request' },
+  { value: 'strict-random', label: 'Strict Random — shuffle deck' }
 ] as const
 
 /**

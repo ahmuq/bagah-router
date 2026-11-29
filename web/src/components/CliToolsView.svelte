@@ -24,6 +24,7 @@
   import { copyToClipboard } from '../lib/clipboard'
   import { api, type APIKey } from '../api/client'
   import HermesToolCard from './cli-tools/HermesToolCard.svelte'
+  import PiModelsEditor from './cli-tools/PiModelsEditor.svelte'
 
   interface Props {
     apiKeys?: APIKey[]
@@ -52,6 +53,84 @@
   let enable1mContext = $state(false)
   // SSR fallback uses the Go default port 20130; live origin wins on mount.
   let localOrigin = $state(typeof window !== 'undefined' ? window.location.origin : 'http://localhost:20130')
+
+  // Pi (~/.pi/agent/models.json) inline settings state
+  let piModels = $state<any[]>([])
+  let piInitialEntries = $state<any[]>([])
+  let piLoading = $state(false)
+  let piSaving = $state(false)
+  let piError = $state<string | null>(null)
+  let piMessage = $state<string | null>(null)
+
+  $effect(() => {
+    if (selectedTool?.id === 'pi') {
+      void loadPiSettings()
+    }
+  })
+
+  async function loadPiSettings() {
+    piLoading = true
+    piError = null
+    piMessage = null
+    piModels = []
+    piInitialEntries = []
+    try {
+      const res = await api.getCliToolSettings('pi')
+      const cfg = res?.settings as Record<string, any> | null | undefined
+      const prov = cfg?.providers?.['9router'] || {}
+      piInitialEntries = Array.isArray(prov?.models) ? prov.models : []
+    } catch (e: any) {
+      piError = e?.message || 'Failed to load Pi settings'
+    } finally {
+      piLoading = false
+    }
+  }
+
+  async function savePiSettings() {
+    piSaving = true
+    piError = null
+    piMessage = null
+    try {
+      const key = apiKeys[0]?.key
+      const payload: Record<string, any> = {
+        baseUrl: `${localOrigin}/v1`,
+        model: (piModels[0]?.id as string) || '',
+      }
+      if (piModels.length > 0) {
+        payload.models = piModels
+      }
+      if (key) {
+        payload.apiKey = key
+      }
+      await api.applyCliToolSettings('pi', payload)
+      piMessage = 'Saved to ~/.pi/agent/models.json'
+      await loadStatuses()
+      onRefresh?.()
+    } catch (e: any) {
+      piError = e?.message || 'Failed to save Pi settings'
+    } finally {
+      piSaving = false
+    }
+  }
+
+  async function resetPiSettings() {
+    piSaving = true
+    piError = null
+    piMessage = null
+    try {
+      await api.resetCliToolSettings('pi', `${localOrigin}/v1`)
+      piInitialEntries = []
+      piModels = []
+      piMessage = 'Removed 9router from ~/.pi/agent/models.json'
+      await loadStatuses()
+      onRefresh?.()
+    } catch (e: any) {
+      piError = e?.message || 'Failed to reset Pi settings'
+    } finally {
+      piSaving = false
+    }
+  }
+
   onMount(() => {
     if (typeof window !== 'undefined') {
       localOrigin = window.location.origin
@@ -439,7 +518,7 @@
       image: '/providers/pi.png',
       color: '#111827',
       description: 'pi coding agent — point ~/.pi/agent/models.json at the 9router-go gateway',
-      configType: 'guide',
+      configType: 'settings',
       instructions: [
         `Add a 9router-go provider to ~/.pi/agent/models.json (Windows: %USERPROFILE%\\.pi\\agent\\models.json):`,
         `{"providers":{"9router":{"baseUrl":"${localOrigin}/v1","api":"openai-completions","apiKey":"${snippetApiKey}","models":[{"id":"kr/claude-sonnet-4.5","name":"9router kr/claude-sonnet-4.5","reasoning":true,"contextWindow":200000,"maxTokens":64000}]}}}`,
@@ -803,6 +882,42 @@
       {#if selectedTool.id === 'hermes'}
         <HermesToolCard installed={!!statuses.hermes?.installed} {apiKeys} />
       {:else}
+        {#if selectedTool.id === 'pi'}
+          <div class="p-3.5 rounded-xl bg-surface-2/70 border border-border/80 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-text-main">Pi Models (~/.pi/agent/models.json)</span>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={piSaving || piLoading}
+                  onclick={resetPiSettings}
+                  class="px-2.5 py-1 text-[11px] font-medium rounded-lg border border-border hover:bg-surface-3 disabled:opacity-50"
+                >
+                  Reset
+                </button>
+                <button
+                  type="button"
+                  disabled={piSaving || piLoading}
+                  onclick={savePiSettings}
+                  class="px-3 py-1 text-[11px] font-semibold rounded-lg bg-brand-500 text-white hover:bg-brand-600 disabled:opacity-50"
+                >
+                  {piSaving ? 'Saving...' : 'Apply'}
+                </button>
+              </div>
+            </div>
+            {#if piLoading}
+              <p class="text-[11px] text-text-muted">Loading Pi configuration...</p>
+            {:else}
+              <PiModelsEditor initialEntries={piInitialEntries} onChange={(m) => (piModels = m)} />
+            {/if}
+            {#if piError}
+              <p class="text-[11px] text-red-400">{piError}</p>
+            {/if}
+            {#if piMessage}
+              <p class="text-[11px] text-emerald-400">{piMessage}</p>
+            {/if}
+          </div>
+        {/if}
         <!-- Claude Code Specific Controls -->
         {#if selectedTool.id === 'claude'}
           <div class="p-3 rounded-xl bg-surface-2 border border-border/80 space-y-3">
