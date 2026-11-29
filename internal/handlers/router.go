@@ -165,6 +165,15 @@ func SetupRoutes(r interface {
 	// OAuth & Import Tokens Domain
 	mountOAuthRoutes(r, oauthH)
 
+	// Self-service status & session reads for the authenticated key
+	// (OmniRoute@v3.8.54 parity). Registered in both spellings for the
+	// reason every engine route is: RequestLogger strips a leading /v1/
+	// before routing, and the explicit /v1 form keeps the documented path
+	// reachable through routers that do not mount that middleware.
+	r.Get("/me/status", chatH.HandleMeStatus)
+	r.Get("/v1/me/status", chatH.HandleMeStatus)
+	r.Get("/me/sessions", chatH.HandleMeSessions)
+	r.Get("/v1/me/sessions", chatH.HandleMeSessions)
 	// Usage Real-time SSE Stream & Stats Domain (dashboard topology animation + recent requests)
 	r.Get("/usage/stream", HandleUsageStream(repo))
 	r.Get("/api/usage/stream", HandleUsageStream(repo))
@@ -273,6 +282,10 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// 404s on the real server — the same trap as the per-node limits pair.
 	r.Get("/api/jailbreak", dashH.HandleGetJailbreak)
 	r.Put("/api/jailbreak", dashH.HandlePutJailbreak)
+	// Agent-skills discovery: live GitHub search over the topic:agent-skills
+	// ecosystem, plus a curated featured list for the cold-start case.
+	r.Get("/api/skills/search", dashH.HandleSkillsSearch)
+	r.Get("/api/skills/featured", dashH.HandleSkillsFeatured)
 	r.Get("/api/jailbreak/presets", dashH.HandleListJailbreakPresets)
 	r.Put("/api/jailbreak/presets", dashH.HandlePutJailbreakPreset)
 	r.Delete("/api/jailbreak/presets/{id}", dashH.HandleDeleteJailbreakPreset)
@@ -534,6 +547,7 @@ func mountOAuthRoutes(r interface {
 	r.Get("/api/oauth/codex/start-proxy", oauthH.HandleCodexStartProxy)
 	r.Get("/api/oauth/codex/poll-status", oauthH.HandleCodexPollStatus)
 	r.Get("/api/oauth/codex/stop-proxy", oauthH.HandleCodexStopProxy)
+	r.Get("/api/oauth/callback-result", oauthH.HandleCallbackResult)
 	r.Get("/api/oauth/authcode/authorize", oauthH.HandleAuthCodeAuthorize)
 	r.Post("/api/oauth/authcode/exchange", oauthH.HandleAuthCodeExchange)
 	r.Get("/api/oauth/trae/authorize", oauthH.HandleTraeAuthorize)
@@ -542,6 +556,9 @@ func mountOAuthRoutes(r interface {
 	r.Post("/api/oauth/windsurf/exchange", oauthH.HandleWindsurfExchange)
 	r.Get("/api/oauth/zed/authorize", oauthH.HandleZedAuthorize)
 	r.Post("/api/oauth/zed/exchange", oauthH.HandleZedExchange)
+	r.Get("/api/oauth/autoclaw/authorize", oauthH.HandleAutoclawAuthorize)
+	r.Get("/api/oauth/autoclaw/captcha-config", oauthH.HandleAutoclawCaptchaConfig)
+	r.Post("/api/oauth/autoclaw/exchange", oauthH.HandleAutoclawExchange)
 	r.Post("/api/oauth/device/start", oauthH.HandleDeviceStart)
 	r.Post("/api/oauth/device/poll", oauthH.HandleDevicePoll)
 	r.Post("/api/oauth/cursor/import", oauthH.HandleCursorImport)

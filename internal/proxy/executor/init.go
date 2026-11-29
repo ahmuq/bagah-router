@@ -96,6 +96,7 @@ func RegisterAll() {
 	// agy-acp drives the official agy CLI over Agent Client Protocol (stdio
 	// JSON-RPC). It is distinct from the HTTP antigravity provider.
 	Register("agy-acp", func() Executor { return ForwardAGYACP })
+	Register("autoclaw", func() Executor { return ForwardAutoclaw })
 	Register("freebuff", func() Executor { return ForwardFreebuff })
 	Register("kilo-gateway", func() Executor { return ForwardOpenAI })
 	Register("llm7", func() Executor { return ForwardOpenAI })

@@ -85,6 +85,15 @@ func (u *Upstream) Last(t *testing.T) RecordedRequest {
 	return u.requests[len(u.requests)-1]
 }
 
+// Requests returns a snapshot of all recorded requests in arrival order.
+func (u *Upstream) Requests() []RecordedRequest {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	out := make([]RecordedRequest, len(u.requests))
+	copy(out, u.requests)
+	return out
+}
+
 // JSONResponder answers every request with a fixed status and body. Useful for
 // upstream error-mapping tests, where the point is the status the client sees.
 func JSONResponder(status int, body string) http.HandlerFunc {

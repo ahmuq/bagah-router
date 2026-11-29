@@ -12,6 +12,7 @@ import poolsEndpoints from './endpoints/pools.ts'
 import cliEndpoints from './endpoints/cli.ts'
 import authEndpoints from './endpoints/auth.ts'
 import jailbreakEndpoints from './endpoints/jailbreak.ts'
+import skillsEndpoints from './endpoints/skills.ts'
 import forkEndpoints from './endpoints/fork.ts'
 
 export type * from './types'
@@ -32,5 +33,6 @@ export const api = {
   ...cliEndpoints,
   ...authEndpoints,
   ...jailbreakEndpoints,
+  ...skillsEndpoints,
   ...forkEndpoints,
 }

@@ -137,6 +137,19 @@ func (h *OAuthHandler) HandleCallbackPage(w http.ResponseWriter, r *http.Request
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if r.Method == http.MethodGet {
+		q := r.URL.Query()
+		state := q.Get("state")
+		errCode := firstNonEmpty(q.Get("error"), q.Get("error_code"), q.Get("errorCode"))
+		errDesc := firstNonEmpty(q.Get("error_description"), q.Get("error_desc"), q.Get("message"))
+		var raw string
+		if errCode == "" {
+			raw = extractCallbackRaw(q, r.URL.RawQuery)
+		}
+		if state != "" && (errCode != "" || raw != "") {
+			defaultCallbackRelay.record(state, raw, errCode, errDesc)
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
