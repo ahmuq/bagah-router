@@ -35,6 +35,7 @@ export const COMBO_STRATEGIES = [
   { value: 'capacity', label: 'Capacity — prefer free tiers' },
   { value: 'smart', label: 'Smart Router — System One' },
   { value: 'fusion', label: 'Fusion — panel + judge' },
+  { value: 'expiry-first', label: 'Expiry First — burn soonest-resetting quota' },
   { value: 'lkgp', label: 'Last Known Good — last served first' },
   { value: 'least-used', label: 'Least Used — spread requests' },
   { value: 'random', label: 'Random — shuffle per request' },

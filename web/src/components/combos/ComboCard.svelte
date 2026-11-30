@@ -84,6 +84,11 @@
   let judgeModel = $derived(strategyInfo.judgeModel || '')
   let isFusion = $derived(effectiveComboStrategy(strategyInfo.fallbackStrategy, globalStrategy) === 'fusion')
   let isSmart = $derived(effectiveComboStrategy(strategyInfo.fallbackStrategy, globalStrategy) === 'smart')
+  // Expiry-first ranks by quota deadline, so the stored order is not a
+  // fallback chain for it either — the backend exempts it.
+  let isExpiryFirst = $derived(
+    effectiveComboStrategy(strategyInfo.fallbackStrategy, globalStrategy) === 'expiry-first'
+  )
   let routerModel = $derived(strategyInfo.routerModel || '')
   let policyLabel = $derived(smartPolicyLabel(strategyInfo))
   let strategyOptions = $derived(comboStrategyOptions(globalStrategy))
@@ -214,9 +219,9 @@
           {/each}
         </select>
         <!-- Respect stored order: skip the rotation and walk the list as it
-             was arranged. Hidden for the smart strategy, which orders the
-             models itself and would ignore the flag anyway. -->
-        {#if !isSmart}
+             was arranged. Hidden for the strategies that rank the models
+             themselves (smart, expiry-first) and would ignore the flag anyway. -->
+        {#if !isSmart && !isExpiryFirst}
           <label
             class="mt-1.5 flex cursor-pointer items-center gap-1.5 text-[10px] text-text-muted hover:text-text-main select-none"
             title="Skip the rotation strategy and try models in the order shown. A request that needs vision still floats a capable model to the front."

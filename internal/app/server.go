@@ -17,6 +17,7 @@ import (
 	"9router/proxy/internal/config"
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/chat"
+	"9router/proxy/internal/handlers/dashboard"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy/executor"
 	"9router/proxy/internal/proxy/oauth"
@@ -195,13 +196,16 @@ func startAutoPingScheduler(ctx context.Context, repo *db.Repo, chatH *chat.Chat
 	if repo == nil || chatH == nil {
 		return
 	}
-
 	sched := schedule.NewScheduler(
 		schedule.ConfigSourceFromSettings(func() (map[string]any, error) {
 			return repo.GetSettingsRaw()
 		}),
 		schedule.PingFuncFromChat(chatH),
 	)
+	// Opt-in reactive auto-ping ("On reset"): the scheduler decides when a
+	// connection is due from the quota window it observes; the adapter reads
+	// that window through the connection's own scoped client.
+	sched.Reactive = dashboard.NewDashboardReactiveDeps(chatH)
 
 	go sched.Run(ctx)
 	log.Println("[autoping] scheduler started")

@@ -3304,7 +3304,7 @@
   let canListLiveModels = $derived(
     providerId.startsWith('openai-compatible-') ||
       isCompatibleNode ||
-      ['antigravity', 'gemini-cli', 'cline', 'clinepass', 'qoder', 'qoder-cn', 'zed'].includes(providerId) ||
+      ['antigravity', 'gemini-cli', 'cline', 'clinepass', 'qoder', 'qoder-cn', 'qoder-team', 'zed'].includes(providerId) ||
       ModelsListURLs.has(providerId)
   )
 
@@ -5310,7 +5310,7 @@
         Add Model
       </button>
 
-      {#if (providerId === 'cline' || providerId === 'clinepass' || providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'commandcode' || providerId === 'vercel-ai-gateway' || providerId === 'chutes' || providerId === 'nvidia' || providerId === 'ollama' || providerId === 'openrouter') && providerConnections.some((c) => c.isActive !== 0)}
+      {#if (providerId === 'cline' || providerId === 'clinepass' || providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team' || providerId === 'commandcode' || providerId === 'vercel-ai-gateway' || providerId === 'chutes' || providerId === 'nvidia' || providerId === 'ollama' || providerId === 'openrouter') && providerConnections.some((c) => c.isActive !== 0)}
         <button
           type="button"
           onclick={handleImportLiveCatalogModels}
@@ -5320,7 +5320,7 @@
           <Icon name={isImportingLiveCatalogModels ? 'progress_activity' : 'download'} size={13} class="{isImportingLiveCatalogModels ? 'animate-spin' : ''}" />
           {isImportingLiveCatalogModels
             ? 'Fetching...'
-            : providerId === 'qoder' || providerId === 'qoder-cn'
+            : providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team'
               ? 'Fetch Qoder Models'
               : 'Import from /models'}
         </button>

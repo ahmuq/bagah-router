@@ -216,3 +216,43 @@ func TestForwardOpenCode_ResponsePositionRefusalReplaysDirect(t *testing.T) {
 		t.Errorf("expected one refusal attempt plus a direct replay, got attempts=%d status=%d", attempts, resp.StatusCode)
 	}
 }
+
+// A router-minted stable session on its very first use still yields a
+// rotation hook via rotateOpencodeStableSession(opencodeStableSessionKey(...)).
+func TestOpencodeFreshSessionIsRotatable(t *testing.T) {
+	req := &Request{ConnectionID: "conn-fresh-rotation"}
+	first := opencodeSessionHint(req, true)
+	key := opencodeStableSessionKey(req, true)
+	rotated := 0
+	rotate := rotateOpencodeStableSession(key, first, func(session string) {
+		rotated++
+		if session == first {
+			t.Errorf("fresh-session rotation installed the same spent session %q", session)
+		}
+	})
+	if rotate == nil {
+		t.Fatal("a fresh router-owned session must still have a rotation hook")
+	}
+	rotate()
+	if rotated != 1 {
+		t.Fatalf("expected one fresh-session rotation, got %d", rotated)
+	}
+}
+
+// The replay is bounded to one extra round-trip when a brand-new session is
+// refused twice (first verdict plus the fresh-session replay).
+func TestForwardOpenCodeRotating_FreshSessionStopsAfterOneReplay(t *testing.T) {
+	attempts := 0
+	rotations := 0
+	_, err := forwardOpenCodeRotating(context.Background(),
+		func() (*http.Response, error) { attempts++; return nil, usageLimitErr() },
+		func() (*http.Response, error) { return nil, context.Canceled },
+		func() { rotations++ })
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) || ue.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected the second quota verdict to surface, got %v", err)
+	}
+	if attempts != 2 || rotations != 1 {
+		t.Errorf("expected exactly one replay and one rotation, got attempts=%d rotations=%d", attempts, rotations)
+	}
+}

@@ -214,6 +214,35 @@ func TestResolveJailbreakDocExactBindingBeatsKeyword(t *testing.T) {
 	}
 }
 
+// A model id that itself contains ":" (the free-tier suffix, e.g.
+// "provider/model:free") must not be mistaken for a key-scoped binding: the
+// stored key "model:provider/model:free" has a colon in it just like
+// "model:<apiKeyID>:<modelID>", so only the value's APIKeyID can tell the two
+// apart. A global binding on such an id resolves for every key, and a
+// key-scoped binding on the same id still outranks it for its own key only.
+func TestResolveJailbreakDocColonModelIDIsNotKeyScoped(t *testing.T) {
+	repo := newJailbreakTestRepo(t)
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "global", Name: "GLOBAL", Prompt: "GLOBAL COLON"}); err != nil {
+		t.Fatalf("save global preset: %v", err)
+	}
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "key", Name: "KEY", Prompt: "KEY COLON"}); err != nil {
+		t.Fatalf("save key preset: %v", err)
+	}
+	const colonModel = "provider/model:free"
+
+	// Global binding on a colon id: must resolve cleanly even with ':' in model name.
+	if err := repo.SetJailbreakModelPreset(colonModel, "global", true); err != nil {
+		t.Fatalf("bind global colon model: %v", err)
+	}
+	doc, err := repo.ResolveJailbreakDoc(colonModel)
+	if err != nil {
+		t.Fatalf("resolve global colon: %v", err)
+	}
+	if doc == nil || doc.Prompt != "GLOBAL COLON" {
+		t.Errorf("global colon got %+v, want the global binding", doc)
+	}
+}
+
 func TestResolveJailbreakDocLongestKeywordWins(t *testing.T) {
 	repo := newJailbreakTestRepo(t)
 	if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "aaa-short", Name: "Short", Prompt: "SHORT RULE", Keywords: []JailbreakKeyword{{Text: "deepseek"}}}); err != nil {

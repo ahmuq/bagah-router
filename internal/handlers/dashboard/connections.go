@@ -142,7 +142,7 @@ var usageSupportedProviders = []string{
 	"commandcode", "commandcode-goat", "deeprelay", "deepseek", "gemini-cli", "gemini-web", "github", "glm", "glm-cn",
 	"grok-cli", "groq", "kimi", "kiro", "minimax", "minimax-cn", "minimax-code",
 	"minimax-code-global", "ollama",
-	"opencode-go", "opencode-zen", "qoder", "qoder-cn", "trae",
+	"opencode-go", "opencode-zen", "qoder", "qoder-cn", "qoder-team", "trae",
 	"vercel-ai-gateway", "xiaomi-mimo", "zed",
 	"zcode",
 }
@@ -152,7 +152,7 @@ var usageSupportedProviders = []string{
 var usageApikeyProviders = []string{
 	"codebuddy-cn", "codebuddy-intl", "commandcode", "deepseek", "gemini-web", "glm",
 	"glm-cn", "groq", "kimi", "kiro", "minimax", "minimax-cn", "ollama",
-	"opencode-go", "opencode-zen", "qoder", "qoder-cn", "vercel-ai-gateway",
+	"opencode-go", "opencode-zen", "qoder", "qoder-cn", "qoder-team", "vercel-ai-gateway",
 	"xiaomi-mimo",
 }
 
@@ -1390,7 +1390,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 	}
 	// Qoder's catalogue lives behind a COSY-signed gateway endpoint rather than
 	// a plain /models URL, so it needs its own branch.
-	if conn.Provider == "qoder" || conn.Provider == "qoder-cn" {
+	if conn.Provider == "qoder" || conn.Provider == "qoder-cn" || conn.Provider == "qoder-team" {
 		token := connData.APIKey
 		if token == "" {
 			token = connData.AccessToken

@@ -154,5 +154,22 @@ func forwardOpenCodeRotating(ctx context.Context, send, sendDirect func() (*http
 	}
 	log.Warn("opencode", "free session budget spent, rotating session and replaying once")
 	rotate()
-	return forwardOpenCode(ctx, send, sendDirect)
+	replayResp, replayErr := forwardOpenCode(ctx, send, sendDirect)
+	if replayErr == nil {
+		log.Info("opencode", "free session rotation recovered the request")
+		return replayResp, nil
+	}
+	// A fresh session was refused too. Upstream accounts the free allowance per
+	// egress as well as per session, so distinguish the two in the logs:
+	// "session" invites another rotation that cannot help, "egress" tells the
+	// operator to wait for the reset or change IP.
+	var replayUE *proxy.UpstreamError
+	if errors.As(replayErr, &replayUE) && isOpencodeUsageLimit(replayUE) {
+		log.Warn("opencode", "free egress quota exhausted; a fresh session was also refused",
+			"class", "egress_quota", "status", replayUE.StatusCode)
+	} else {
+		log.Warn("opencode", "free session rotation replay failed",
+			"class", "replay_failed")
+	}
+	return nil, replayErr
 }
