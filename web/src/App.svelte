@@ -538,8 +538,8 @@
         }}
       />
 
-      <main class="app-content custom-scrollbar">
-        <div class="app-content-inner">
+      <main class="app-content custom-scrollbar {activeTab === 'models' ? 'flex flex-col overflow-hidden' : ''}">
+        <div class="app-content-inner {activeTab === 'models' ? 'flex min-h-0 flex-1 flex-col' : ''}">
           {#if isLoading}
             <div class="flex flex-col items-center justify-center h-[70vh] gap-3 text-text-muted">
               <Loader2 class="w-6 h-6 animate-spin text-text-main" />
