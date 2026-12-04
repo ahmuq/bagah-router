@@ -86,9 +86,7 @@ func (h *DashboardHandler) validateProviderNodeConnection(
 	// 2. Anthropic Compatible
 	if strings.HasPrefix(node.ID, "anthropic-compatible-") || nodeType == "anthropic-compatible" {
 		base := strings.TrimSuffix(baseURL, "/")
-		if strings.HasSuffix(base, "/messages") {
-			base = base[:len(base)-len("/messages")]
-		}
+		base = strings.TrimSuffix(base, "/messages")
 		model := AnthropicValidationModel
 		if psd != nil {
 			if m, ok := psd["assignedModel"].(string); ok && strings.TrimSpace(m) != "" {

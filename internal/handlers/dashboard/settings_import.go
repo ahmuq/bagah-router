@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"database/sql"
 	json "encoding/json/v2"
 	"time"
@@ -90,7 +91,7 @@ func importReport(payload map[string]any) map[string]any {
 
 // writeKVPayload restores kv rows for one scope. keyed scopes store a map of
 // key → value; customModels stores a list keyed by providerAlias|id|type.
-func writeKVPayload(tx *sql.Tx, scope string, value any, keyed bool) error {
+func writeKVPayload(ctx context.Context, tx *sql.Tx, scope string, value any, keyed bool) error {
 	if keyed {
 		m, ok := value.(map[string]any)
 		if !ok {
@@ -101,7 +102,7 @@ func writeKVPayload(tx *sql.Tx, scope string, value any, keyed bool) error {
 			if err != nil {
 				continue
 			}
-			if _, err := tx.Exec(
+			if _, err := tx.ExecContext(ctx,
 				`INSERT OR REPLACE INTO kv(scope, key, value) VALUES(?, ?, ?)`, scope, k, string(b),
 			); err != nil {
 				return err
@@ -125,7 +126,7 @@ func writeKVPayload(tx *sql.Tx, scope string, value any, keyed bool) error {
 		if err != nil {
 			continue
 		}
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO kv(scope, key, value) VALUES(?, ?, ?)`, scope, key, string(b),
 		); err != nil {
 			return err
@@ -140,7 +141,7 @@ func loadKVScopes(db queryer, out *databaseExport) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
 		var scope, key, value string
@@ -168,7 +169,7 @@ func selectRows(db queryer, query string) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	columns, err := rows.Columns()
 	if err != nil {

@@ -230,13 +230,14 @@ func fetchAntigravityDashboardUsage(ctx context.Context, accessToken, projectID 
 	// (no session rows — upstream shows 19 rows, not 21).
 	if weekly := fetchAntigravityDashboardWeekly(ctx, accessToken, pid); len(weekly) > 0 {
 		for key, wq := range weekly {
-			if key == "gemini_weekly" {
+			switch key {
+			case "gemini_weekly":
 				antigravityReconcileFamily(quotas, "gemini-", "image", wq)
-			} else if key == "gemini_argon_weekly" || key == "argon_weekly" {
+			case "gemini_argon_weekly", "argon_weekly":
 				antigravityReconcileFamily(quotas, "gemini-4-argon", "", wq)
-			} else if key == "gemini_neon_weekly" || key == "neon_weekly" {
+			case "gemini_neon_weekly", "neon_weekly":
 				antigravityReconcileFamily(quotas, "gemini-4-neon", "", wq)
-			} else if key == "claude_gpt_weekly" {
+			case "claude_gpt_weekly":
 				antigravityReconcileFamily(quotas, "claude-", "", wq)
 			}
 			quotas[key] = wq

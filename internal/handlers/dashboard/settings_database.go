@@ -53,7 +53,7 @@ func (h *DashboardHandler) HandleImportDatabase(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var payload map[string]any
 
@@ -72,7 +72,7 @@ func (h *DashboardHandler) HandleImportDatabase(w http.ResponseWriter, r *http.R
 					continue
 				}
 				jsonBytes, _ = io.ReadAll(io.LimitReader(rc, 64<<20))
-				rc.Close()
+				_ = rc.Close()
 				break
 			}
 		}
@@ -302,7 +302,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	// Secrets are stripped from the backup, so a restore must not let their
 	// absence delete the live credentials: wiping the settings row without
 	// them would silently reset the dashboard to the default password and
@@ -325,7 +325,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		`DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing')`,
 	}
 	for _, stmt := range wipes {
-		if _, err := tx.Exec(stmt); err != nil {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return nil, err
 		}
 	}
@@ -348,7 +348,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`, string(b),
 		); err != nil {
 			return nil, err
@@ -362,7 +362,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			continue
 		}
 		data := restData(c, "id", "provider", "authType", "name", "email", "priority", "isActive", "createdAt", "updatedAt")
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO providerConnections(id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt)
 			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			c["id"], c["provider"], stringDefault(c["authType"], "oauth"), stringDefault(c["name"], nil),
@@ -388,7 +388,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		data := restData(n, "id", "type", "name", "createdAt", "updatedAt",
 			"rpmLimit", "tpmLimit", "concurrencyLimit", "tokenQuota", "queueTimeoutMs",
 			"quotaResetId", "contractExpiresAt")
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO providerNodes(id, type, name, data, createdAt, updatedAt,
 			        rpmLimit, tpmLimit, concurrencyLimit, tokenQuota, queueTimeoutMs, quotaResetId,
 			        contractExpiresAt)
@@ -411,7 +411,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			continue
 		}
 		data := restData(p, "id", "isActive", "testStatus", "createdAt", "updatedAt")
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO proxyPools(id, isActive, testStatus, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
 			p["id"], boolToInt(p["isActive"]), stringDefault(p["testStatus"], "unknown"), data,
 			stringDefault(p["createdAt"], nowISO()), stringDefault(p["updatedAt"], nowISO()),
@@ -430,7 +430,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		if keyID == "" {
 			continue
 		}
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO apiKeys(id, key, name, machineId, isActive, createdAt,
 			        rateLimitRPM, rateLimitTPM, rateLimitConcurrency, tokenQuota, queueTimeoutMs,
 			        limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff)
@@ -455,7 +455,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			return nil, err
 		}
 		for _, model := range importAllowlist(k) {
-			if _, err := tx.Exec(
+			if _, err := tx.ExecContext(ctx,
 				`INSERT OR REPLACE INTO api_key_model_access(api_key_id, model, created_at) VALUES(?, ?, ?)`,
 				keyID, model, stringDefault(k["createdAt"], nowISO()),
 			); err != nil {
@@ -478,7 +478,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		if err != nil || string(rules) == "null" {
 			rules = []byte("[]")
 		}
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO combos(id, name, kind, models, matchRules, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?)`,
 			c["id"], c["name"], stringDefault(c["kind"], nil), string(models), string(rules),
 			stringDefault(c["createdAt"], nowISO()), stringDefault(c["updatedAt"], nowISO()),
@@ -487,16 +487,16 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		}
 	}
 
-	if err := writeKVPayload(tx, "modelAliases", payload["modelAliases"], true); err != nil {
+	if err := writeKVPayload(ctx, tx, "modelAliases", payload["modelAliases"], true); err != nil {
 		return nil, err
 	}
-	if err := writeKVPayload(tx, "customModels", payload["customModels"], false); err != nil {
+	if err := writeKVPayload(ctx, tx, "customModels", payload["customModels"], false); err != nil {
 		return nil, err
 	}
-	if err := writeKVPayload(tx, "mitmAlias", payload["mitmAlias"], true); err != nil {
+	if err := writeKVPayload(ctx, tx, "mitmAlias", payload["mitmAlias"], true); err != nil {
 		return nil, err
 	}
-	if err := writeKVPayload(tx, "pricing", payload["pricing"], true); err != nil {
+	if err := writeKVPayload(ctx, tx, "pricing", payload["pricing"], true); err != nil {
 		return nil, err
 	}
 

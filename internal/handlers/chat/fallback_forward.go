@@ -870,14 +870,15 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 
 	status := "error"
 	var zc *internalproxy.ZeroContentError
+	var traceUE *upstreamError
 	if completed {
 		status = strconv.Itoa(http.StatusOK)
 	} else if isClientCanceled(ctx, fwdErr) {
 		status = strconv.Itoa(StatusClientClosedRequest)
 	} else if errors.As(fwdErr, &zc) {
 		status = strconv.Itoa(http.StatusOK)
-	} else if ue, ok := fwdErr.(*upstreamError); ok && ue.StatusCode > 0 {
-		status = strconv.Itoa(ue.StatusCode)
+	} else if errors.As(fwdErr, &traceUE) && traceUE.StatusCode > 0 {
+		status = strconv.Itoa(traceUE.StatusCode)
 	}
 	tracing.Record(tracing.Span{
 		Provider:   provider,

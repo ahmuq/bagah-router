@@ -177,7 +177,7 @@ func handleCommandcodeStream(w http.ResponseWriter, req *Request, upstream io.Re
 
 		flusher, _ := w.(http.Flusher)
 		for _, chunk := range chunks {
-			if _, err := w.Write([]byte(fmt.Sprintf("data: %s\n\n", chunk))); err != nil {
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", chunk); err != nil {
 				return err
 			}
 			if flusher != nil {
@@ -191,13 +191,12 @@ func handleCommandcodeStream(w http.ResponseWriter, req *Request, upstream io.Re
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
 		w.WriteHeader(http.StatusOK)
-		headersWritten = true
 	}
 
 	flusher, _ := w.(http.Flusher)
 	if !state.Finished {
 		finishChunk := BuildCommandcodeChunk(state, map[string]any{}, "stop")
-		if _, err := w.Write([]byte(fmt.Sprintf("data: %s\n\n", finishChunk))); err != nil {
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", finishChunk); err != nil {
 			return err
 		}
 	}
@@ -373,14 +372,14 @@ func ProcessCommandcodeEvent(event map[string]any, eventType string, state *Comm
 
 	case "finish-step":
 		if reason, ok := event["finishReason"].(string); ok {
-			state.FinishReason = reason
+			state.FinishReason = mapCommandcodeFinishReason(reason)
 		}
 
 	case "finish":
 		reason := state.FinishReason
 		if reason == "" {
 			if r, ok := event["finishReason"].(string); ok {
-				reason = r
+				reason = mapCommandcodeFinishReason(r)
 			}
 			if reason == "" {
 				reason = "stop"

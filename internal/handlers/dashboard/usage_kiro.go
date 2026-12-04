@@ -222,9 +222,10 @@ func fetchKiroUsage(ctx context.Context, accessToken string, psd map[string]any)
 		authMethod = "builder-id"
 	}
 	extra := map[string]string{}
-	if authMethod == "api_key" {
+	switch authMethod {
+	case "api_key":
 		extra["tokentype"] = "API_KEY"
-	} else if authMethod == "external_idp" {
+	case "external_idp":
 		extra["TokenType"] = "EXTERNAL_IDP"
 	}
 	var profileARN string
