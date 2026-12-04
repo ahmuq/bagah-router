@@ -73,6 +73,7 @@ func main() {
 			},
 		},
 		Commands: []*cli.Command{
+			connectCommand(),
 			{
 				Name:  "version",
 				Usage: "Display version details and check for updates",

@@ -1142,6 +1142,7 @@ type CommandcodeStreamState struct {
 	OutputLength  int
 	FinishReason  string
 	Finished      bool
+	Usage         map[string]any
 }
 
 func BuildCommandcodeChunk(state *CommandcodeStreamState, delta map[string]any, finishReason string) string {
@@ -1322,13 +1323,41 @@ func handleCommandcodeStream(w http.ResponseWriter, req *Request, upstream io.Re
 		flusher.Flush()
 	}
 
-	translator.SetUsage(req.Ctx, &translator.OpenAIUsage{
-		CompletionTokens: state.OutputLength / 4,
-	})
+	translator.SetUsage(req.Ctx, commandcodeUsage(state))
 
 	return scanner.Err()
 }
 
+// commandcodeUsage builds the gateway's usage record: real upstream counts
+// (input, output, cache reads, reasoning) when Command Code reported them,
+// the output-length estimate otherwise.
+func commandcodeUsage(state *CommandcodeStreamState) *translator.OpenAIUsage {
+	if len(state.Usage) == 0 {
+		return &translator.OpenAIUsage{CompletionTokens: state.OutputLength / 4}
+	}
+	u := &translator.OpenAIUsage{}
+	if in, ok := commandcodeTokenField(state.Usage, "inputTokens", "promptTokens"); ok {
+		u.PromptTokens = int(in)
+	}
+	if out, ok := commandcodeTokenField(state.Usage, "outputTokens", "completionTokens"); ok {
+		u.CompletionTokens = int(out)
+	}
+	// Cache reads and writes are billed at their own rate; dropping them
+	// reports every turn as fully uncached. Read in both the flat
+	// (pre-1.88.5) and the inputTokenDetails (CLI v1.88.5) spellings.
+	cached, cacheWrite := commandcodeCacheTokens(state.Usage)
+	if cached > 0 {
+		u.CachedTokens = cached
+		u.PromptTokensDetails = &translator.PromptTokensDetails{CachedTokens: cached}
+	}
+	if cacheWrite > 0 {
+		u.CacheCreationInputTokens = cacheWrite
+	}
+	if r, ok := commandcodeTokenField(state.Usage, "reasoningTokens"); ok && r > 0 {
+		u.CompletionTokensDetails = &translator.CompletionTokensDetails{ReasoningTokens: int(r)}
+	}
+	return u
+}
 func ProcessCommandcodeEvent(event map[string]any, eventType string, state *CommandcodeStreamState) []string {
 	if state.ToolIndexByID == nil {
 		state.ToolIndexByID = make(map[string]int)
@@ -1476,12 +1505,28 @@ func ProcessCommandcodeEvent(event map[string]any, eventType string, state *Comm
 		chunk := BuildCommandcodeChunk(state, map[string]any{}, reason)
 
 		if totalUsage, ok := event["totalUsage"].(map[string]any); ok {
+			state.Usage = totalUsage
 			usage := map[string]any{}
-			if pt, ok := totalUsage["promptTokens"].(float64); ok {
+			if pt, ok := commandcodeTokenField(totalUsage, "inputTokens", "promptTokens"); ok {
 				usage["prompt_tokens"] = int(pt)
 			}
-			if ct, ok := totalUsage["completionTokens"].(float64); ok {
+			if ct, ok := commandcodeTokenField(totalUsage, "outputTokens", "completionTokens"); ok {
 				usage["completion_tokens"] = int(ct)
+			}
+			// Cache reads and reasoning tokens are billed at their own
+			// rate; dropping them reports every turn as fully uncached.
+			// Read in both the flat (pre-1.88.5) and the inputTokenDetails
+			// (CLI v1.88.5) spellings, and carry the cache-write count the
+			// 1.88.5 wire reports.
+			cached, cacheWrite := commandcodeCacheTokens(totalUsage)
+			if cached > 0 {
+				usage["prompt_tokens_details"] = map[string]any{"cached_tokens": cached}
+			}
+			if cacheWrite > 0 {
+				usage["cache_creation_input_tokens"] = cacheWrite
+			}
+			if rt, ok := commandcodeTokenField(totalUsage, "reasoningTokens"); ok && rt > 0 {
+				usage["completion_tokens_details"] = map[string]any{"reasoning_tokens": int(rt)}
 			}
 			if len(usage) > 0 {
 				var parsed map[string]any
@@ -1517,4 +1562,59 @@ func ProcessCommandcodeEvent(event map[string]any, eventType string, state *Comm
 	}
 
 	return out
+}
+
+// mapCommandcodeFinishReason converts the AI SDK finish reasons Command Code
+// emits ("tool-calls", "content-filter", …) to OpenAI finish_reason values;
+// passing them through raw makes OpenAI-shaped clients abort with
+// "unexpected finish reason 'tool-calls'" (upstream commandcode-to-openai.js).
+func mapCommandcodeFinishReason(reason string) string {
+	switch reason {
+	case "tool-calls", "tool_use":
+		return "tool_calls"
+	case "content-filter":
+		return "content_filter"
+	case "error", "":
+		return "stop"
+	default:
+		return reason
+	}
+}
+
+// commandcodeTokenField reads the first present numeric key; Command Code
+// emits AI SDK v5 names (inputTokens/outputTokens), older shapes used
+// promptTokens/completionTokens.
+func commandcodeTokenField(m map[string]any, keys ...string) (float64, bool) {
+	for _, k := range keys {
+		switch v := m[k].(type) {
+		case float64:
+			return v, true
+		case int:
+			return float64(v), true
+		case int64:
+			return float64(v), true
+		}
+	}
+	return 0, false
+}
+
+// commandcodeCacheTokens reads the cache-read and cache-write counts in the
+// two spellings Command Code reports: the flat cachedInputTokens of the
+// pre-1.88.5 bridge and the nested inputTokenDetails.cacheReadTokens /
+// inputTokenDetails.cacheWriteTokens of CLI v1.88.5 (upstream
+// decolua/9router@b114fa9f, usage.js commandcode extractor). The nested
+// spelling wins when both are present — it is the 1.88.5 wire's own count.
+func commandcodeCacheTokens(usage map[string]any) (cached, cacheWrite int) {
+	if c, ok := commandcodeTokenField(usage, "cachedInputTokens"); ok && c > 0 {
+		cached = int(c)
+	}
+	if details, ok := usage["inputTokenDetails"].(map[string]any); ok {
+		if c, ok := commandcodeTokenField(details, "cacheReadTokens"); ok && c > 0 {
+			cached = int(c)
+		}
+		if c, ok := commandcodeTokenField(details, "cacheWriteTokens"); ok && c > 0 {
+			cacheWrite = int(c)
+		}
+	}
+	return cached, cacheWrite
 }
