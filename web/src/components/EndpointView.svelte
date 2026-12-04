@@ -17,7 +17,7 @@
   import Toggle from '../lib/ui/Toggle.svelte'
   import { copyToClipboard } from '../lib/clipboard'
   import ApiKeysTable from './keys/ApiKeysTable.svelte'
-  import { api, type APIKey, type Settings, type TunnelStatusResponse } from '../api/client'
+  import { api, ApiError, type APIKey, type Settings, type TunnelStatusResponse } from '../api/client'
   import type { ActiveTab } from '../lib/router'
   interface Props {
     apiKeys?: APIKey[]
@@ -55,6 +55,7 @@
   let tunnelEnabled = $state(false)
   let tunnelRunning = $state(false)
   let tunnelReachable = $state(false)
+  let tunnelStarting = $state(false)
   let tunnelEverReachable = $state(false)
   let tunnelMissCount = 0
   let tunnelUrl = $state('')
@@ -185,6 +186,7 @@
       tunnelRunning = !!status.tunnel.running
       tunnelUrl = status.tunnel.tunnelUrl || ''
       publicUrl = status.tunnel.publicUrl || ''
+      tunnelStarting = !!status.tunnel.reconnecting
     }
     if (status.tailscale) {
       tailscaleEnabled = !!(status.tailscale.settingsEnabled ?? status.tailscale.enabled)
@@ -268,6 +270,7 @@
 
   // Start Cloudflare Tunnel
   async function startTunnel() {
+    if (isTunnelLoading || tunnelStarting) return
     showEnableTunnelModal = false
     isTunnelLoading = true
     tunnelStatusText = 'Creating tunnel...'
@@ -280,13 +283,18 @@
         return
       }
       if (res.tunnelUrl) {
+        tunnelStarting = false
         tunnelUrl = res.tunnelUrl
         publicUrl = res.publicUrl || ''
         tunnelEnabled = true
         tunnelRunning = true
       }
     } catch (err) {
-      tunnelError = err instanceof Error ? err.message : String(err)
+      if (err instanceof ApiError && err.status === 409) {
+        tunnelStarting = true
+      } else {
+        tunnelError = err instanceof Error ? err.message : String(err)
+      }
     } finally {
       isTunnelLoading = false
       tunnelStatusText = ''
@@ -1015,9 +1023,10 @@
         <button
           type="button"
           onclick={startTunnel}
-          class="flex-1 py-2 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer shadow-sm"
+          disabled={isTunnelLoading || tunnelStarting}
+          class="flex-1 py-2 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          Start Tunnel
+          {isTunnelLoading || tunnelStarting ? 'Starting…' : 'Start Tunnel'}
         </button>
         <button
           type="button"

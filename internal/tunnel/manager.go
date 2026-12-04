@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	net "net"
 	"net/http"
@@ -210,6 +211,11 @@ func (s *service) setFunnelPort(port int) {
 	s.tailscalePort = port
 }
 
+// ErrSpawnInProgress is returned when an enable is already running. It is a
+// distinct sentinel because the dashboard must answer 409 for it, not 500: a
+// start in flight is a retry hint, not a failure.
+var ErrSpawnInProgress = errors.New("tunnel.Enable: a tunnel start is already in progress")
+
 // IsReconnecting reports whether an enable is in flight. The dashboard uses it
 // to show "reconnecting" rather than "stopped".
 func IsReconnecting() bool {
@@ -244,7 +250,7 @@ func Enable(ctx context.Context, opts Options) (*EnableResult, error) {
 	svc.mu.Lock()
 	if svc.spawnInProgress {
 		svc.mu.Unlock()
-		return nil, fmt.Errorf("tunnel.Enable: a tunnel start is already in progress")
+		return nil, ErrSpawnInProgress
 	}
 	token := &cancelToken{}
 	svc.cancelToken = token
@@ -387,7 +393,7 @@ func Enable(ctx context.Context, opts Options) (*EnableResult, error) {
 				// dashboard can tell the operator that the URL they handed out
 				// has rotated out from under them.
 				_ = RecordTunnelURL(url)
-				registerURL(shortID, url)
+				_ = registerURL(shortID, url)
 			},
 		})
 		if spawnErr != nil {
@@ -424,8 +430,15 @@ func Enable(ctx context.Context, opts Options) (*EnableResult, error) {
 	// Registration is a quick-tunnel concern only: it maps a shortId onto a
 	// rotating trycloudflare hostname. A named tunnel's hostname is fixed, so
 	// there is nothing to map and nothing to re-map on reconnect.
+	// If registration fails, publicUrl was never mapped on the worker and will
+	// fail health checks for the entire timeout budget; probe tunnelUrl
+	// directly instead so an active quick tunnel still succeeds.
 	if mode == ModeQuick {
-		registerURL(shortID, tunnelURL)
+		if !registerURL(shortID, tunnelURL) {
+			log.Warn("tunnel", "worker registration failed; probing tunnelUrl directly",
+				"publicUrl", public, "tunnelUrl", tunnelURL, "shortId", shortID)
+			probeURL = tunnelURL
+		}
 	}
 
 	if err := WaitForHealth(ctx, probeURL, func() bool { return token.isCancelled() }); err != nil {
@@ -433,6 +446,10 @@ func Enable(ctx context.Context, opts Options) (*EnableResult, error) {
 			log.Warn("tunnel", "public URL not ready but the tunnel itself answers; accepting",
 				"publicUrl", public, "tunnelUrl", tunnelURL)
 		} else {
+			// The connector this enable spawned is abandoned, so it is killed
+			// here. Left running it keeps forwarding on a URL no state file
+			// describes, and the next enable has to kill it anyway.
+			Kill(port)
 			// The health failure is the one error an operator cannot diagnose
 			// from the UI alone: the tunnel process is up, the URL resolved,
 			// and the only missing piece is which of those actually failed.
@@ -742,14 +759,14 @@ func writeQuickTunnelConfig() (string, func(), error) {
 // Every failure is logged, because a silent one is indistinguishable from a
 // slow one at the health check: the probe waits out its full budget against a
 // publicUrl that was never mapped, and the console shows only the timeout.
-func registerURL(shortID, tunnelURL string) {
+func registerURL(shortID, tunnelURL string) bool {
 	if shortID == "" || tunnelURL == "" {
-		return
+		return false
 	}
 	body, err := json.Marshal(map[string]string{"shortId": shortID, "tunnelUrl": tunnelURL})
 	if err != nil {
 		log.Error("tunnel", "worker register: marshal failed", "shortId", shortID, "error", err)
-		return
+		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -757,7 +774,7 @@ func registerURL(shortID, tunnelURL string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, workerBaseURL+"/api/tunnel/register", bytes.NewReader(body))
 	if err != nil {
 		log.Error("tunnel", "worker register: request build failed", "shortId", shortID, "error", err)
-		return
+		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
 
@@ -768,16 +785,20 @@ func registerURL(shortID, tunnelURL string) {
 		// and then reports a timeout with nothing pointing here.
 		log.Error("tunnel", "worker register: request failed — publicUrl will not resolve",
 			"shortId", shortID, "workerUrl", workerBaseURL, "error", err)
-		return
+		return false
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		log.Error("tunnel", "worker register: non-2xx response — publicUrl will not resolve",
 			"shortId", shortID, "workerUrl", workerBaseURL, "status", resp.Status)
-		return
+		return false
 	}
 	log.Info("tunnel", "worker register: shortId mapped", "shortId", shortID, "tunnelUrl", tunnelURL)
+	return true
 }
 
-var registerClient = &http.Client{Timeout: 12 * time.Second}
+var registerClient = &http.Client{
+	Timeout:   12 * time.Second,
+	Transport: newPublicDNSTransport(),
+}

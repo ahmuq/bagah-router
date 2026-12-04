@@ -5,6 +5,7 @@ import (
 
 	"9router/proxy/internal/auth"
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/middleware"
 	"9router/proxy/internal/modelhealth"
@@ -47,6 +48,7 @@ type DashboardHandler struct {
 	// captured the loop at construction would hold nil in production and
 	// record nothing.
 	ModelHealth *modelhealth.Loop
+	ChatH       *chat.ChatHandler
 }
 
 // NewDashboardHandler initializes a DashboardHandler with the provided Repo.
@@ -238,6 +240,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Delete("/models/custom/*", h.HandleDeleteCustomModel)
 		r.Get("/models/disabled", h.HandleGetDisabledModels)
 		r.Put("/models/disabled/{provider}", h.HandleSaveDisabledModels)
+		r.Get("/models/inventory", h.HandleGetModelInventory)
 		r.Post("/models/auto-disable", h.HandleAutoDisableModels)
 		r.Get("/models/health", h.HandleGetModelHealth)
 		r.Put("/models/health", h.HandleSaveModelHealth)

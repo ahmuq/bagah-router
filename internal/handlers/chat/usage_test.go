@@ -194,11 +194,11 @@ func TestExtractRequestMessages(t *testing.T) {
 		if len(msgs) != 2 {
 			t.Fatalf("expected 2 messages, got %d", len(msgs))
 		}
-		if msgs[0]["role"] != "user" || msgs[0]["content"] != "hello" {
-			t.Errorf("first message mismatch: %v", msgs[0])
+		if msgs[0].Role != "user" || msgs[0].Content != "hello" {
+			t.Errorf("first message mismatch: %+v", msgs[0])
 		}
-		if msgs[1]["role"] != "assistant" || msgs[1]["content"] != "world" {
-			t.Errorf("second message mismatch: %v", msgs[1])
+		if msgs[1].Role != "assistant" || msgs[1].Content != "world" {
+			t.Errorf("second message mismatch: %+v", msgs[1])
 		}
 	})
 
@@ -212,9 +212,9 @@ func TestExtractRequestMessages(t *testing.T) {
 			t.Fatalf("expected 1 message, got %d", len(msgs))
 		}
 		expected := longContent[:constants.MaxMessageContentLen] + "..."
-		if msgs[0]["content"] != expected {
+		if msgs[0].Content != expected {
 			t.Errorf("content truncated: got %d chars, want %d",
-				len(msgs[0]["content"]), len(expected))
+				len(msgs[0].Content), len(expected))
 		}
 	})
 
@@ -239,7 +239,7 @@ func TestExtractRequestMessages(t *testing.T) {
 				if len(msgs) != 1 {
 					t.Fatalf("expected 1 message, got %d", len(msgs))
 				}
-				got := msgs[0]["content"]
+				got := msgs[0].Content
 				if !utf8.ValidString(got) {
 					t.Errorf("truncated content is not valid UTF-8: %q", got)
 				}
@@ -269,8 +269,8 @@ func TestExtractRequestMessages(t *testing.T) {
 			t.Fatalf("expected %d messages, got %d", constants.MaxLoggedMessages, len(result))
 		}
 		// Keep last MaxLoggedMessages
-		if result[0]["content"] != "msg" {
-			t.Errorf("expected last messages, got %v", result[0])
+		if result[0].Content != "msg" {
+			t.Errorf("expected last messages, got %+v", result[0])
 		}
 	})
 

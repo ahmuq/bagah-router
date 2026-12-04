@@ -53,15 +53,39 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 				translator.SetUsage(req.Ctx, usage)
 			}
 		}
-		return proxy.ScanStream(upstream, func(payload []byte) {
+		// sawTerminal: the client is owed message_stop. An upstream that ends
+		// without one (truncated or aborted) still answered 200, so the failure
+		// has to be reported in-band or the client reports a malformed stream.
+		sawTerminal := false
+		forward := func(payload []byte) {
+			// [DONE] is an OpenAI sentinel some Messages-compatible upstreams
+			// append; it is not an Anthropic event and a strict client cannot
+			// parse it.
+			if bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
+				return
+			}
+			if bytes.Contains(payload, []byte(`"message_stop"`)) {
+				sawTerminal = true
+			}
+			writeFrame(payload)
+		}
+		err := proxy.ScanStream(upstream, func(payload []byte) {
 			if decloaker != nil {
 				for _, ev := range decloaker.Events(payload) {
-					writeFrame(ev.Payload)
+					forward(ev.Payload)
 				}
 				return
 			}
-			writeFrame(payload)
+			forward(payload)
 		})
+		if err != nil || !sawTerminal {
+			code, message := proxy.ClassifyStreamAbort(err)
+			_, _ = hw.Write(proxy.BuildStreamErrorBytes(code, message, proxy.SSEFormatClaude))
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		return err
 	}
 
 	// Client requested OpenAI format (/v1/chat/completions) but upstream is Claude Messages SSE.

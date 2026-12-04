@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -88,6 +89,7 @@ func (h *DashboardHandler) HandleTunnelStatus(w http.ResponseWriter, r *http.Req
 			"previousUrl":     status.PreviousURL,
 			"rotatedAt":       status.RotatedAt,
 			"state":           status.State,
+			"reconnecting":    tunnel.IsReconnecting(),
 			"token":           tunnelToken,
 			"cfApiToken":      cfAPIToken,
 		},
@@ -184,7 +186,14 @@ func (h *DashboardHandler) HandleTunnelEnable(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	res, err := tunnel.Enable(r.Context(), tunnel.Options{
+	// Detached from the request on purpose. Enable spawns cloudflared and then
+	// waits out its own budgets (90s for the quick-tunnel URL, 60s for the
+	// health probe); running that on r.Context() meant a browser that gave up
+	// waiting, or a navigated-away tab, cancelled the start mid-flight — the
+	// log showed `WaitForHealth: context canceled` with a live connector it
+	// then abandoned. The operator's cancel is /api/tunnel/disable, which sets
+	// the token Enable polls, not a dropped HTTP connection.
+	res, err := tunnel.Enable(context.WithoutCancel(r.Context()), tunnel.Options{
 		CustomShortID: req.ShortID,
 		Token:         req.Token,
 		CustomDomain:  req.CustomDomain,
@@ -197,6 +206,15 @@ func (h *DashboardHandler) HandleTunnelEnable(w http.ResponseWriter, r *http.Req
 		},
 	})
 	if err != nil {
+		// A start already in flight is not a failure: a quick tunnel waits up
+		// to 90 seconds for its URL, and a second click during that window is
+		// a retry hint. 409 lets the dashboard say "starting" instead of
+		// painting a 500. Retrying here would also spawn a second cloudflared
+		// and earn a Cloudflare 429, so it must not be attempted.
+		if errors.Is(err, tunnel.ErrSpawnInProgress) {
+			writePlainError(w, http.StatusConflict, "A tunnel start is already in progress. Wait for it to finish instead of starting another.")
+			return
+		}
 		// The dashboard shows this message in a toast that disappears; the
 		// console log is the only place the full cause survives.
 		log.Error("tunnel", "enable failed", "error", err, "shortId", req.ShortID, "mode", modeOf(req))

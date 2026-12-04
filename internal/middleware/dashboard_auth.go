@@ -7,6 +7,7 @@ import (
 	"9router/proxy/internal/keikey"
 	"context"
 	"net/http"
+	"time"
 )
 
 // RequireDashboardAuth gates the dashboard REST API behind the login session
@@ -59,6 +60,7 @@ func IsAlwaysProtectedPath(path string) bool {
 		// disabled still must not expose it to anyone who can reach the port.
 		"/api/system/restart",
 		"/admin/health/reset",
+		"/api/oauth/commandcode/auto-import",
 		"/api/oauth/cursor/auto-import",
 		"/api/oauth/kiro/auto-import":
 		return true
@@ -199,7 +201,13 @@ func RequireDashboardAuth(repo *db.Repo) func(http.Handler) http.Handler {
 				return
 			}
 			if key := ExtractApiKey(r); key != "" {
-				if obj, err := repo.GetApiKeyByKey(key); err == nil && obj != nil && obj.IsActive == 1 {
+				obj, err := repo.GetApiKeyByKey(key)
+				if err == nil && obj == nil {
+					if hashed, hashErr := repo.FindApiKeyByLookup(keikey.LookupHash(key)); hashErr == nil && hashed != nil && verifyApiKey(key, hashed) {
+						obj = hashed
+					}
+				}
+				if err == nil && obj != nil && obj.IsActive == 1 && !isApiKeyExpired(obj, time.Now()) {
 					// A share link hands an API key to an untrusted party. That
 					// key is data-plane only: admitting it here would let the
 					// recipient rewrite its own limits, mint unrestricted keys,

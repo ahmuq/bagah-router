@@ -55,6 +55,10 @@ func stubNoTailscale(t *testing.T) {
 }
 
 func TestHandleTunnelEndpoints(t *testing.T) {
+	// The tunnel state file is the authority for the live hostname, so without
+	// an isolated DATA_DIR this test reads the developer's real tunnel and the
+	// settings-fallback assertion below describes someone else's gateway.
+	t.Setenv("DATA_DIR", t.TempDir())
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()
 

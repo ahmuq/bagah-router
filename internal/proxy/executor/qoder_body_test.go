@@ -118,6 +118,51 @@ func qoderFixture(t *testing.T) QoderCosyCreds {
 	return creds
 }
 
+// Qoder rejects role:developer (400 invalid_parameter) and ignores top-level
+// system on format=openai models, reading system instructions from a leading
+// role:system message. Fold system + developer into one combined string placed
+// in both top-level system and messages[0], with no raw developer role left.
+func TestForwardQoder_HoistsDeveloperIntoSystem(t *testing.T) {
+	creds := qoderFixture(t)
+	srv, got := qoderCaptureServer(t, qoderSSE(qoderChunk(`{"content":"ok"}`, `"stop"`), "[DONE]"))
+
+	rec := httptest.NewRecorder()
+	req := &Request{
+		Ctx:      t.Context(),
+		Client:   srv.Client(),
+		Config:   &providers.ProviderConfig{BaseURL: srv.URL},
+		APIKey:   creds.AuthToken,
+		ConnData: map[string]any{"userId": creds.UserID, "machineId": creds.MachineID},
+		Body:     []byte(`{"model":"qd/qfmodel","messages":[{"role":"system","content":"SYS"},{"role":"developer","content":"DEV"},{"role":"user","content":"go"}],"stream":false,"max_tokens":10}`),
+	}
+	if err := ForwardQoder(rec, req); err != nil {
+		t.Fatalf("ForwardQoder: %v", err)
+	}
+	payload := qoderDecodeCaptured(t, got.Body)
+	system, _ := payload["system"].(string)
+	if !strings.Contains(system, "SYS") || !strings.Contains(system, "DEV") {
+		t.Errorf("system = %q, want both system and developer prompts", system)
+	}
+	messages, _ := payload["messages"].([]any)
+	if len(messages) != 2 {
+		t.Fatalf("messages = %d, want 2 (leading combined system + user)", len(messages))
+	}
+	first, _ := messages[0].(map[string]any)
+	if first["role"] != "system" || first["content"] != system {
+		t.Errorf("messages[0] = %v, want role:system matching top-level system %q", first, system)
+	}
+	for i, msg := range messages {
+		m, _ := msg.(map[string]any)
+		role, _ := m["role"].(string)
+		if role == "developer" {
+			t.Errorf("messages[%d] still carries %q role", i, role)
+		}
+		if i > 0 && role == "system" {
+			t.Errorf("messages[%d] carries duplicate %q role", i, role)
+		}
+	}
+}
+
 // The core of issue #121: what reaches Qoder must be a Qoder payload, not the
 // client's OpenAI body. Every key here is one Qoder's router needs to match a
 // flow — missing any of them is the 400 the issue reports.
@@ -207,6 +252,15 @@ func TestForwardQoder_DerivesStableIdentities(t *testing.T) {
 		[]byte(`{"model":"qoder/qfmodel","messages":[{"role":"user","content":"something else"}]}`))
 	if other.RecordID == first.RecordID {
 		t.Error("chat_record_id must change with the conversation")
+	}
+
+	// A different system prompt on the same user turn must not reuse the record id.
+	withSysA := buildQoderPayload(t, creds,
+		[]byte(`{"model":"qoder/qfmodel","messages":[{"role":"system","content":"persona A"},{"role":"user","content":"say pong"}]}`))
+	withSysB := buildQoderPayload(t, creds,
+		[]byte(`{"model":"qoder/qfmodel","messages":[{"role":"system","content":"persona B"},{"role":"user","content":"say pong"}]}`))
+	if withSysA.RecordID == withSysB.RecordID {
+		t.Error("chat_record_id must change with the system prompt")
 	}
 
 	// The wire prefix is not part of the key: qoder/x and x are one model.

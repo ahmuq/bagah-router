@@ -15,6 +15,7 @@
   import CliToolsView from './components/CliToolsView.svelte'
   import CombosView from './components/combos/CombosView.svelte'
   import ConnectionsView from './components/connections/ConnectionsView.svelte'
+  import ModelsView from './components/ModelsView.svelte'
   import OAuthCallbackView from './components/connections/OAuthCallbackView.svelte'
   import OverviewView from './components/OverviewView.svelte'
   import ModelLabView from './components/ModelLabView.svelte'
@@ -396,6 +397,7 @@
     login: { title: 'Login', description: 'Authenticate to access 9router-go' },
     endpoint: { title: 'Endpoint & Key', description: 'API endpoint and key configuration' },
     connections: { title: 'Providers & Endpoints', description: 'Manage your AI provider connections' },
+    models: { title: 'Models', description: 'Choose which models /v1/models publishes' },
     combos: { title: 'Combo & Routing', description: 'Model combos and failover strategies' },
     // The two moved tabs are sections of the Usage page, so the TopBar keeps
     // the Usage title and the section's own header below it names the section.
@@ -559,6 +561,8 @@
                 onSelectProvider={(id) => navigate('connections', false, id)}
                 onBackToOverview={() => navigate('connections', false, null)}
               />
+            {:else if activeTab === 'models'}
+              <ModelsView onOpenProviders={() => navigate('connections')} />
             {:else if activeTab === 'combos'}
               <CombosView {combos} {connections} {providerNodes} onRefresh={loadData} bind:isCreatingOpen={isCreateComboOpen} />
             {:else if activeTab === 'analytics' || activeTab === 'usage-cache' || activeTab === 'usage-compression'}
