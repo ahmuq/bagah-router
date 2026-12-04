@@ -10,6 +10,8 @@ import (
 	json "encoding/json/v2"
 
 	"9router/proxy/internal/clientconfig"
+	"9router/proxy/internal/db"
+	chathandlers "9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/handlerutil"
 )
 
@@ -35,10 +37,20 @@ type cliToolSettingsRequest struct {
 }
 
 // CLIToolHandler serves the per-client settings routes.
-type CLIToolHandler struct{}
+//
+// repo backs the API-key fallback: a caller that sends no key (or the old
+// placeholder) resolves to the first active dashboard key, so a deployment
+// with requireApiKey=true does not get a config the gateway rejects.
+type CLIToolHandler struct {
+	chat *chathandlers.ChatHandler
+	repo *db.Repo
+}
 
-// NewCLIToolHandler returns a CLIToolHandler.
-func NewCLIToolHandler() *CLIToolHandler { return &CLIToolHandler{} }
+// NewCLIToolHandler returns a CLIToolHandler. chat and repo may be nil in
+// tests; the key fallback then resolves empty.
+func NewCLIToolHandler(chat *chathandlers.ChatHandler, repo *db.Repo) *CLIToolHandler {
+	return &CLIToolHandler{chat: chat, repo: repo}
+}
 
 // toolFromPath pulls the client id out of "/api/cli-tools/<tool>-settings".
 func toolFromPath(path string) string {
@@ -181,7 +193,7 @@ func (h *CLIToolHandler) HandleCLIToolPost(w http.ResponseWriter, r *http.Reques
 	}
 	opts := clientconfig.Options{
 		BaseURL: baseURL,
-		APIKey:  strings.TrimSpace(req.APIKey),
+		APIKey:  resolveCLIKey(h.repo, req.APIKey, nil),
 		Model:   strings.TrimSpace(req.Model),
 		Tiers:   req.Tiers,
 	}

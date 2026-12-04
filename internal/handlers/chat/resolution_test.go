@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"testing"
 
@@ -60,7 +61,7 @@ func TestResolveModelEntry_ValidProviderSlashModel(t *testing.T) {
 	repo := db.NewRepo(database)
 	h := NewChatHandler(repo)
 
-	info := h.resolveModelEntry("deepseek/deepseek-chat")
+	info := h.resolveModelEntry(context.Background(), "deepseek/deepseek-chat")
 	if info == nil {
 		t.Fatal("expected non-nil ModelInfo")
 	}
@@ -76,7 +77,7 @@ func TestResolveModelEntry_NoSlashReturnsNil(t *testing.T) {
 	h := NewChatHandler(repo)
 
 	// Non-existent combo name returns nil.
-	if info := h.resolveModelEntry("no-such-combo-name"); info != nil {
+	if info := h.resolveModelEntry(context.Background(), "no-such-combo-name"); info != nil {
 		t.Errorf("expected nil for non-existent combo, got %+v", info)
 	}
 }
@@ -98,7 +99,7 @@ func TestResolveModelEntry_NestedCombo(t *testing.T) {
 		"outer", "free-tier", "fallback", string(outerModels), "2026-07-19T00:00:00Z", "2026-07-19T00:00:00Z")
 
 	// resolveModelEntry("free-tier") should resolve via nested combo.
-	info := h.resolveModelEntry("free-tier")
+	info := h.resolveModelEntry(context.Background(), "free-tier")
 	if info == nil {
 		t.Fatal("expected non-nil for nested combo name")
 	}
@@ -120,7 +121,7 @@ func TestResolveModelEntry_AliasResolved(t *testing.T) {
 	h := NewChatHandler(repo)
 
 	// "ds" is an alias for "deepseek"
-	info := h.resolveModelEntry("ds/deepseek-chat")
+	info := h.resolveModelEntry(context.Background(), "ds/deepseek-chat")
 	if info == nil {
 		t.Fatal("expected non-nil ModelInfo for aliased provider")
 	}
@@ -150,7 +151,7 @@ func TestResolvePrefixProvider_ResolvesConnection(t *testing.T) {
 	repo := db.NewRepo(database)
 	h := NewChatHandler(repo)
 
-	info := h.resolvePrefixProvider("bn", "claude-sonnet-4.5")
+	info := h.resolvePrefixProvider(context.Background(), "bn", "claude-sonnet-4.5")
 	if info == nil {
 		t.Fatal("expected non-nil ModelInfo for prefix provider")
 	}
@@ -200,7 +201,7 @@ func TestResolveModel_CustomPrefixShadowing_BuiltinAlias(t *testing.T) {
 	h := NewChatHandler(repo)
 
 	// 1. "oa/deepseek-v4-flash" must route to openai-compatible-chat-f494, NOT "openai"
-	infoOA, err := h.resolveModel("oa/deepseek-v4-flash")
+	infoOA, err := h.resolveModel(context.Background(), "oa/deepseek-v4-flash")
 	if err != nil {
 		t.Fatalf("resolveModel oa error: %v", err)
 	}
@@ -215,7 +216,7 @@ func TestResolveModel_CustomPrefixShadowing_BuiltinAlias(t *testing.T) {
 	}
 
 	// 2. "cc/glm-5.3" must route to openai-compatible-chat-cc99, NOT "claude"
-	infoCC, err := h.resolveModel("cc/glm-5.3")
+	infoCC, err := h.resolveModel(context.Background(), "cc/glm-5.3")
 	if err != nil {
 		t.Fatalf("resolveModel cc error: %v", err)
 	}
@@ -227,7 +228,7 @@ func TestResolveModel_CustomPrefixShadowing_BuiltinAlias(t *testing.T) {
 	}
 
 	// 3. Bare alias check "oa" resolves to custom provider node
-	infoBare, err := h.resolveModel("oa")
+	infoBare, err := h.resolveModel(context.Background(), "oa")
 	if err != nil {
 		t.Fatalf("resolveModel bare 'oa' error: %v", err)
 	}
@@ -252,7 +253,7 @@ func TestResolveModel_CustomPrefix_NoConnections_ReportsNodeID(t *testing.T) {
 	h := NewChatHandler(repo)
 
 	// Since openai has no connections, resolveModel should pin to custom node ID
-	info, err := h.resolveModel("oa/deepseek-v4-flash")
+	info, err := h.resolveModel(context.Background(), "oa/deepseek-v4-flash")
 	if err != nil {
 		t.Fatalf("resolveModel error: %v", err)
 	}
@@ -267,7 +268,7 @@ func TestResolvePrefixProvider_UnknownPrefixReturnsNil(t *testing.T) {
 	repo := db.NewRepo(database)
 	h := NewChatHandler(repo)
 
-	if info := h.resolvePrefixProvider("zzz-unknown", "model"); info != nil {
+	if info := h.resolvePrefixProvider(context.Background(), "zzz-unknown", "model"); info != nil {
 		t.Errorf("expected nil for unknown prefix, got %+v", info)
 	}
 }
@@ -279,7 +280,7 @@ func TestResolveModel_CommonProviderFallback(t *testing.T) {
 	h := NewChatHandler(repo)
 
 	// "deepseek-chat" has no slash/alias/combo, but deepseek has a seeded connection.
-	info, err := h.resolveModel("deepseek-chat")
+	info, err := h.resolveModel(context.Background(), "deepseek-chat")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -304,7 +305,7 @@ func TestResolveModel_ComboWithNestedComboName(t *testing.T) {
 	database.Exec(`INSERT INTO combos (id, name, kind, models, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`,
 		"out1", "combo-wombo", "fallback", string(outerModels), "2026-07-19T00:00:00Z", "2026-07-19T00:00:00Z")
 
-	info, err := h.resolveModel("combo-wombo")
+	info, err := h.resolveModel(context.Background(), "combo-wombo")
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -329,7 +330,7 @@ func TestFlattenComboModels_ExpandsNested(t *testing.T) {
 	database.Exec(`INSERT INTO combos (id, name, kind, models, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`,
 		"ft1", "free-tier", "fallback", string(inner), "2026-07-19T00:00:00Z", "2026-07-19T00:00:00Z")
 
-	flat, err := h.flattenComboModels([]string{"free-tier", "openai/gpt-4"})
+	flat, err := h.flattenComboModels(context.Background(), []string{"free-tier", "openai/gpt-4"})
 	if err != nil {
 		t.Fatalf("flatten error: %v", err)
 	}
@@ -362,7 +363,7 @@ func TestFlattenComboModels_DeeplyNested(t *testing.T) {
 		"c-mid", "mid-combo", "fallback", string(mid), "2026-07-19T00:00:00Z", "2026-07-19T00:00:00Z")
 
 	// super-combo -> ["mid-combo", "openai/gpt-4o"]
-	flat, err := h.flattenComboModels([]string{"mid-combo", "openai/gpt-4o"})
+	flat, err := h.flattenComboModels(context.Background(), []string{"mid-combo", "openai/gpt-4o"})
 	if err != nil {
 		t.Fatalf("flatten error: %v", err)
 	}
@@ -389,7 +390,7 @@ func TestFlattenComboModels_DedupesConsecutive(t *testing.T) {
 		"in1", "inner-only", "fallback", string(inner), "2026-07-19T00:00:00Z", "2026-07-19T00:00:00Z")
 
 	// ["inner-only", "deepseek/deepseek-chat"] both expand to the same leaf.
-	flat, err := h.flattenComboModels([]string{"inner-only", "deepseek/deepseek-chat"})
+	flat, err := h.flattenComboModels(context.Background(), []string{"inner-only", "deepseek/deepseek-chat"})
 	if err != nil {
 		t.Fatalf("flatten error: %v", err)
 	}
@@ -411,7 +412,7 @@ func TestFlattenComboModels_Cycle(t *testing.T) {
 	database.Exec(`INSERT INTO combos (id, name, kind, models, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`,
 		"cb", "combo-b", "fallback", string(b), "2026-07-19T00:00:00Z", "2026-07-19T00:00:00Z")
 
-	if _, err := h.flattenComboModels([]string{"combo-a"}); err == nil {
+	if _, err := h.flattenComboModels(context.Background(), []string{"combo-a"}); err == nil {
 		t.Fatal("expected cycle error when no concrete models remain")
 	}
 }
@@ -427,7 +428,7 @@ func TestFlattenComboModels_GracefulCycleRecovery(t *testing.T) {
 	database.Exec(`INSERT INTO combos (id, name, kind, models, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`,
 		"cself", "combo-self", "fallback", string(selfList), "2026-07-19T00:00:00Z", "2026-07-19T00:00:00Z")
 
-	flat, err := h.flattenComboModels([]string{"combo-self"})
+	flat, err := h.flattenComboModels(context.Background(), []string{"combo-self"})
 	if err != nil {
 		t.Fatalf("expected graceful cycle recovery, got error: %v", err)
 	}
@@ -457,7 +458,7 @@ func TestResolveModel_UnresolvableReturnsError(t *testing.T) {
 	repo := db.NewRepo(database)
 	h := NewChatHandler(repo)
 
-	_, err := h.resolveModel("gemini-unknown-model")
+	_, err := h.resolveModel(context.Background(), "gemini-unknown-model")
 	if err == nil {
 		t.Error("expected error for unresolvable model with no connections")
 	}
@@ -469,7 +470,7 @@ func TestResolveModel_BareCodexAutoReview(t *testing.T) {
 	repo := db.NewRepo(database)
 	h := NewChatHandler(repo)
 
-	info, err := h.resolveModel("codex-auto-review")
+	info, err := h.resolveModel(context.Background(), "codex-auto-review")
 	if err != nil {
 		t.Fatalf("expected codex-auto-review to resolve, got error: %v", err)
 	}
@@ -485,7 +486,7 @@ func TestResolveModel_StandardPrefixes(t *testing.T) {
 	h := NewChatHandler(repo)
 
 	// oc/ prefix resolves to opencode
-	info1, err := h.resolveModel("oc/space-bunny-free")
+	info1, err := h.resolveModel(context.Background(), "oc/space-bunny-free")
 	if err != nil {
 		t.Fatalf("expected oc/space-bunny-free to resolve, got error: %v", err)
 	}
@@ -494,7 +495,7 @@ func TestResolveModel_StandardPrefixes(t *testing.T) {
 	}
 
 	// ag/ prefix resolves to antigravity
-	info2, err := h.resolveModel("ag/gemini-3.8-flash-high")
+	info2, err := h.resolveModel(context.Background(), "ag/gemini-3.8-flash-high")
 	if err != nil {
 		t.Fatalf("expected ag/gemini-3.8-flash-high to resolve, got error: %v", err)
 	}
@@ -503,7 +504,7 @@ func TestResolveModel_StandardPrefixes(t *testing.T) {
 	}
 
 	// antigravity/ prefix resolves to antigravity
-	info3, err := h.resolveModel("antigravity/gemini-3.8-flash")
+	info3, err := h.resolveModel(context.Background(), "antigravity/gemini-3.8-flash")
 	if err != nil {
 		t.Fatalf("expected antigravity/gemini-3.8-flash to resolve, got error: %v", err)
 	}
@@ -518,7 +519,7 @@ func TestResolveModel_StrictProviderIsolation(t *testing.T) {
 	h := NewChatHandler(db.NewRepo(database))
 
 	// ag/ prefix must strictly resolve to antigravity, never hijack to opencode
-	info, err := h.resolveModel("ag/muse-spark-1.3-contributor-free")
+	info, err := h.resolveModel(context.Background(), "ag/muse-spark-1.3-contributor-free")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -528,7 +529,7 @@ func TestResolveModel_StrictProviderIsolation(t *testing.T) {
 
 	// resolveModelEntryGuarded is the path the six combo callers use; without
 	// this the routing fix was only covered through resolveModel.
-	entry := h.resolveModelEntry("ag/muse-spark-1.3-contributor-free")
+	entry := h.resolveModelEntry(context.Background(), "ag/muse-spark-1.3-contributor-free")
 	if entry == nil || entry.Provider != "antigravity" {
 		t.Fatalf("resolveModelEntry: expected antigravity, got %+v", entry)
 	}
@@ -561,7 +562,7 @@ func TestResolveModel_ComboWinsOverCodexSlugInference(t *testing.T) {
 
 	for _, id := range []string{"gpt-5.2-codex", "gpt-5.3-codex"} {
 		t.Run(id, func(t *testing.T) {
-			info, err := h.resolveModel(id)
+			info, err := h.resolveModel(context.Background(), id)
 			if err != nil {
 				t.Fatalf("resolveModel(%q) error = %v", id, err)
 			}
@@ -582,7 +583,7 @@ func TestResolveModel_CodexSlugStillResolvesWithoutCombo(t *testing.T) {
 	defer cleanup()
 	h := NewChatHandler(db.NewRepo(database))
 
-	info, err := h.resolveModel("gpt-5.3-codex")
+	info, err := h.resolveModel(context.Background(), "gpt-5.3-codex")
 	if err != nil {
 		t.Fatalf("resolveModel error = %v", err)
 	}

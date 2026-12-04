@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"testing"
 
@@ -27,7 +28,7 @@ func TestResolveModelAliasFirst(t *testing.T) {
 
 	t.Run("slashed alias resolves to its provider target", func(t *testing.T) {
 		setAlias("bansos/DeepSeek-V4.1", "deepseek/deepseek-chat")
-		info, err := h.resolveModel("bansos/DeepSeek-V4.1")
+		info, err := h.resolveModel(context.Background(), "bansos/DeepSeek-V4.1")
 		if err != nil {
 			t.Fatalf("resolveModel: %v", err)
 		}
@@ -38,7 +39,7 @@ func TestResolveModelAliasFirst(t *testing.T) {
 
 	t.Run("alias chains follow to the final target", func(t *testing.T) {
 		setAlias("bansos/short", "bansos/DeepSeek-V4.1")
-		info, err := h.resolveModel("bansos/short")
+		info, err := h.resolveModel(context.Background(), "bansos/short")
 		if err != nil {
 			t.Fatalf("resolveModel: %v", err)
 		}
@@ -50,7 +51,7 @@ func TestResolveModelAliasFirst(t *testing.T) {
 	t.Run("alias cycle terminates", func(t *testing.T) {
 		setAlias("bansos/a", "bansos/b")
 		setAlias("bansos/b", "bansos/a")
-		if _, err := h.resolveModel("bansos/a"); err == nil {
+		if _, err := h.resolveModel(context.Background(), "bansos/a"); err == nil {
 			// A cycle has no concrete provider: an error is the honest answer,
 			// and either way the call must terminate.
 			t.Fatalf("cycle resolved without error")

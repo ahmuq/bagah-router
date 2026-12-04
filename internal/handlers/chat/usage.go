@@ -631,8 +631,15 @@ func extractRequestMessages(body []byte) []map[string]string {
 	if err := json.Unmarshal(body, &req); err != nil || len(req.Messages) == 0 {
 		return nil
 	}
-	msgs := make([]map[string]string, 0, len(req.Messages))
-	for _, m := range req.Messages {
+	return extractMessagesForLogging(req.Messages)
+}
+
+func extractMessagesForLogging(messages []translator.OpenAIMessage) []map[string]string {
+	if len(messages) == 0 {
+		return nil
+	}
+	msgs := make([]map[string]string, 0, len(messages))
+	for _, m := range messages {
 		content := extractContent(m.Content)
 		content = truncateDetailText(content, constants.MaxMessageContentLen, "...")
 		msgs = append(msgs, map[string]string{"role": m.Role, "content": content})
@@ -931,6 +938,7 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig, savedTokens int) string
 	hasHeadroom := false
 	hasDedup := false
 	hasCompact := false
+	hasCleanup := false
 
 	if ts != nil {
 		if ts.RTKEnabled() {
@@ -942,6 +950,7 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig, savedTokens int) string
 		hasHeadroom = ts.HeadroomEnabled()
 		hasDedup = ts.DedupEnabled()
 		hasCompact = ts.CompactEnabled()
+		hasCleanup = ts.SafeCleanupEnabled()
 	}
 
 	personaCount := 0
@@ -967,6 +976,9 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig, savedTokens int) string
 	if hasCompact {
 		stageCount++
 	}
+	if hasCleanup {
+		stageCount++
+	}
 	if hasHeadroom {
 		stageCount++
 	}
@@ -981,6 +993,9 @@ func resolveCompressionMode(ts *shared.TokenSaverConfig, savedTokens int) string
 	}
 	if hasCompact {
 		return "compact"
+	}
+	if hasCleanup {
+		return "cleanup"
 	}
 	if hasCaveman {
 		return "caveman"

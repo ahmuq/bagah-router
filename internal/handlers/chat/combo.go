@@ -887,7 +887,7 @@ func (h *ChatHandler) fallbackComboTargets(comboName string, visited map[string]
 		if err := json.Unmarshal([]byte(combo.Models), &fbModels); err != nil || len(fbModels) == 0 {
 			continue
 		}
-		flattened, err := h.flattenComboModels(fbModels)
+		flattened, err := h.flattenComboModels(context.Background(), fbModels)
 		if err != nil || len(flattened) == 0 {
 			continue
 		}
@@ -1030,7 +1030,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 		// relative order behind it.
 		if prefs := providerPreferencesFromContext(ctx); prefs.active() {
 			prefixToNode, _ := h.nodePrefixToIDMap()
-			models = prefs.reorder(models, prefixToNode)
+			models = prefs.reorder(models, prefixToNode, h.providerSortMetrics(prefs.Sort))
 		}
 	}
 
@@ -1057,14 +1057,14 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 		}
 
 		for i, entry := range models {
-			modelInfo := h.resolveModelEntry(entry)
+			modelInfo := h.resolveModelEntry(ctx, entry)
 			if modelInfo == nil {
 				continue
 			}
 			isLastModel := i == len(models)-1
 
 			// Skip unavailable (model-locked) providers
-			if !h.Repo.IsProviderAvailable(ctx, modelInfo.Provider, modelInfo.Model) {
+			if !h.Repo.ProviderAvailableForRequest(ctx, modelInfo.Provider, modelInfo.Model) {
 				log.Warn("combo", "skip unhealthy", "provider", modelInfo.Provider, "model", modelInfo.Model)
 				if lastErr == nil {
 					lastErr = &upstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(`{"error":{"message":"all connections for this provider are rate-limited","type":"rate_limit_error","code":429}}`)}
@@ -1514,7 +1514,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 		// relative order behind it.
 		if prefs := providerPreferencesFromContext(ctx); prefs.active() {
 			prefixToNode, _ := h.nodePrefixToIDMap()
-			models = prefs.reorder(models, prefixToNode)
+			models = prefs.reorder(models, prefixToNode, h.providerSortMetrics(prefs.Sort))
 		}
 	}
 
@@ -1541,14 +1541,14 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 		}
 
 		for i, entry := range models {
-			modelInfo := h.resolveModelEntry(entry)
+			modelInfo := h.resolveModelEntry(ctx, entry)
 			if modelInfo == nil {
 				continue
 			}
 			isLastModel := i == len(models)-1
 
 			// Skip unavailable (model-locked) providers
-			if !h.Repo.IsProviderAvailable(ctx, modelInfo.Provider, modelInfo.Model) {
+			if !h.Repo.ProviderAvailableForRequest(ctx, modelInfo.Provider, modelInfo.Model) {
 				log.Warn("combo", "skip unhealthy", "provider", modelInfo.Provider, "model", modelInfo.Model)
 				if lastErr == nil {
 					lastErr = &upstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(`{"error":{"message":"all connections for this provider are rate-limited","type":"rate_limit_error","code":429}}`)}
@@ -1666,7 +1666,10 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 				if cfg, err := h.getProviderConfigCtx(ctx, modelInfo.Provider, nil); err == nil {
 					providerCfg = cfg
 				}
-				upstreamClaude := modelInfo.Provider == "claude" || modelInfo.Provider == "anthropic" || strings.HasPrefix(modelInfo.Provider, "anthropic-compatible-") || servesClaudeMessages(modelInfo.Provider, providerCfg)
+				upstreamClaude := modelInfo.Provider == "claude" || modelInfo.Provider == "anthropic" ||
+					strings.HasPrefix(modelInfo.Provider, "anthropic-compatible-") ||
+					servesClaudeMessages(modelInfo.Provider, providerCfg) ||
+					(providerCfg != nil && providerCfg.ClaudeMessagesURL != "")
 				translateResp := !upstreamClaude && !translator.IsResponsesClient(ctx)
 
 				fwdErr := h.tryForwardWithConnection(forwardRequestParams{
@@ -2146,7 +2149,7 @@ func (h *ChatHandler) handleFusion(ctx context.Context, w http.ResponseWriter, b
 		return
 	}
 
-	modelInfo := h.resolveModelEntry(judgeModel)
+	modelInfo := h.resolveModelEntry(ctx, judgeModel)
 	if modelInfo == nil {
 		handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("unresolved judge model: %s", judgeModel))
 		return
