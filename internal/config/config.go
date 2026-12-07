@@ -66,6 +66,11 @@ func NewViperWithFile(configFile string) *viper.Viper {
 				_ = os.Setenv("MAX_JSON_BODY_SIZE_MB", val)
 			}
 		}
+		if os.Getenv("FETCH_CONNECT_TIMEOUT_MS") == "" {
+			if val := strings.TrimSpace(v.GetString("FETCH_CONNECT_TIMEOUT_MS")); val != "" {
+				_ = os.Setenv("FETCH_CONNECT_TIMEOUT_MS", val)
+			}
+		}
 	}
 
 	return v

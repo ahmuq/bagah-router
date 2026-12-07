@@ -539,7 +539,15 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		}
 	}
 
-	evidence := estimateUsageEvidence(usage, requestBody, respContent)
+	// The repair runs before the evidence is derived, and the counter it fills
+	// is tagged by hand rather than left to the derivation: a filled input
+	// arrives as a positive count, which the derivation would otherwise read as
+	// reported (#1758).
+	repairedInput := repairTrailingInput(usage, requestBody)
+	evidence := deriveUsageEvidence(usage, requestBody, respContent)
+	if repairedInput {
+		evidence.Input = usageFieldEvidence{Source: usageEstimated, Method: "body_estimate"}
+	}
 	// The generation-rate numerator: set after the fallback estimate so a turn
 	// whose upstream reported no usage still logs a rate consistent with the
 	// completion count actually billed.

@@ -114,7 +114,12 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := thinking.WithSuffixIntent(h.newResponsesContext(r, modelName, modelInfo, &body), suffixIntent)
+	ctx, convErr := h.newResponsesContext(r, modelName, modelInfo, &body)
+	if convErr != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, convErr.Error())
+		return
+	}
+	ctx = thinking.WithSuffixIntent(ctx, suffixIntent)
 	// The parsed provider preferences ride ctx so the combo fallback loop
 	// can reapply the client's order after the operator's strategy ranked.
 	ctx = withProviderPreferences(ctx, prefs)
@@ -192,7 +197,7 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 // cannot travel back to Responses. When the upstream speaks Responses natively
 // nothing is touched at all: upstream makes the same call by skipping
 // translation when the source format already equals the target format.
-func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string, modelInfo *ModelInfo, body *[]byte) context.Context {
+func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string, modelInfo *ModelInfo, body *[]byte) (context.Context, error) {
 	ctx := handlerutil.WithSessionID(r.Context(), handlerutil.ExtractSessionID(r))
 	// X-9Router-Token-Saver: off|0|false|bypass opts the whole request out of
 	// every token saver; the flag travels on ctx to applyTokenSavers.
@@ -218,20 +223,26 @@ func (h *ChatHandler) newResponsesContext(r *http.Request, requestedModel string
 	providerCfg, err := h.getProviderConfigCtx(ctx, modelInfo.Provider, nil)
 	if err == nil && executor.UpstreamSpeaksResponses(modelInfo.Provider, modelInfo.Model, providerCfg) {
 		log.Debug("chat", "responses passthrough", "provider", modelInfo.Provider, "model", modelInfo.Model)
-		return ctx
+		return ctx, nil
 	}
 
 	converted, err := translator.ResponsesToChatRequest(*body)
 	if err != nil {
+		// A fail-closed allowed_tools filter is a client error, not a gateway
+		// fault: surface it as a 4xx instead of forwarding a body the provider
+		// would reject.
+		if errors.Is(err, translator.ErrInvalidToolChoice) {
+			return nil, err
+		}
 		log.Error("chat", "responses request conversion failed", "error", err)
-		return ctx
+		return ctx, nil
 	}
 	if !converted.Converted {
-		return ctx
+		return ctx, nil
 	}
 	*body = converted.Body
 	ctx = translator.WithCustomToolNames(ctx, converted.CustomToolNames)
-	return translator.WithResponsesBridge(ctx)
+	return translator.WithResponsesBridge(ctx), nil
 }
 
 // handleResponsesSingleModel forwards a prepared Responses request for a single

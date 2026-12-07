@@ -221,7 +221,10 @@ var modelsListURL = map[string]string{
 	// SumoPod exposes the standard OpenAI /v1/models catalogue (auth required,
 	// same contract as tokenharbor/dahl).
 	"sumopod": "https://ai.sumopod.com/v1/models",
-	"nous":    "https://inference-api.nousresearch.com/v1/models",
+	// Helbi answers 401 without a key, so the live catalogue is reachable only
+	// from a stored connection — the same keyed contract as sumopod.
+	"helbi": "https://api.helbi.id/v1/models",
+	"nous":  "https://inference-api.nousresearch.com/v1/models",
 	// Command Code publishes its whole Provider API catalogue on the standard
 	// OpenAI /v1/models shape, keyless: every id it sells, the free tiers
 	// included (reflection/beam:free, stealth/glyph-cluster:free,
@@ -513,6 +516,14 @@ var KnownProviders = map[string]ProviderConfig{
 	},
 	"sumopod": {
 		BaseURL:    "https://ai.sumopod.com/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
+	// Helbi — Indonesian OpenAI-compatible aggregator (api.helbi.id). One
+	// bearer key reaches every model; the catalogue at /v1/models requires the
+	// key, so it is wired as a live fetch rather than a static snapshot.
+	"helbi": {
+		BaseURL:    "https://api.helbi.id/v1/chat/completions",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
@@ -1228,6 +1239,13 @@ var KnownProviders = map[string]ProviderConfig{
 		BaseURL:    "https://api.jina.ai/v1/embeddings",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
+	},
+	"specstream": {
+		BaseURL:      "https://api.specstream.ai/v1/web-search",
+		AuthHeader:   "Authorization",
+		AuthScheme:   "bearer",
+		SearchURL:    "https://api.specstream.ai/v1/web-search",
+		SearchMethod: "GET",
 	},
 	"linkup": {
 		BaseURL:      "https://api.linkup.so/v1/search",
