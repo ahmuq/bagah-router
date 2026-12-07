@@ -218,6 +218,11 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Put("/jailbreak/presets/order", h.HandleReorderJailbreakPresets)
 		r.Post("/jailbreak/presets/upload", h.HandleUploadJailbreakPreset)
 
+		// Blocked IPs
+		r.Get("/blocked-ips", h.HandleListBlockedIPs)
+		r.Post("/blocked-ips", h.HandleBlockIP)
+		r.Delete("/blocked-ips", h.HandleUnblockIP)
+
 		// Models
 		r.Get("/models/custom", h.HandleGetCustomModels)
 		r.Get("/models/caps", h.HandleGetModelCaps)

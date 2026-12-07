@@ -71,6 +71,11 @@ func NewViperWithFile(configFile string) *viper.Viper {
 				_ = os.Setenv("FETCH_CONNECT_TIMEOUT_MS", val)
 			}
 		}
+		if os.Getenv("MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS") == "" {
+			if val := strings.TrimSpace(v.GetString("MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS")); val != "" {
+				_ = os.Setenv("MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS", val)
+			}
+		}
 	}
 
 	return v

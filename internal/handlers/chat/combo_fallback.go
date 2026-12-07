@@ -44,6 +44,23 @@ func upstreamErrorBody(message string) []byte {
 	return body
 }
 
+// preOutputQuotaBody words the terminal billing-quota refusal with the
+// upstream's structured code, so the account earns the quota cooldown
+// instead of a generic rate-limit lock.
+func preOutputQuotaBody(code, message string) []byte {
+	body, err := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"message": message,
+			"type":    code,
+			"code":    code,
+		},
+	})
+	if err != nil {
+		return upstreamErrorBody(message)
+	}
+	return body
+}
+
 // entryExcludes returns the connections one combo entry must not select: the
 // pass-wide exclusions plus the connections this entry already tried. The
 // tried set stays per entry on purpose — a connection that rejected this

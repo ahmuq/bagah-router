@@ -546,3 +546,58 @@ func TestGetJailbreakDocForModelResolvesKeyword(t *testing.T) {
 		t.Errorf("unrelated id got %+v, want nil", doc)
 	}
 }
+
+func TestResolveJailbreakDocBindingUnderAliasArmsCanonicalID(t *testing.T) {
+	repo := newJailbreakTestRepo(t)
+	if err := repo.SaveJailbreakPreset(&JailbreakDoc{ID: "ds", Name: "DS", Prompt: "ALIAS RULE"}); err != nil {
+		t.Fatalf("save preset: %v", err)
+	}
+	if err := repo.SetJailbreakModelPreset("cmc-goat/deepseek/deepseek-v4.1-flash", "ds", true); err != nil {
+		t.Fatalf("bind alias: %v", err)
+	}
+	for _, ids := range [][]string{
+		{"cmc-goat/deepseek/deepseek-v4.1-flash"},
+		{"commandcode-goat/deepseek/deepseek-v4.1-flash"},
+		{"claude-sonnet-5-5", "commandcode-goat/deepseek/deepseek-v4.1-flash"},
+	} {
+		doc, err := repo.ResolveJailbreakDoc(ids...)
+		if err != nil {
+			t.Fatalf("resolve %v: %v", ids, err)
+		}
+		if doc == nil || doc.Prompt != "ALIAS RULE" {
+			t.Errorf("ids %v got %+v, want the alias binding", ids, doc)
+		}
+	}
+}
+
+func TestResolveJailbreakDocLiteralBindingBeatsAliasExpansion(t *testing.T) {
+	repo := newJailbreakTestRepo(t)
+	for _, p := range []JailbreakDoc{
+		{ID: "alias", Name: "Alias", Prompt: "FROM ALIAS"},
+		{ID: "canon", Name: "Canon", Prompt: "FROM CANON"},
+	} {
+		if err := repo.SaveJailbreakPreset(&p); err != nil {
+			t.Fatalf("save %s: %v", p.ID, err)
+		}
+	}
+	if err := repo.SetJailbreakModelPreset("cmc-goat/deepseek/x", "alias", true); err != nil {
+		t.Fatalf("bind alias: %v", err)
+	}
+	if err := repo.SetJailbreakModelPreset("commandcode-goat/deepseek/x", "canon", true); err != nil {
+		t.Fatalf("bind canon: %v", err)
+	}
+	doc, err := repo.ResolveJailbreakDoc("commandcode-goat/deepseek/x")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if doc == nil || doc.Prompt != "FROM CANON" {
+		t.Errorf("canonical id got %+v, want its own binding", doc)
+	}
+	doc, err = repo.ResolveJailbreakDoc("cmc-goat/deepseek/x")
+	if err != nil {
+		t.Fatalf("resolve alias: %v", err)
+	}
+	if doc == nil || doc.Prompt != "FROM ALIAS" {
+		t.Errorf("alias id got %+v, want its own binding", doc)
+	}
+}

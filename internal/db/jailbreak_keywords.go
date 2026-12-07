@@ -10,7 +10,22 @@ import (
 	"strings"
 
 	"9router/proxy/internal/log"
+	"9router/proxy/internal/providers"
 )
+
+// canonicalBindingID rewrites a "provider/model" binding id onto the provider's
+// canonical id, leaving every other shape untouched. Ids with no "/" (a combo
+// name, a bare model) and ids whose prefix is not an alias come back as given.
+func canonicalBindingID(id string) string {
+	prefix, rest, ok := strings.Cut(id, "/")
+	if !ok || rest == "" {
+		return id
+	}
+	if canon := providers.ResolveAlias(prefix); canon != prefix {
+		return canon + "/" + rest
+	}
+	return id
+}
 
 // Keyword matching lets one preset cover a whole model family across providers
 // and combos instead of one armed id at a time. A preset carries keywords; any
@@ -363,6 +378,13 @@ func (r *Repo) buildJailbreakRuleset() (*jailbreakRuleset, error) {
 		return nil, fmt.Errorf("list jailbreak bindings: %w", err)
 	}
 	defer func() { _ = mRows.Close() }()
+	// Rows are collected first, then applied, because an alias expansion must
+	// never overwrite a binding the operator wrote under the canonical id.
+	type bindingRow struct {
+		id  string
+		cfg JailbreakModelConfig
+	}
+	var globalRows []bindingRow
 	for mRows.Next() {
 		var k, raw string
 		if err := mRows.Scan(&k, &raw); err != nil {
@@ -375,10 +397,24 @@ func (r *Repo) buildJailbreakRuleset() (*jailbreakRuleset, error) {
 		if cfg.PresetID == "" {
 			cfg.PresetID = jailbreakDocKey
 		}
-		rs.exact[strings.TrimPrefix(k, jailbreakModelPrefix)] = cfg
+		globalRows = append(globalRows, bindingRow{id: strings.TrimPrefix(k, jailbreakModelPrefix), cfg: cfg})
 	}
 	if err := mRows.Err(); err != nil {
 		return nil, fmt.Errorf("list jailbreak bindings: %w", err)
+	}
+	// A binding reaches two ids: the literal one the operator wrote and the
+	// canonical-provider spelling the request path resolves to ("cmc-goat/…"
+	// is forwarded as "commandcode-goat/…"). The literal entry wins, so an
+	// operator who wrote both gets exactly what they wrote for each.
+	for _, row := range globalRows {
+		rs.exact[row.id] = row.cfg
+	}
+	for _, row := range globalRows {
+		if canon := canonicalBindingID(row.id); canon != row.id {
+			if _, taken := rs.exact[canon]; !taken {
+				rs.exact[canon] = row.cfg
+			}
+		}
 	}
 
 	// Flatten the global exclude list first, then the per-preset rules in

@@ -58,6 +58,9 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing model")
 		return
 	}
+	if !validateModelHeaderValue(w, reqBody.Model) {
+		return
+	}
 
 	// Per-key model policy: 403 before any translation work or connection
 	// selection.
@@ -66,6 +69,10 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	// access gate below and the dispatcher — installed on the request context
 	// so the gate sees them.
 	r = r.WithContext(withRequestMemos(r.Context()))
+	// The caller's wire format is stamped on the context so the forward path
+	// can apply Claude-only rewrites (the MCP web-tool dedup) to a body that a
+	// later combo member may have left in another shape.
+	r = r.WithContext(translator.WithClientFormat(r.Context(), translator.ClientFormatClaude))
 	if !h.enforceModelAccess(w, r, modelName) {
 		return
 	}

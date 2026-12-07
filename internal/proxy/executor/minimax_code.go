@@ -9,8 +9,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"9router/proxy/internal/constants"
 	"9router/proxy/internal/providers"
 	"9router/proxy/internal/proxy"
 	"9router/proxy/internal/translator"
@@ -91,6 +93,26 @@ func quotaMessage(body []byte) string {
 	return ""
 }
 
+var minimaxCodeClientCache sync.Map
+
+func minimaxCodeClient(req *Request) *http.Client {
+	client := req.Client
+	timeout, ok := constants.ResolveMinimaxCodeResponseHeaderTimeout()
+	if !ok {
+		return client
+	}
+	key := struct {
+		client  *http.Client
+		timeout time.Duration
+	}{client, timeout}
+	if cached, ok := minimaxCodeClientCache.Load(key); ok {
+		return cached.(*http.Client)
+	}
+	derived := proxy.WithResponseHeaderTimeout(client, timeout)
+	actual, _ := minimaxCodeClientCache.LoadOrStore(key, derived)
+	return actual.(*http.Client)
+}
+
 // ForwardMinimaxCode serves a request on the mavis Messages endpoint.
 //
 // The endpoint speaks Claude Messages natively, so a /v1/messages client is
@@ -105,7 +127,7 @@ func ForwardMinimaxCode(w http.ResponseWriter, req *Request) error {
 		body = EnsureClaudeMessagesFor(body, "minimax-code", req.ModelName)
 	}
 
-	resp, err := proxy.DoRequest(reqCtx(req), req.Client, http.MethodPost,
+	resp, err := proxy.DoRequest(reqCtx(req), minimaxCodeClient(req), http.MethodPost,
 		minimaxCodeMessagesURL(req.Config), minimaxCodeHeaders(req), body)
 	if err != nil {
 		// DoRequest turns any non-200 into a typed error, so the credits

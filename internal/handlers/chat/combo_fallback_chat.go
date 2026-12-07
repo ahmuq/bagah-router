@@ -42,6 +42,10 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 	// noReplay ends the turn after a custom JSON business attempt, whose
 	// operation must never be repeated against another connection or model.
 	var noReplay bool
+	// inbandError records that the current candidate committed a
+	// provider-injected in-band error frame to the client; the chain stops
+	// rather than failing over after committed output.
+	var inbandError bool
 	var retry passRetry
 	settings := h.settingsForRequest(ctx)
 	// Connections that failed with a retryable status this request; remaining
@@ -343,6 +347,53 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 						}
 						continue
 					}
+					if errors.Is(fwdErr, internalproxy.ErrStreamingPreOutputQuota) {
+						// A 200 stream whose first frame is a structured
+						// billing-quota code is credential-scoped: the
+						// stream was never committed, so the failure is
+						// reversible. Park the sick account for the quota
+						// cooldown and rotate to the next combo member
+						// instead of stopping the chain.
+						log.Warn("combo", "pre-output billing-quota error, rotating to next member",
+							"provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
+						code := "insufficient_quota"
+						var quotaErr *internalproxy.PreOutputQuotaError
+						if errors.As(fwdErr, &quotaErr) && quotaErr.Code != "" {
+							code = quotaErr.Code
+						}
+						ue := &upstreamError{
+							StatusCode: http.StatusTooManyRequests,
+							Body:       preOutputQuotaBody(code, fwdErr.Error()),
+						}
+						h.recordModelCooldown(ctx, modelInfo.Provider, modelInfo.Model, connID, ue)
+						h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+						retry.note(ue)
+						lastErr = ue
+						break
+					}
+					if errors.Is(fwdErr, internalproxy.ErrStreamingInbandError) {
+						// A provider-injected in-band error is an explicit
+						// failure signal. The peeker already committed the
+						// error frame to the client, so stop the chain and
+						// do not fail over to the next combo member.
+						log.Warn("combo", "in-band upstream error, stopping chain, no failover",
+							"provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
+						var ue *upstreamError
+						if !errors.As(fwdErr, &ue) {
+							ue = &upstreamError{
+								StatusCode: http.StatusBadGateway,
+								Body:       upstreamErrorBody(fwdErr.Error()),
+							}
+						}
+						h.recordModelCooldown(ctx, modelInfo.Provider, modelInfo.Model, connID, ue)
+						if providers.RetryableStatusCodes[ue.StatusCode] {
+							h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+						}
+						retry.note(ue)
+						lastErr = ue
+						inbandError = true
+						break
+					}
 					var ue *upstreamError
 					if errors.As(fwdErr, &ue) {
 						// A 410 naming a dead model is a routing fact, not an account
@@ -435,20 +486,18 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			if entrySuccess || ctx.Err() != nil {
 				return
 			}
-			if noReplay || isGuardrailBlock(lastErr) {
-				// A policy refusal ends the whole turn, not just this entry: the
-				// next model would be sent the same prompt and answer with the
-				// same refused content.
+			if noReplay || inbandError || isGuardrailBlock(lastErr) {
+				// A policy refusal or committed in-band error ends the whole turn.
 				break
 			}
 		}
-		if noReplay || isGuardrailBlock(lastErr) {
+		if noReplay || inbandError || isGuardrailBlock(lastErr) {
 			break
 		}
 
 		// All entries failed. Retry once only if a bounded wait is available;
 		// otherwise fall through to the error response below.
-		if lastErr == nil || ctx.Err() != nil || attempt == 1 {
+		if lastErr == nil || ctx.Err() != nil || attempt == 1 || inbandError {
 			break
 		}
 	}

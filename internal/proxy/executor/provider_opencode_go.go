@@ -390,7 +390,7 @@ func forwardOpencodeGoGemini(w http.ResponseWriter, req *Request, cleanModel, se
 	if req.IsStream {
 		return geminiStream(w, resp.Body, ctx)
 	}
-	return geminiNonStream(w, resp.Body)
+	return geminiNonStream(ctx, w, resp.Body)
 }
 
 func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {

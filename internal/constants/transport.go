@@ -62,6 +62,13 @@ const DefaultResponseHeaderTimeout = 2 * time.Minute
 // the same variable for its fetch connect timeout.
 const ResponseHeaderTimeoutEnv = "FETCH_CONNECT_TIMEOUT_MS"
 
+// MinimaxCodeResponseHeaderTimeoutEnv names the operator override for the
+// MiniMax Code regions' response-header wait, in milliseconds. Both regions
+// (minimax-code, minimax-code-global) can hold response headers until
+// generation finishes, which outlives the shared bound, so the operator
+// raises the wait for those lanes instead of weakening it for every provider.
+const MinimaxCodeResponseHeaderTimeoutEnv = "MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS"
+
 // maxResponseHeaderTimeout keeps a typo from turning the dead-connection guard
 // into an effectively unbounded wait.
 const maxResponseHeaderTimeout = 30 * time.Minute
@@ -77,12 +84,12 @@ var DefaultHTTPTransportConfig = HTTPTransportConfig{
 	ResponseHeaderTimeout: DefaultResponseHeaderTimeout,
 }
 
-// resolveResponseHeaderTimeout reads FETCH_CONNECT_TIMEOUT_MS (milliseconds)
-// and returns (value, true) when it holds a positive whole number. An unset,
-// empty, non-numeric or non-positive value means "use the config field", and a
-// value above the ceiling is clamped rather than honoured.
-func resolveResponseHeaderTimeout() (time.Duration, bool) {
-	raw := os.Getenv(ResponseHeaderTimeoutEnv)
+// envTimeoutMS reads a whole number of milliseconds from name and returns
+// (value, true) when it holds a positive one. An unset, empty, non-numeric or
+// non-positive value means "use the caller's own default", and a value above
+// the ceiling is clamped rather than honoured.
+func envTimeoutMS(name string) (time.Duration, bool) {
+	raw := os.Getenv(name)
 	if raw == "" {
 		return 0, false
 	}
@@ -95,6 +102,22 @@ func resolveResponseHeaderTimeout() (time.Duration, bool) {
 		return maxResponseHeaderTimeout, true
 	}
 	return time.Duration(ms) * time.Millisecond, true
+}
+
+// resolveResponseHeaderTimeout reads FETCH_CONNECT_TIMEOUT_MS (milliseconds)
+// and returns (value, true) when it holds a positive whole number.
+func resolveResponseHeaderTimeout() (time.Duration, bool) {
+	return envTimeoutMS(ResponseHeaderTimeoutEnv)
+}
+
+// ResolveMinimaxCodeResponseHeaderTimeout reads
+// MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS (milliseconds) and falls back to
+// FETCH_CONNECT_TIMEOUT_MS when unset/empty/invalid/non-positive.
+func ResolveMinimaxCodeResponseHeaderTimeout() (time.Duration, bool) {
+	if timeout, ok := envTimeoutMS(MinimaxCodeResponseHeaderTimeoutEnv); ok {
+		return timeout, true
+	}
+	return resolveResponseHeaderTimeout()
 }
 
 // Configure applies the connection pool and timeout settings to an existing *http.Transport.
