@@ -285,6 +285,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Post("/tunnel/tailscale-disable", h.HandleTailscaleDisable)
 		// Usage & Quotas
 		r.Get("/usage/providers", h.HandleGetUsageProviders)
+		r.Get("/usage/autoclaw-credits", h.HandleGetAutoClawCredits)
 		r.Get("/usage/{connectionId}", h.HandleGetConnectionUsage)
 		// Codex reset credits. These sit one segment deeper than the
 		// per-connection usage route, so chi matches them without the static

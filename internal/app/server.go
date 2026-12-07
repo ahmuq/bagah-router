@@ -131,6 +131,11 @@ func ProvideServer(p ServerParams) *http.Server {
 			startLiveCatalogPrewarm(shutdown.Context(), p.Repo, p.ChatHandler)
 			startPayloadCapture(shutdown.Context(), p.Repo, p.Config)
 			startUptimeHeartbeat(shutdown.Context(), p.Repo)
+			// The expose tunnels are supervised for the life of the process:
+			// an enabled tunnel resumes on boot and recovers after sleep, a
+			// network change, or cloudflared exiting. The gates read the
+			// settings row per tick, so a dashboard toggle needs no call here.
+			startTunnelWatchdog(shutdown.Context(), p.Repo)
 
 			log.Printf("9router-go Proxy (%s) starting on port %d", updater.CurrentVersion, p.Config.Port)
 

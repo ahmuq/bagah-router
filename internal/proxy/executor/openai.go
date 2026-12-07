@@ -356,7 +356,7 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 	return jsonResponse(req.Ctx, w, resp.Body, req.TranslateResp, req.ResponseBuf)
 }
 
-func execSSEStream(w http.ResponseWriter, upstream io.Reader, req *Request) error {
+func execSSEStream(w http.ResponseWriter, upstream io.Reader, req *Request, patchers ...func([]byte) []byte) error {
 	startTime := req.StartTime
 	if startTime.IsZero() {
 		startTime = time.Now()
@@ -365,6 +365,7 @@ func execSSEStream(w http.ResponseWriter, upstream io.Reader, req *Request) erro
 		W: w, Upstream: upstream, Translate: req.TranslateResp, StartTime: startTime,
 		TTFT: req.TTFT, Buf: req.ResponseBuf, Ctx: req.Ctx, ToolNameMap: req.ToolNameMap,
 		LiftReasoningAliases: req.LiftReasoningAliases,
+		ExtraPatchers:        patchers,
 	})
 }
 
@@ -390,6 +391,9 @@ type sseStreamOpts struct {
 	// LiftReasoningAliases patches passthrough deltas to expose alias-shaped
 	// thinking as reasoning_content (opencode quirk).
 	LiftReasoningAliases bool
+	// ExtraPatchers are provider-scoped payload rewriters appended to the
+	// passthrough relay's patchers (e.g. CodeBuddy's empty finish_reason).
+	ExtraPatchers []func([]byte) []byte
 }
 
 // sseStream pipes SSE chunks to client with optional format translation.
@@ -502,6 +506,7 @@ func sseStream(o sseStreamOpts) error {
 		// the  closing tag can be split across chunk boundaries.
 		composerDecoder := &composerThinkingDecoder{}
 		patchers = append(patchers, composerDecoder.Process)
+		patchers = append(patchers, o.ExtraPatchers...)
 		return proxy.SSECopy(hw, upstream, flusher, func(chunk []byte) {
 			if ttft != nil && *ttft == 0 {
 				*ttft = time.Since(startTime).Milliseconds()

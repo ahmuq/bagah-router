@@ -171,7 +171,7 @@ func TestPasswordChangeKeepsSSOClaims(t *testing.T) {
 		Oidc:      true,
 		OidcName:  "Alice",
 		OidcEmail: "alice@example.com",
-	})
+	}, auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign sso token: %v", err)
 	}

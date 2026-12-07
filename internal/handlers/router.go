@@ -189,6 +189,7 @@ func SetupRoutes(r interface {
 	// Captured payload frames for one request: the four body surfaces the
 	// detail row only summarizes, read back from the frame store.
 	r.Get("/api/usage/providers", dashH.HandleGetUsageProviders)
+	r.Get("/api/usage/autoclaw-credits", dashH.HandleGetAutoClawCredits)
 	r.Get("/api/usage/{connectionId}", dashH.HandleGetConnectionUsage)
 	r.Get("/api/usage/{connectionId}/reset-credits", dashH.HandleListCodexResetCredits)
 	r.Post("/api/usage/{connectionId}/reset-credits/consume", dashH.HandleConsumeCodexResetCredit)
@@ -264,6 +265,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/usage/request-details/{id}/payload", HandleRequestPayload(repo))
 	r.Get("/api/usage/request-details/{id}/payload/download", HandleRequestPayloadDownload(repo))
 	r.Get("/api/usage/providers", dashH.HandleGetUsageProviders)
+	r.Get("/api/usage/autoclaw-credits", dashH.HandleGetAutoClawCredits)
 	r.Get("/api/usage/{connectionId}", dashH.HandleGetConnectionUsage)
 
 	r.Get("/api/usage/{connectionId}/reset-credits", dashH.HandleListCodexResetCredits)
