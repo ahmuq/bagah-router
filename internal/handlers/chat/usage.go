@@ -45,6 +45,78 @@ func (h *ChatHandler) shouldLogRequestDetail(ctx context.Context, isError bool) 
 	return true
 }
 
+// dailyUsageRow is the stored daily aggregate. It replaces the map[string]any the
+// aggregate used to be built from, decoded from and marshaled to on every
+// request (upstream #1873), while preserving bagah-router's byClient and
+// byClientIp dimensions.
+type dailyUsageRow struct {
+	memoMarker           bool
+	Requests             int                                `json:"requests"`
+	PromptTokens         int                                `json:"promptTokens"`
+	CompletionTokens     int                                `json:"completionTokens"`
+	CachedTokens         int                                `json:"cachedTokens"`
+	Cost                 float64                            `json:"cost"`
+	TotalPromptTokens    int                                `json:"totalPromptTokens"`
+	TotalCompletionToken int                                `json:"totalCompletionTokens"`
+	TotalRequests        int                                `json:"totalRequests"`
+	Errors               int                                `json:"errors,omitzero"`
+	ByProvider           map[string]dailyUsageBucket        `json:"byProvider"`
+	ByModel              map[string]dailyUsageModelBucket   `json:"byModel"`
+	ByApiKey             map[string]dailyUsageApiKeyBucket  `json:"byApiKey"`
+	ByClient             map[string]dailyUsageBucket        `json:"byClient,omitempty"`
+	ByClientIP           map[string]dailyUsageBucket        `json:"byClientIp,omitempty"`
+	ByEndpoint           map[string]dailyUsageBucket        `json:"byEndpoint"`
+	ByAccount            map[string]dailyUsageBucket        `json:"byAccount"`
+	Providers            map[string]dailyUsageProviderBlock `json:"providers"`
+}
+
+type dailyUsageBucket struct {
+	Requests         int     `json:"requests"`
+	PromptTokens     int     `json:"promptTokens"`
+	CompletionTokens int     `json:"completionTokens"`
+	CachedTokens     int     `json:"cachedTokens"`
+	Cost             float64 `json:"cost"`
+	Errors           int     `json:"errors,omitzero"`
+	Endpoint         string  `json:"endpoint,omitempty"`
+	RawModel         string  `json:"rawModel,omitempty"`
+	Provider         string  `json:"provider,omitempty"`
+}
+
+type dailyUsageModelBucket struct {
+	Requests         int     `json:"requests"`
+	PromptTokens     int     `json:"promptTokens"`
+	CompletionTokens int     `json:"completionTokens"`
+	CachedTokens     int     `json:"cachedTokens"`
+	Cost             float64 `json:"cost"`
+	Errors           int     `json:"errors,omitzero"`
+	RawModel         string  `json:"rawModel,omitempty"`
+	Provider         string  `json:"provider,omitempty"`
+}
+
+type dailyUsageApiKeyBucket struct {
+	Requests         int     `json:"requests"`
+	PromptTokens     int     `json:"promptTokens"`
+	CompletionTokens int     `json:"completionTokens"`
+	CachedTokens     int     `json:"cachedTokens"`
+	Cost             float64 `json:"cost"`
+	RawModel         string  `json:"rawModel"`
+	Provider         string  `json:"provider"`
+	APIKey           string  `json:"apiKey"`
+}
+
+type dailyUsageProviderBlock struct {
+	PromptTokens     int                        `json:"promptTokens"`
+	CompletionTokens int                        `json:"completionTokens"`
+	Requests         int                        `json:"requests"`
+	Models           map[string]dailyUsageModel `json:"models"`
+}
+
+type dailyUsageModel struct {
+	PromptTokens     int `json:"promptTokens"`
+	CompletionTokens int `json:"completionTokens"`
+	Requests         int `json:"requests"`
+}
+
 var dailyUsageMu sync.Mutex
 
 // dailyUsageMemo caches the parsed daily aggregate for the date this process is
@@ -67,7 +139,7 @@ var (
 	// a process that opens a second database (a test's fresh file, a tenant swap,
 	// a reopen after a restore) would otherwise inherit the first one's totals.
 	dailyUsageMemoDateKey string
-	dailyUsageMemoData    map[string]any
+	dailyUsageMemoData    *dailyUsageRow
 	dailyUsageMemoAt      time.Time
 )
 
@@ -78,7 +150,7 @@ var dailyUsageMemoTTL = time.Second
 // readDailyUsageForUpdate returns the daily row to merge increments into: from
 // the memo when it is fresh, from the database otherwise. Callers hold
 // dailyUsageMu.
-func (h *ChatHandler) readDailyUsageForUpdate(dateKey string) map[string]any {
+func (h *ChatHandler) readDailyUsageForUpdate(dateKey string) *dailyUsageRow {
 	if dailyUsageMemoRepo == h.Repo && dailyUsageMemoData != nil &&
 		dailyUsageMemoDateKey == dateKey &&
 		time.Since(dailyUsageMemoAt) < dailyUsageMemoTTL {
@@ -89,7 +161,7 @@ func (h *ChatHandler) readDailyUsageForUpdate(dateKey string) map[string]any {
 		// An unreadable row starts the merge empty, exactly as the uncached
 		// path did with the "" the error handed it, and it is not memoized: a
 		// transient read failure must not cache an empty day.
-		return make(map[string]any)
+		return &dailyUsageRow{}
 	}
 	memo := parseDailyData(existing)
 	dailyUsageMemoRepo = h.Repo
@@ -101,7 +173,7 @@ func (h *ChatHandler) readDailyUsageForUpdate(dateKey string) map[string]any {
 
 // writeDailyUsageForUpdate writes the merged row and re-seats the memo on it.
 // A failed write drops the memo. Callers hold dailyUsageMu.
-func (h *ChatHandler) writeDailyUsageForUpdate(dateKey string, data map[string]any) {
+func (h *ChatHandler) writeDailyUsageForUpdate(dateKey string, data *dailyUsageRow) {
 	dataJSON, err := json.Marshal(data)
 	if err != nil {
 		log.Error("usage", "marshal daily usage failed", "error", err)
@@ -895,44 +967,46 @@ func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, 
 	dateKey := time.Now().UTC().Format("2006-01-02")
 	data := h.readDailyUsageForUpdate(dateKey)
 
-	data["requests"] = getJSONInt(data, "requests") + 1
-	data["promptTokens"] = getJSONInt(data, "promptTokens") + promptTokens
-	data["completionTokens"] = getJSONInt(data, "completionTokens") + completionTokens
-	data["cachedTokens"] = getJSONInt(data, "cachedTokens") + cachedTokens
-	data["cost"] = getJSONFloat(data, "cost") + cost
+	data.Requests++
+	data.PromptTokens += promptTokens
+	data.CompletionTokens += completionTokens
+	data.CachedTokens += cachedTokens
+	data.Cost += cost
 
-	data["totalPromptTokens"] = getJSONInt(data, "totalPromptTokens") + promptTokens
-	data["totalCompletionTokens"] = getJSONInt(data, "totalCompletionTokens") + completionTokens
-	data["totalRequests"] = getJSONInt(data, "totalRequests") + 1
+	data.TotalPromptTokens += promptTokens
+	data.TotalCompletionToken += completionTokens
+	data.TotalRequests++
 
 	// byProvider
-	byProvider := getJSONMap(data, "byProvider")
-	pp := getJSONMap(byProvider, provider)
-	pp["requests"] = getJSONInt(pp, "requests") + 1
-	pp["promptTokens"] = getJSONInt(pp, "promptTokens") + promptTokens
-	pp["completionTokens"] = getJSONInt(pp, "completionTokens") + completionTokens
-	pp["cachedTokens"] = getJSONInt(pp, "cachedTokens") + cachedTokens
-	pp["cost"] = getJSONFloat(pp, "cost") + cost
-	byProvider[provider] = pp
-	data["byProvider"] = byProvider
+	if data.ByProvider == nil {
+		data.ByProvider = make(map[string]dailyUsageBucket)
+	}
+	pp := data.ByProvider[provider]
+	pp.Requests++
+	pp.PromptTokens += promptTokens
+	pp.CompletionTokens += completionTokens
+	pp.CachedTokens += cachedTokens
+	pp.Cost += cost
+	data.ByProvider[provider] = pp
 
 	// byModel
 	modelKey := model + "|" + provider
-	byModel := getJSONMap(data, "byModel")
-	mm := getJSONMap(byModel, modelKey)
-	mm["requests"] = getJSONInt(mm, "requests") + 1
-	mm["promptTokens"] = getJSONInt(mm, "promptTokens") + promptTokens
-	mm["completionTokens"] = getJSONInt(mm, "completionTokens") + completionTokens
-	mm["cachedTokens"] = getJSONInt(mm, "cachedTokens") + cachedTokens
-	mm["cost"] = getJSONFloat(mm, "cost") + cost
-	if mm["rawModel"] == nil {
-		mm["rawModel"] = model
+	if data.ByModel == nil {
+		data.ByModel = make(map[string]dailyUsageModelBucket)
 	}
-	if mm["provider"] == nil {
-		mm["provider"] = provider
+	mm := data.ByModel[modelKey]
+	mm.Requests++
+	mm.PromptTokens += promptTokens
+	mm.CompletionTokens += completionTokens
+	mm.CachedTokens += cachedTokens
+	mm.Cost += cost
+	if mm.RawModel == "" {
+		mm.RawModel = model
 	}
-	byModel[modelKey] = mm
-	data["byModel"] = byModel
+	if mm.Provider == "" {
+		mm.Provider = provider
+	}
+	data.ByModel[modelKey] = mm
 
 	// byApiKey
 	apiKeyVal := maskAPIKey(apiKey)
@@ -940,18 +1014,19 @@ func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, 
 		apiKeyVal = "local-no-key"
 	}
 	akKey := apiKeyVal + "|" + model + "|" + provider
-	byApiKey := getJSONMap(data, "byApiKey")
-	ak := getJSONMap(byApiKey, akKey)
-	ak["requests"] = getJSONInt(ak, "requests") + 1
-	ak["promptTokens"] = getJSONInt(ak, "promptTokens") + promptTokens
-	ak["completionTokens"] = getJSONInt(ak, "completionTokens") + completionTokens
-	ak["cachedTokens"] = getJSONInt(ak, "cachedTokens") + cachedTokens
-	ak["cost"] = getJSONFloat(ak, "cost") + cost
-	ak["rawModel"] = model
-	ak["provider"] = provider
-	ak["apiKey"] = apiKeyVal
-	byApiKey[akKey] = ak
-	data["byApiKey"] = byApiKey
+	if data.ByApiKey == nil {
+		data.ByApiKey = make(map[string]dailyUsageApiKeyBucket)
+	}
+	ak := data.ByApiKey[akKey]
+	ak.Requests++
+	ak.PromptTokens += promptTokens
+	ak.CompletionTokens += completionTokens
+	ak.CachedTokens += cachedTokens
+	ak.Cost += cost
+	ak.RawModel = model
+	ak.Provider = provider
+	ak.APIKey = apiKeyVal
+	data.ByApiKey[akKey] = ak
 
 	// byClient: the caller's own key, which is a different question from the
 	// upstream credential above ("who spent this?" vs "which account paid?").
@@ -959,86 +1034,91 @@ func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, 
 	if clientVal == "" {
 		clientVal = "local-no-key"
 	}
-	byClient := getJSONMap(data, "byClient")
-	ck := getJSONMap(byClient, clientVal)
-	ck["requests"] = getJSONInt(ck, "requests") + 1
-	ck["promptTokens"] = getJSONInt(ck, "promptTokens") + promptTokens
-	ck["completionTokens"] = getJSONInt(ck, "completionTokens") + completionTokens
-	ck["cachedTokens"] = getJSONInt(ck, "cachedTokens") + cachedTokens
-	ck["cost"] = getJSONFloat(ck, "cost") + cost
-	byClient[clientVal] = ck
-	data["byClient"] = byClient
+	if data.ByClient == nil {
+		data.ByClient = make(map[string]dailyUsageBucket)
+	}
+	ck := data.ByClient[clientVal]
+	ck.Requests++
+	ck.PromptTokens += promptTokens
+	ck.CompletionTokens += completionTokens
+	ck.CachedTokens += cachedTokens
+	ck.Cost += cost
+	data.ByClient[clientVal] = ck
 
 	// byClientIp: the caller's address. A row written before the address was
 	// captured has none, and is skipped rather than bucketed as "unknown".
 	if clientIP != "" {
-		byClientIp := getJSONMap(data, "byClientIp")
-		ipBucket := getJSONMap(byClientIp, clientIP)
-		ipBucket["requests"] = getJSONInt(ipBucket, "requests") + 1
-		ipBucket["promptTokens"] = getJSONInt(ipBucket, "promptTokens") + promptTokens
-		ipBucket["completionTokens"] = getJSONInt(ipBucket, "completionTokens") + completionTokens
-		ipBucket["cachedTokens"] = getJSONInt(ipBucket, "cachedTokens") + cachedTokens
-		ipBucket["cost"] = getJSONFloat(ipBucket, "cost") + cost
-		byClientIp[clientIP] = ipBucket
-		data["byClientIp"] = byClientIp
+		if data.ByClientIP == nil {
+			data.ByClientIP = make(map[string]dailyUsageBucket)
+		}
+		ipBucket := data.ByClientIP[clientIP]
+		ipBucket.Requests++
+		ipBucket.PromptTokens += promptTokens
+		ipBucket.CompletionTokens += completionTokens
+		ipBucket.CachedTokens += cachedTokens
+		ipBucket.Cost += cost
+		data.ByClientIP[clientIP] = ipBucket
 	}
 
 	// byEndpoint
 	epKey := endpoint + "|" + model + "|" + provider
-	byEndpoint := getJSONMap(data, "byEndpoint")
-	ep := getJSONMap(byEndpoint, epKey)
-	ep["requests"] = getJSONInt(ep, "requests") + 1
-	ep["promptTokens"] = getJSONInt(ep, "promptTokens") + promptTokens
-	ep["completionTokens"] = getJSONInt(ep, "completionTokens") + completionTokens
-	ep["cachedTokens"] = getJSONInt(ep, "cachedTokens") + cachedTokens
-	ep["cost"] = getJSONFloat(ep, "cost") + cost
-	if ep["endpoint"] == nil {
-		ep["endpoint"] = endpoint
+	if data.ByEndpoint == nil {
+		data.ByEndpoint = make(map[string]dailyUsageBucket)
 	}
-	if ep["rawModel"] == nil {
-		ep["rawModel"] = model
+	ep := data.ByEndpoint[epKey]
+	ep.Requests++
+	ep.PromptTokens += promptTokens
+	ep.CompletionTokens += completionTokens
+	ep.CachedTokens += cachedTokens
+	ep.Cost += cost
+	if ep.Endpoint == "" {
+		ep.Endpoint = endpoint
 	}
-	if ep["provider"] == nil {
-		ep["provider"] = provider
+	if ep.RawModel == "" {
+		ep.RawModel = model
 	}
-	byEndpoint[epKey] = ep
-	data["byEndpoint"] = byEndpoint
+	if ep.Provider == "" {
+		ep.Provider = provider
+	}
+	data.ByEndpoint[epKey] = ep
 
 	// byAccount
 	if connectionID != "" {
-		byAccount := getJSONMap(data, "byAccount")
-		acc := getJSONMap(byAccount, connectionID)
-		acc["requests"] = getJSONInt(acc, "requests") + 1
-		acc["promptTokens"] = getJSONInt(acc, "promptTokens") + promptTokens
-		acc["completionTokens"] = getJSONInt(acc, "completionTokens") + completionTokens
-		acc["cachedTokens"] = getJSONInt(acc, "cachedTokens") + cachedTokens
-		acc["cost"] = getJSONFloat(acc, "cost") + cost
-		if acc["rawModel"] == nil {
-			acc["rawModel"] = model
+		if data.ByAccount == nil {
+			data.ByAccount = make(map[string]dailyUsageBucket)
 		}
-		if acc["provider"] == nil {
-			acc["provider"] = provider
+		acc := data.ByAccount[connectionID]
+		acc.Requests++
+		acc.PromptTokens += promptTokens
+		acc.CompletionTokens += completionTokens
+		acc.CachedTokens += cachedTokens
+		acc.Cost += cost
+		if acc.RawModel == "" {
+			acc.RawModel = model
 		}
-		byAccount[connectionID] = acc
-		data["byAccount"] = byAccount
+		if acc.Provider == "" {
+			acc.Provider = provider
+		}
+		data.ByAccount[connectionID] = acc
 	}
 
 	// providers (legacy nested format)
-	providers := getJSONMap(data, "providers")
-	pd := getJSONMap(providers, provider)
-	pd["promptTokens"] = getJSONInt(pd, "promptTokens") + promptTokens
-	pd["completionTokens"] = getJSONInt(pd, "completionTokens") + completionTokens
-	pd["requests"] = getJSONInt(pd, "requests") + 1
-
-	models := getJSONMap(pd, "models")
-	md := getJSONMap(models, model)
-	md["promptTokens"] = getJSONInt(md, "promptTokens") + promptTokens
-	md["completionTokens"] = getJSONInt(md, "completionTokens") + completionTokens
-	md["requests"] = getJSONInt(md, "requests") + 1
-	models[model] = md
-	pd["models"] = models
-	providers[provider] = pd
-	data["providers"] = providers
+	if data.Providers == nil {
+		data.Providers = make(map[string]dailyUsageProviderBlock)
+	}
+	pd := data.Providers[provider]
+	pd.PromptTokens += promptTokens
+	pd.CompletionTokens += completionTokens
+	pd.Requests++
+	if pd.Models == nil {
+		pd.Models = make(map[string]dailyUsageModel)
+	}
+	md := pd.Models[model]
+	md.PromptTokens += promptTokens
+	md.CompletionTokens += completionTokens
+	md.Requests++
+	pd.Models[model] = md
+	data.Providers[provider] = pd
 
 	h.writeDailyUsageForUpdate(dateKey, data)
 }
@@ -1054,83 +1134,48 @@ func (h *ChatHandler) upsertDailyUsageError(provider, model string) {
 	dateKey := time.Now().UTC().Format("2006-01-02")
 	data := h.readDailyUsageForUpdate(dateKey)
 
-	data["requests"] = getJSONInt(data, "requests") + 1
-	data["totalRequests"] = getJSONInt(data, "totalRequests") + 1
-	data["errors"] = getJSONInt(data, "errors") + 1
+	data.Requests++
+	data.TotalRequests++
+	data.Errors++
 
-	byProvider := getJSONMap(data, "byProvider")
-	pp := getJSONMap(byProvider, provider)
-	pp["requests"] = getJSONInt(pp, "requests") + 1
-	pp["errors"] = getJSONInt(pp, "errors") + 1
-	byProvider[provider] = pp
-	data["byProvider"] = byProvider
+	if data.ByProvider == nil {
+		data.ByProvider = make(map[string]dailyUsageBucket)
+	}
+	pp := data.ByProvider[provider]
+	pp.Requests++
+	pp.Errors++
+	data.ByProvider[provider] = pp
 
 	modelKey := model + "|" + provider
-	byModel := getJSONMap(data, "byModel")
-	mm := getJSONMap(byModel, modelKey)
-	mm["requests"] = getJSONInt(mm, "requests") + 1
-	mm["errors"] = getJSONInt(mm, "errors") + 1
-	if mm["rawModel"] == nil {
-		mm["rawModel"] = model
+	if data.ByModel == nil {
+		data.ByModel = make(map[string]dailyUsageModelBucket)
 	}
-	if mm["provider"] == nil {
-		mm["provider"] = provider
+	mm := data.ByModel[modelKey]
+	mm.Requests++
+	mm.Errors++
+	if mm.RawModel == "" {
+		mm.RawModel = model
 	}
-	byModel[modelKey] = mm
-	data["byModel"] = byModel
+	if mm.Provider == "" {
+		mm.Provider = provider
+	}
+	data.ByModel[modelKey] = mm
 
 	h.writeDailyUsageForUpdate(dateKey, data)
 }
 
-// parseDailyData parses an existing daily JSON string into a mutable map.
-func parseDailyData(raw string) map[string]any {
+// parseDailyData decodes an existing daily JSON string into the row. A row that
+// cannot be decoded starts the merge empty, exactly as the uncached path did with
+// the "" the error handed it.
+func parseDailyData(raw string) *dailyUsageRow {
 	if raw == "" {
-		return make(map[string]any)
+		return &dailyUsageRow{}
 	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(raw), &m); err != nil || m == nil {
-		return make(map[string]any)
+	var row dailyUsageRow
+	if err := json.Unmarshal([]byte(raw), &row); err != nil {
+		return &dailyUsageRow{}
 	}
-	return m
-}
-
-// getJSONInt extracts an int from a JSON map. Straight from a parse the value is
-// float64; an increment this same code wrote back into the memo's map is an int,
-// and the memo keeps that map across requests where a re-parse per request used
-// to normalise every value back to float64. Reading only float64 here froze
-// every counter at its first increment, so both are read.
-func getJSONInt(m map[string]any, key string) int {
-	switch v := m[key].(type) {
-	case float64:
-		return int(v)
-	case int:
-		return v
-	case int64:
-		return int(v)
-	}
-	return 0
-}
-
-func getJSONFloat(m map[string]any, key string) float64 {
-	switch v := m[key].(type) {
-	case float64:
-		return v
-	case int:
-		return float64(v)
-	case int64:
-		return float64(v)
-	}
-	return 0
-}
-
-// getJSONMap extracts or creates a nested map from a JSON map.
-func getJSONMap(m map[string]any, key string) map[string]any {
-	if v, ok := m[key]; ok {
-		if sub, ok := v.(map[string]any); ok {
-			return sub
-		}
-	}
-	return make(map[string]any)
+	return &row
 }
 
 // maskAPIKey returns a masked version of an API key for storage. The canonical

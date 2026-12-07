@@ -277,6 +277,35 @@ type oauthTokenResult struct {
 	passthrough bool
 }
 
+type oauthConnectionProbe struct {
+	AccessToken  string  `json:"accessToken"`
+	RefreshToken string  `json:"refreshToken"`
+	ExpiresAt    string  `json:"expiresAt"`
+	ProjectID    string  `json:"projectId"`
+	APIKey       *string `json:"apiKey"`
+}
+
+func probeOAuthConnection(raw string) (*oauthConnectionProbe, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed[0] != '{' {
+		return nil, false
+	}
+	var probe oauthConnectionProbe
+	if err := json.Unmarshal([]byte(trimmed), &probe); err != nil {
+		return nil, false
+	}
+	return &probe, true
+}
+
+func (p *oauthConnectionProbe) oauthConnectionData() *providers.OAuthConnectionData {
+	return &providers.OAuthConnectionData{
+		AccessToken:  p.AccessToken,
+		RefreshToken: p.RefreshToken,
+		ExpiresAt:    p.ExpiresAt,
+		ProjectID:    p.ProjectID,
+	}
+}
+
 // RefreshOAuthTokenIfExpired checks and refreshes OAuth token for any provider with refreshToken.
 func (h *ChatHandler) RefreshOAuthTokenIfExpired(connectionID, currentToken string) (string, string, error) {
 	return h.refreshOAuthTokenIfExpired(connectionID, currentToken)
@@ -363,21 +392,29 @@ func (h *ChatHandler) refreshOAuthTokenIfExpired(connectionID, currentToken stri
 	stored, _, readErr := h.oauthRefreshNeeded(connectionID)
 	if readErr == nil && !stored {
 		if conn, getErr := h.Repo.GetProviderConnectionByID(connectionID); getErr == nil && conn != nil {
-			var connMap map[string]any
-			if json.Unmarshal([]byte(conn.Data), &connMap) == nil {
-				at, _ := connMap["accessToken"].(string)
-				// Adopt the stored token only when it differs from the
-				// caller's own credential AND the caller's credential is not
-				// an apiKey-style secret (iFlow/Kiro). A caller that arrived
-				// with the stored accessToken already holds the current
-				// credential and keeps it.
-				if at != "" && at != currentToken && currentToken != "" {
-					// The caller arrived with a credential that is neither
-					// the stored accessToken nor an apiKey. That is the
-					// iFlow/Kiro shape: keep the caller's own secret.
-					if _, hasAPIKey := connMap["apiKey"].(string); !hasAPIKey {
-						return at, projectID, nil
-					}
+			var at string
+			var hasStoredAPIKey bool
+			if probe, ok := probeOAuthConnection(conn.Data); ok {
+				at = probe.AccessToken
+				hasStoredAPIKey = probe.APIKey != nil
+			} else {
+				var connMap map[string]any
+				if json.Unmarshal([]byte(conn.Data), &connMap) == nil {
+					at, _ = connMap["accessToken"].(string)
+					_, hasStoredAPIKey = connMap["apiKey"].(string)
+				}
+			}
+			// Adopt the stored token only when it differs from the
+			// caller's own credential AND the caller's credential is not
+			// an apiKey-style secret (iFlow/Kiro). A caller that arrived
+			// with the stored accessToken already holds the current
+			// credential and keeps it.
+			if at != "" && at != currentToken && currentToken != "" {
+				// The caller arrived with a credential that is neither
+				// the stored accessToken nor an apiKey. That is the
+				// iFlow/Kiro shape: keep the caller's own secret.
+				if !hasStoredAPIKey {
+					return at, projectID, nil
 				}
 			}
 		}
@@ -397,11 +434,16 @@ func (h *ChatHandler) oauthRefreshNeeded(connectionID string) (needs bool, proje
 	}
 	provider := conn.Provider
 	rawData := conn.Data
-	var connMap map[string]any
-	if jsonErr := json.Unmarshal([]byte(rawData), &connMap); jsonErr != nil {
-		return false, "", nil
+	var oauthData *providers.OAuthConnectionData
+	if probe, ok := probeOAuthConnection(rawData); ok {
+		oauthData = probe.oauthConnectionData()
+	} else {
+		var connMap map[string]any
+		if jsonErr := json.Unmarshal([]byte(rawData), &connMap); jsonErr != nil {
+			return false, "", nil
+		}
+		oauthData = providers.ParseOAuthConnection(connMap)
 	}
-	oauthData := providers.ParseOAuthConnection(connMap)
 	if oauthData == nil {
 		return false, "", nil
 	}

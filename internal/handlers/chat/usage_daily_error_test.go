@@ -35,21 +35,20 @@ func TestLogFailureAddsRequestAndErrorToDailyRollup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read daily rollup: %v", err)
 	}
-	var data map[string]any
+	var data dailyUsageRow
 	if err := json.Unmarshal([]byte(raw), &data); err != nil {
 		t.Fatalf("decode daily rollup: %v", err)
 	}
-	if got := getJSONInt(data, "requests"); got != 1 {
+	if got := data.Requests; got != 1 {
 		t.Errorf("daily requests = %d, want 1", got)
 	}
-	if got := getJSONInt(data, "errors"); got != 1 {
+	if got := data.Errors; got != 1 {
 		t.Errorf("daily errors = %d, want 1", got)
 	}
-	if got := getJSONFloat(data, "cost"); got != 0 {
+	if got := data.Cost; got != 0 {
 		t.Errorf("daily cost = %v, want 0: a failed call bills nothing", got)
 	}
-	byProvider := getJSONMap(data, "byProvider")
-	if got := getJSONInt(getJSONMap(byProvider, "openai"), "errors"); got != 1 {
+	if got := data.ByProvider["openai"].Errors; got != 1 {
 		t.Errorf("byProvider[openai].errors = %d, want 1", got)
 	}
 }
