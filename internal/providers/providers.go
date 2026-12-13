@@ -1257,6 +1257,13 @@ var KnownProviders = map[string]ProviderConfig{
 		SearchURL:    "https://api.specstream.ai/v1/web-search",
 		SearchMethod: "GET",
 	},
+	"desearch": {
+		BaseURL:      "https://api.desearch.ai/web",
+		AuthHeader:   "authorization",
+		AuthScheme:   "raw",
+		SearchURL:    "https://api.desearch.ai/web",
+		SearchMethod: "GET",
+	},
 	"linkup": {
 		BaseURL:      "https://api.linkup.so/v1/search",
 		AuthHeader:   "Authorization",

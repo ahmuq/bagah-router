@@ -148,11 +148,14 @@ func TestFilterToOpenAIFormat(t *testing.T) {
 			t.Errorf("params.reasoning_effort dropped by the OpenAI filter")
 		}
 	})
-	t.Run("assistant tool_calls keeps its content as upstream does", func(t *testing.T) {
+	t.Run("assistant tool_calls keeps the calls and drops the thinking block", func(t *testing.T) {
 		// Upstream's filterToOpenAIFormat returns an assistant message with
-		// tool_calls as-is (open-sse/translator/formats/openai.js:25), so the
-		// thinking block on such a turn stays - the shortcut is the OpenAI
-		// contract, not a leak the filter has to fix.
+		// tool_calls as-is (open-sse/translator/formats/openai.js:25). The
+		// shortcut keeps the OpenAI contract — tool_calls plus its text — but a
+		// Claude thinking block on the same turn is not a content part an
+		// OpenAI-compatible upstream accepts: one that serves text parts only
+		// answers 400 "only text content parts are supported" (opencode free
+		// lane, litellm Custom_openaiException) and the turn dies with it.
 		out := filterBody(t, map[string]any{"messages": []any{
 			map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"id": "1"}},
 				"content": []any{
@@ -160,9 +163,35 @@ func TestFilterToOpenAIFormat(t *testing.T) {
 					map[string]any{"type": "text", "text": "hi"},
 				}},
 		}})
-		parts := out["messages"].([]any)[0].(map[string]any)["content"].([]any)
-		if len(parts) != 2 || parts[0].(map[string]any)["type"] != "thinking" {
-			t.Fatalf("parts = %+v, want the thinking block kept on the tool_calls shortcut", parts)
+		msg := out["messages"].([]any)[0].(map[string]any)
+		if _, has := msg["tool_calls"]; !has {
+			t.Fatalf("tool_calls dropped by the filter: %+v", msg)
+		}
+		parts := msg["content"].([]any)
+		if len(parts) != 1 || parts[0].(map[string]any)["type"] != "text" {
+			t.Fatalf("parts = %+v, want only the text block on the tool_calls turn", parts)
+		}
+	})
+	t.Run("assistant tool_calls with only thinking gets an empty text block", func(t *testing.T) {
+		// The turn must stay valid: an empty content array is not the OpenAI
+		// contract, an empty text part is.
+		out := filterBody(t, map[string]any{"messages": []any{
+			map[string]any{"role": "user", "content": "go"},
+			map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"id": "1"}},
+				"content": []any{map[string]any{"type": "thinking", "thinking": "hmm"}}},
+			map[string]any{"role": "tool", "tool_call_id": "1", "content": "ok"},
+		}})
+		msgs := out["messages"].([]any)
+		if len(msgs) != 3 {
+			t.Fatalf("messages = %d, want the tool_calls turn kept", len(msgs))
+		}
+		msg := msgs[1].(map[string]any)
+		if _, has := msg["tool_calls"]; !has {
+			t.Fatalf("tool_calls dropped by the filter: %+v", msg)
+		}
+		parts := msg["content"].([]any)
+		if len(parts) != 1 || parts[0].(map[string]any)["type"] != "text" {
+			t.Fatalf("parts = %+v, want one empty text block", parts)
 		}
 	})
 	t.Run("cache_control is stripped unless the provider keeps it", func(t *testing.T) {
@@ -212,6 +241,109 @@ func TestFilterToOpenAIFormat(t *testing.T) {
 			t.Fatalf("messages = %+v, want only user message with content", msgs)
 		}
 	})
+}
+
+func TestNormalizeToolChoice(t *testing.T) {
+	tests := []struct {
+		name string
+		in   map[string]any
+		want any // expected tool_choice value after filtering
+	}{
+		{
+			name: "flat function tool_choice normalized to nested",
+			in: map[string]any{
+				"messages":    []any{map[string]any{"role": "user", "content": "hi"}},
+				"tool_choice": map[string]any{"type": "function", "name": "search"},
+			},
+			want: map[string]any{
+				"type":     "function",
+				"function": map[string]any{"name": "search"},
+			},
+		},
+		{
+			name: "flat tool (Claude-shaped) tool_choice normalized to nested",
+			in: map[string]any{
+				"messages":    []any{map[string]any{"role": "user", "content": "hi"}},
+				"tool_choice": map[string]any{"type": "tool", "name": "search"},
+			},
+			want: map[string]any{
+				"type":     "function",
+				"function": map[string]any{"name": "search"},
+			},
+		},
+		{
+			name: "nested function tool_choice preserved",
+			in: map[string]any{
+				"messages": []any{map[string]any{"role": "user", "content": "hi"}},
+				"tool_choice": map[string]any{
+					"type":     "function",
+					"function": map[string]any{"name": "search"},
+				},
+			},
+			want: map[string]any{
+				"type":     "function",
+				"function": map[string]any{"name": "search"},
+			},
+		},
+		{
+			name: "flat function with missing name left unchanged",
+			in: map[string]any{
+				"messages":    []any{map[string]any{"role": "user", "content": "hi"}},
+				"tool_choice": map[string]any{"type": "function"},
+			},
+			want: map[string]any{"type": "function"},
+		},
+		{
+			name: "flat function with empty name left unchanged",
+			in: map[string]any{
+				"messages":    []any{map[string]any{"role": "user", "content": "hi"}},
+				"tool_choice": map[string]any{"type": "function", "name": ""},
+			},
+			want: map[string]any{"type": "function", "name": ""},
+		},
+		{
+			name: "none choice maps to none string",
+			in: map[string]any{
+				"messages":    []any{map[string]any{"role": "user", "content": "hi"}},
+				"tool_choice": map[string]any{"type": "none"},
+			},
+			want: "none",
+		},
+		{
+			name: "any choice maps to required",
+			in: map[string]any{
+				"messages":    []any{map[string]any{"role": "user", "content": "hi"}},
+				"tool_choice": map[string]any{"type": "any"},
+			},
+			want: "required",
+		},
+		{
+			name: "string choice passes through untouched",
+			in: map[string]any{
+				"messages":    []any{map[string]any{"role": "user", "content": "hi"}},
+				"tool_choice": "required",
+			},
+			want: "required",
+		},
+	}
+
+	enc := json.Deterministic(true)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := filterBody(t, tt.in)
+			gotJSON, err := json.Marshal(out["tool_choice"], enc)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			wantJSON, err := json.Marshal(tt.want, enc)
+			if err != nil {
+				t.Fatalf("marshal want: %v", err)
+			}
+			if string(gotJSON) != string(wantJSON) {
+				t.Errorf("tool_choice = %s, want %s", gotJSON, wantJSON)
+			}
+		})
+	}
 }
 
 func TestStripContentTypes(t *testing.T) {

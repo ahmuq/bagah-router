@@ -68,10 +68,28 @@ func filterMessages(msgs []any, opts FilterOptions) ([]any, bool) {
 		}
 		if role == "assistant" {
 			if _, has := msg["tool_calls"]; has {
+				// The shortcut keeps the turn's tool_calls, not the blocks an
+				// OpenAI provider cannot read. A Claude thinking block on the
+				// same turn is still not a content part of the OpenAI wire: an
+				// upstream that serves text parts only answers
+				// 400 "only text content parts are supported" (opencode free
+				// lane, litellm Custom_openaiException) and the whole turn —
+				// tool calls included — is lost. Upstream's JS filter returns
+				// such a turn untouched, so this is a deliberate divergence.
 				if opts.FlattenContent {
 					if parts, ok := msg["content"].([]any); ok {
 						msg = shallowCopy(msg)
 						msg["content"] = flattenContentParts(parts)
+						changed = true
+					}
+					out = append(out, msg)
+					continue
+				}
+				if parts, ok := msg["content"].([]any); ok {
+					filtered, blocksChanged := filterContentBlocks(parts, opts)
+					if blocksChanged {
+						msg = shallowCopy(msg)
+						msg["content"] = filtered
 						changed = true
 					}
 				}
@@ -347,7 +365,17 @@ func normalizeToolChoice(body map[string]any) bool {
 	case "any":
 		body["tool_choice"] = "required"
 		return true
-	case "tool":
+	case "none":
+		body["tool_choice"] = "none"
+		return true
+	case "tool", openaiBlockFunction:
+		// Flat Responses API shape: {"type": "function", "name": "search"}
+		// (or Claude-shaped {"type": "tool", "name": ...}). OpenAI Chat wants
+		// the nested {"type": "function", "function": {"name": ...}}. A choice
+		// that already carries a "function" map is left untouched.
+		if _, ok := choice["function"].(map[string]any); ok {
+			return false
+		}
 		if name, _ := choice["name"].(string); name != "" {
 			body["tool_choice"] = map[string]any{
 				"type":     openaiBlockFunction,

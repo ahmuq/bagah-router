@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,14 @@ import (
 // handleClaudeMessagesStream pipes a Claude Messages SSE stream from upstream,
 // translating chunks to OpenAI SSE format when the downstream client is an OpenAI client.
 func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
+	// Tee the upstream stream so signed thinking can be remembered/stored once
+	// the stream ends, without touching the client-facing branch (upstream
+	// captureSignedThinking, decolua/9router f62c8c04).
+	var captureBuf bytes.Buffer
+	upstream = io.TeeReader(upstream, &captureBuf)
+	defer func() {
+		captureClaudeThinking(captureBuf.Bytes(), true, req, !req.ClaudeClient)
+	}()
 	// Built before either branch returns: a /v1/messages client on a Claude
 	// upstream still needs fitted tool names restored, and the TranslateResp
 	// passthrough below used to skip the decloaker entirely, forwarding the
@@ -34,30 +43,33 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 		hw := proxy.NewHeartbeatWriter(req.Ctx, w, 0)
 		defer hw.Close()
 		flusher := proxy.WriteSSEHeaders(hw)
-		writeFrame := func(payload []byte) {
-			if req.TTFT != nil && *req.TTFT == 0 {
-				*req.TTFT = time.Since(startTime).Milliseconds()
+		var streamUsage *translator.OpenAIUsage
+		writeFrame := func(evType string, payload []byte) {
+			markTTFT(req, startTime)
+			var frame []byte
+			if evType != "" {
+				frame = append([]byte("event: "+evType+"\ndata: "), payload...)
+			} else {
+				frame = append([]byte("data: "), payload...)
 			}
-			frame := append([]byte("data: "), payload...)
 			frame = append(frame, '\n', '\n')
 			if req.ResponseBuf != nil {
-				req.ResponseBuf.Write(frame)
+				_, _ = req.ResponseBuf.Write(frame)
 			}
 			_, _ = hw.Write(frame)
 			if flusher != nil {
 				flusher.Flush()
 			}
-			raw := append([]byte(`{"message":`), payload...)
-			raw = append(raw, '}')
-			if usage := translator.ParseClaudeUsage(raw); usage != nil {
-				translator.SetUsage(req.Ctx, usage)
+			if acc := translator.AccumulateClaudeStreamUsage(streamUsage, payload); acc != nil {
+				streamUsage = acc
+				translator.SetUsage(req.Ctx, streamUsage)
 			}
 		}
 		// sawTerminal: the client is owed message_stop. An upstream that ends
 		// without one (truncated or aborted) still answered 200, so the failure
 		// has to be reported in-band or the client reports a malformed stream.
 		sawTerminal := false
-		forward := func(payload []byte) {
+		forward := func(evType string, payload []byte) {
 			// [DONE] is an OpenAI sentinel some Messages-compatible upstreams
 			// append; it is not an Anthropic event and a strict client cannot
 			// parse it.
@@ -67,16 +79,24 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 			if bytes.Contains(payload, []byte(`"message_stop"`)) {
 				sawTerminal = true
 			}
-			writeFrame(payload)
+			writeFrame(evType, payload)
 		}
-		err := proxy.ScanStream(upstream, func(payload []byte) {
-			if decloaker != nil {
-				for _, ev := range decloaker.Events(payload) {
-					forward(ev.Payload)
-				}
-				return
+		err := proxy.ScanStreamEvents(upstream, func(upstreamEv proxy.SSEEvent) bool {
+			if len(upstreamEv.Data) == 0 {
+				return true
 			}
-			forward(payload)
+			if decloaker != nil {
+				for _, ev := range decloaker.Events(upstreamEv.Data) {
+					evType := ev.Type
+					if evType == "" {
+						evType = upstreamEv.Event
+					}
+					forward(evType, ev.Payload)
+				}
+				return true
+			}
+			forward(upstreamEv.Event, upstreamEv.Data)
+			return true
 		})
 		if err != nil || !sawTerminal {
 			code, message := proxy.ClassifyStreamAbort(err)
@@ -170,15 +190,9 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 			return
 		}
 
-		if req.TTFT != nil && *req.TTFT == 0 {
-			startTime := req.StartTime
-			if startTime.IsZero() {
-				startTime = time.Now()
-			}
-			*req.TTFT = time.Since(startTime).Milliseconds()
-		}
+		markTTFT(req, req.StartTime)
 		if req.ResponseBuf != nil {
-			req.ResponseBuf.Write(out)
+			_, _ = req.ResponseBuf.Write(out)
 		}
 		if _, werr := hw.Write(out); werr != nil {
 			// Client went away mid-stream: stop feeding it and report the
@@ -271,6 +285,7 @@ func handleClaudeMessagesNonStream(w http.ResponseWriter, req *Request, upstream
 	if err != nil {
 		return fmt.Errorf("read claude response body: %w", err)
 	}
+	captureClaudeThinking(body, false, req, !req.ClaudeClient)
 
 	// A 200 body can still be a refusal: MiniMax's mavis gateway answers a
 	// rejected tool call with a Claude-shaped error envelope under HTTP 200.
@@ -306,4 +321,36 @@ func handleClaudeMessagesNonStream(w http.ResponseWriter, req *Request, upstream
 		return fmt.Errorf("translate claude response to openai: %w", err)
 	}
 	return jsonResponse(req.Ctx, w, bytes.NewReader(converted), false, req.ResponseBuf)
+}
+
+// captureClaudeThinking remembers every thinking signature Anthropic issued
+// through this gateway and, for clients that cannot replay signed blocks
+// (OpenAI / Responses / Gemini), stores them bound to provider + model +
+// connection. Best-effort: the client response is never affected (upstream
+// captureSignedThinking, decolua/9router f62c8c04).
+func captureClaudeThinking(raw []byte, isStream bool, req *Request, storeBlocks bool) {
+	if len(raw) == 0 || req == nil {
+		return
+	}
+	model := req.ModelName
+	var content []any
+	if isStream {
+		model, content = translator.AssembleClaudeStreamContent(raw)
+	} else {
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return
+		}
+		if m, _ := body["model"].(string); m != "" {
+			model = m
+		}
+		content, _ = body["content"].([]any)
+	}
+	if len(content) == 0 {
+		return
+	}
+	translator.RememberClaudeSignatures(content, req.Provider, model)
+	if storeBlocks {
+		translator.StoreClaudeThinking(content, req.Provider, model, req.ConnectionID)
+	}
 }

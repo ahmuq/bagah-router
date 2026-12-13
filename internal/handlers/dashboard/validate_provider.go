@@ -49,6 +49,23 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 	}
 
 	switch provider {
+	case "desearch":
+		// Upstream probeDesearchApiKey (decolua/9router 99cbcc8a): the balance
+		// endpoint proves the key with a raw Authorization header, no Bearer.
+		headers := validateAuthHeaders(cfg, apiKey)
+		headers["Accept"] = "application/json"
+		status, _, err := validateProbeDo(ctx, http.MethodGet,
+			"https://api.desearch.ai/desearch/balance", headers, nil)
+		if err != nil {
+			return validateOutcome{supported: true, message: err.Error()}
+		}
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return validateOutcome{supported: true, message: "Invalid API key"}
+		}
+		if status < 200 || status >= 300 {
+			return validateOutcome{supported: true, message: fmt.Sprintf("Desearch API error (%d)", status)}
+		}
+		return validateOutcome{valid: true, supported: true}
 	case "cloudflare-ai":
 		return validateCloudflareAI(ctx, cfg, apiKey, psd)
 	case "azure":

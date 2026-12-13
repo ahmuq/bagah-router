@@ -14,6 +14,7 @@ import (
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/models"
 	"9router/proxy/internal/providers"
@@ -425,6 +426,13 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			return nil, nil, fmt.Errorf("no connection for provider %s has model %s enabled", provider, model)
 		}
 
+		// A pooled Azure deployment routes to the connection that owns it;
+		// unlisted models keep every connection (upstream auth.js, 0641ab75).
+		connections = filterAzureDeploymentPools(provider, connections, model)
+		if len(connections) == 0 {
+			return nil, nil, fmt.Errorf("no azure connection owns deployment %s", model)
+		}
+
 		// Qoder has no refresh grant: an expired device token is terminal, so a
 		// credential past its persisted expiresAt must be skipped here rather
 		// than handed to the executor to fail upstream. Only qoder/qoder-cn are
@@ -806,6 +814,53 @@ func codexAccountServesModel(conn *models.ProviderConnection, model string) bool
 		return true
 	}
 	return slices.Contains(enabled, model)
+}
+
+// filterAzureDeploymentPools narrows the candidate set to the connections that
+// own the requested deployment. A pool-mode connection owns every deployment in
+// its declared pool; a fixed connection owns only its configured deployment. If
+// no connection claims the model, the full set is kept (upstream auth.js,
+// 0641ab75): an unlisted deployment is a fixed-deployment request, not an error.
+func filterAzureDeploymentPools(provider string, conns []*models.ProviderConnection, model string) []*models.ProviderConnection {
+	if provider != "azure" || model == "" {
+		return conns
+	}
+	psdOf := func(c *models.ProviderConnection) map[string]any {
+		if c == nil {
+			return nil
+		}
+		var data shared.ConnectionData
+		if c.Data != "" {
+			_ = json.Unmarshal([]byte(c.Data), &data)
+		}
+		return data.ProviderSpecificData
+	}
+	poolOwnsModel := false
+	for _, c := range conns {
+		if slices.Contains(providers.GetAzureDeploymentPool(psdOf(c)), model) {
+			poolOwnsModel = true
+			break
+		}
+	}
+	if !poolOwnsModel {
+		return conns
+	}
+	kept := make([]*models.ProviderConnection, 0, len(conns))
+	for _, c := range conns {
+		data := psdOf(c)
+		mode, _ := data["deploymentMode"].(string)
+		if mode == "pool" {
+			if slices.Contains(providers.GetAzureDeploymentPool(data), model) {
+				kept = append(kept, c)
+			}
+			continue
+		}
+		deployment, _ := data["deployment"].(string)
+		if deployment == model {
+			kept = append(kept, c)
+		}
+	}
+	return kept
 }
 
 // filterConnectionsByEnabledModels drops the codex accounts that cannot serve
