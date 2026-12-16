@@ -29,7 +29,7 @@ func emptyToolInput(input any) bool {
 //
 // A tool that is only ever called bare — TodoWrite with an empty list, a
 // list-everything helper — never matches, so its calls survive untouched.
-func dropArgumentlessToolUses(messages []any, droppedIDs map[string]bool, changed *bool) {
+func dropArgumentlessToolUses(messages []any, droppedIDs map[string]bool, changed *bool, drops *sanitizeDrops) {
 	withArgs := make(map[string]bool)
 	for _, mRaw := range messages {
 		msgMap, ok := mRaw.(map[string]any)
@@ -80,6 +80,7 @@ func dropArgumentlessToolUses(messages []any, droppedIDs map[string]bool, change
 					if id, _ := block["id"].(string); id != "" {
 						droppedIDs[id] = true
 					}
+					drops.add("block:tool_use")
 					*changed = true
 					continue
 				}
@@ -94,7 +95,7 @@ func dropArgumentlessToolUses(messages []any, droppedIDs map[string]bool, change
 
 // dropToolResultsForIDs removes tool_result blocks whose tool_use_id names a
 // call that is no longer in the conversation. Returns whether anything changed.
-func dropToolResultsForIDs(messages []any, droppedIDs map[string]bool) bool {
+func dropToolResultsForIDs(messages []any, droppedIDs map[string]bool, drops *sanitizeDrops) bool {
 	if len(droppedIDs) == 0 {
 		return false
 	}
@@ -118,6 +119,7 @@ func dropToolResultsForIDs(messages []any, droppedIDs map[string]bool) bool {
 			if bType, _ := block["type"].(string); bType == "tool_result" || bType == "web_search_tool_result" {
 				toolUseID, _ := block["tool_use_id"].(string)
 				if droppedIDs[toolUseID] {
+					drops.add("block:" + bType)
 					changed = true
 					continue
 				}
@@ -144,8 +146,8 @@ func DropArgumentlessToolCalls(body []byte) []byte {
 	}
 	droppedIDs := make(map[string]bool)
 	changed := false
-	dropArgumentlessToolUses(messagesRaw, droppedIDs, &changed)
-	if dropToolResultsForIDs(messagesRaw, droppedIDs) {
+	dropArgumentlessToolUses(messagesRaw, droppedIDs, &changed, nil)
+	if dropToolResultsForIDs(messagesRaw, droppedIDs, nil) {
 		changed = true
 	}
 	if !changed {

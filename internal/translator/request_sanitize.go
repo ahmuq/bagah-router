@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"9router/proxy/internal/log"
 )
 
 // SanitizeClaudePassthrough drops foreign server_tool_use blocks that would poison Claude history.
@@ -91,28 +93,26 @@ func sanitizeClaudeToolIDs(messages []any) bool {
 // answers "messages.<n>.content.<m>.text.caller: Extra inputs are not
 // permitted" and refuses the whole request, so the turn poisons every later
 // one. tool_use keeps it — the field is valid there.
-func dropForeignBlockKeys(messages []any) bool {
-	changed := false
+func dropForeignBlockKeys(messages []any) int {
+	removed := 0
 	for _, mRaw := range messages {
 		msg, ok := mRaw.(map[string]any)
 		if !ok {
 			continue
 		}
-		if scrubBlockCallers(msg["content"]) {
-			changed = true
-		}
+		removed += scrubBlockCallers(msg["content"])
 	}
-	return changed
+	return removed
 }
 
 // scrubBlockCallers walks one message's content array, including the blocks
-// nested in a tool_result, and reports whether a caller was removed.
-func scrubBlockCallers(content any) bool {
+// nested in a tool_result, and reports how many callers were removed.
+func scrubBlockCallers(content any) int {
 	blocks, ok := content.([]any)
 	if !ok {
-		return false
+		return 0
 	}
-	changed := false
+	removed := 0
 	for _, bRaw := range blocks {
 		block, ok := bRaw.(map[string]any)
 		if !ok {
@@ -121,14 +121,46 @@ func scrubBlockCallers(content any) bool {
 		if bType, _ := block["type"].(string); bType != "tool_use" {
 			if _, has := block["caller"]; has {
 				delete(block, "caller")
-				changed = true
+				removed++
 			}
 		}
-		if scrubBlockCallers(block["content"]) {
-			changed = true
-		}
+		removed += scrubBlockCallers(block["content"])
 	}
-	return changed
+	return removed
+}
+
+// sanitizeDropSink, when non-nil, receives the drop line instead of log.Debug.
+// Tests set it to see what one body lost.
+var sanitizeDropSink func(string)
+
+// sanitizeDrops collects what one sanitize pass removed, as key:<name> /
+// block:<type> tokens, and reports them once. A nil collector discards.
+type sanitizeDrops struct {
+	seen  map[string]bool
+	items []string
+}
+
+func (d *sanitizeDrops) add(item string) {
+	if d == nil || d.seen[item] {
+		return
+	}
+	if d.seen == nil {
+		d.seen = map[string]bool{}
+	}
+	d.seen[item] = true
+	d.items = append(d.items, item)
+}
+
+func (d *sanitizeDrops) report() {
+	if d == nil || len(d.items) == 0 {
+		return
+	}
+	line := strings.Join(d.items, ",")
+	if sanitizeDropSink != nil {
+		sanitizeDropSink(line)
+		return
+	}
+	log.Debug("translator", "claude sanitize removed", "items", line)
 }
 
 // adaptiveThinkingUnsupportedHaiku matches the major version around "haiku",
@@ -186,7 +218,22 @@ func downgradeUnsupportedHaikuThinking(req map[string]any) bool {
 	return true
 }
 
+// SanitizeClaudePassthrough normalises a native Claude passthrough body with
+// no provider context: mid-history system turns are always folded. The
+// provider-aware form is SanitizeClaudePassthroughFor.
 func SanitizeClaudePassthrough(body []byte, intentionalPrefill bool) []byte {
+	return sanitizeClaudePassthrough(body, intentionalPrefill, "", "")
+}
+
+// SanitizeClaudePassthroughFor is the provider-aware form: on the gateway's
+// own Claude provider a mid-history system turn may stay when the body is
+// shaped for the mid-conversation-system beta (upstream
+// shouldUseMidConversationSystem, decolua/9router 85e9243f).
+func SanitizeClaudePassthroughFor(body []byte, intentionalPrefill bool, provider, model string) []byte {
+	return sanitizeClaudePassthrough(body, intentionalPrefill, provider, model)
+}
+
+func sanitizeClaudePassthrough(body []byte, intentionalPrefill bool, provider, model string) []byte {
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {
 		return body
@@ -197,6 +244,7 @@ func SanitizeClaudePassthrough(body []byte, intentionalPrefill bool) []byte {
 	}
 	droppedIDs := make(map[string]bool)
 	changed := false
+	var drops sanitizeDrops
 
 	// A pre-5 Haiku answers 400 to thinking.type "adaptive" and to
 	// output_config.effort, so the pair the client sent is downgraded before
@@ -206,13 +254,24 @@ func SanitizeClaudePassthrough(body []byte, intentionalPrefill bool) []byte {
 		changed = true
 	}
 
+	// Newer Claude models keep a role:"system" turn when the body is shaped
+	// for the mid-conversation-system beta (a top-level system prompt, tools,
+	// a capable model, and a real user turn before the first system message).
+	// Folding them would change an operator-level directive into user text, so
+	// the fold skips those bodies (upstream shouldUseMidConversationSystem,
+	// decolua/9router 85e9243f).
+	keepSystemRole := provider == "claude" && shouldUseMidConversationSystem(req, model)
+
 	// A system turn is only valid at the head, or as the directive form (empty
 	// content plus output_config) which the API accepts anywhere. Clients and
-	// harnesses do inject reminders mid-history, so fold that text into the
-	// adjacent user turn (or top-level system field when none exists).
-	if kept, moved := liftMidArraySystemTurns(req, messagesRaw); moved {
-		messagesRaw = kept
-		changed = true
+	// harnesses do inject reminders mid-history, and Anthropic then refuses the
+	// whole request — "role 'system' must precede an 'assistant' message" — so
+	// fold that text into the top-level system field instead.
+	if !keepSystemRole {
+		if kept, moved := liftMidArraySystemTurns(req, messagesRaw); moved {
+			messagesRaw = kept
+			changed = true
+		}
 	}
 
 	// A tool call that carries no arguments is never answerable: the client
@@ -220,13 +279,18 @@ func SanitizeClaudePassthrough(body []byte, intentionalPrefill bool) []byte {
 	// the model reads its own bare call and repeats it. Dropping it here — and
 	// the tool_result paired with it, which the second pass removes through
 	// droppedIDs — stops the pattern instead of feeding it back.
-	dropArgumentlessToolUses(messagesRaw, droppedIDs, &changed)
+	dropArgumentlessToolUses(messagesRaw, droppedIDs, &changed, &drops)
 
 	// First pass: drop foreign server_tool_use and collect their ids
 	// Wrap bare content block objects into single-element array (parity with decolua/9router v0.5.75 #8a81085)
 	for _, mRaw := range messagesRaw {
 		if msgMap, ok := mRaw.(map[string]any); ok {
 			normalizeMessageContent(msgMap)
+			for k := range foreignMessageKeys {
+				if _, ok := msgMap[k]; ok {
+					drops.add("key:" + k)
+				}
+			}
 			if dropForeignMessageKeys(msgMap) {
 				changed = true
 			}
@@ -257,6 +321,7 @@ func SanitizeClaudePassthrough(body []byte, intentionalPrefill bool) []byte {
 			if bType == "server_tool_use" {
 				id, _ := block["id"].(string)
 				if !serverToolUseIDRegex.MatchString(id) {
+					drops.add("block:server_tool_use")
 					droppedIDs[id] = true
 					changed = true
 					continue
@@ -266,6 +331,7 @@ func SanitizeClaudePassthrough(body []byte, intentionalPrefill bool) []byte {
 			// contentful rule decides whether the whole message survives below,
 			// so both read it from one place.
 			if (bType == "text" || bType == "thinking") && !isContentfulBlock(block) {
+				drops.add("block:" + bType)
 				changed = true
 				continue
 			}
@@ -277,7 +343,7 @@ func SanitizeClaudePassthrough(body []byte, intentionalPrefill bool) []byte {
 	}
 
 	// Second pass: drop tool_result referencing dropped server_tool_use ids
-	if dropToolResultsForIDs(messagesRaw, droppedIDs) {
+	if dropToolResultsForIDs(messagesRaw, droppedIDs, &drops) {
 		changed = true
 	}
 
@@ -287,7 +353,10 @@ func SanitizeClaudePassthrough(body []byte, intentionalPrefill bool) []byte {
 	// — see DropNonContentfulClaudeMessages for the emptiness rule and the
 	// trailing-turn repair (upstream #4316, ensureTrailingUserTurn
 	// open-sse/translator/formats/claude.js:345-349).
-	if filtered, dropped := DropNonContentfulClaudeMessages(messagesRaw, intentionalPrefill); dropped {
+	if filtered, removed, dropped := dropNonContentfulClaudeMessages(messagesRaw, intentionalPrefill); dropped {
+		for _, label := range removed {
+			drops.add(label)
+		}
 		messagesRaw = filtered
 		changed = true
 	}
@@ -315,37 +384,47 @@ func SanitizeClaudePassthrough(body []byte, intentionalPrefill bool) []byte {
 	if sanitizeClaudeToolIDs(messagesRaw) {
 		changed = true
 	}
-	if dropForeignBlockKeys(messagesRaw) {
+	if dropForeignBlockKeys(messagesRaw) > 0 {
+		drops.add("key:caller")
 		changed = true
 	}
 	if !changed {
 		return body
 	}
+	drops.report()
 	req["messages"] = messagesRaw
 
-	if out, err := json.Marshal(req); err == nil {
+	if out, err := json.Marshal(req, json.Deterministic(true)); err == nil {
 		return out
 	}
 	return body
 }
 
-// claudeMessageKeys are the only keys a Messages API message object accepts.
-// Anthropic answers anything else with
+// foreignMessageKeys are the message keys known not to belong to a Messages API
+// message object. Anthropic answers them with
 // "messages.<n>.<key>: Extra inputs are not permitted" and refuses the whole
-// request, so a foreign key that reaches history poisons every later turn.
-var claudeMessageKeys = map[string]struct{}{
-	"role":    {},
-	"content": {},
+// request, so one that reaches history poisons every later turn.
+//
+// This is a denylist on purpose: a key it does not name is forwarded. A newer
+// CLI adding a field must not have it deleted silently here.
+var foreignMessageKeys = map[string]struct{}{
+	"reasoning_content": {},
+	"output_config":     {},
+	"tool_calls":        {},
+	"function_call":     {},
+	"reasoning":         {},
 }
 
-// dropForeignMessageKeys removes keys Anthropic would reject from one message
-// and reports whether anything was dropped. The usual offender is
+// dropForeignMessageKeys removes the known-foreign keys from one message and
+// reports whether anything was dropped. The usual offender is
 // `reasoning_content`, which OpenAI-shaped clients echo back on assistant turns
-// and which passes through untouched when a combo mixes lanes.
+// and which passes through untouched when a combo mixes lanes. `output_config`
+// is another: it is a request-level field, and on a message the API answers
+// "messages.<n>.output_config: Extra inputs are not permitted".
 func dropForeignMessageKeys(msgMap map[string]any) bool {
 	dropped := false
-	for k := range msgMap {
-		if _, ok := claudeMessageKeys[k]; ok {
+	for k := range foreignMessageKeys {
+		if _, ok := msgMap[k]; !ok {
 			continue
 		}
 		delete(msgMap, k)

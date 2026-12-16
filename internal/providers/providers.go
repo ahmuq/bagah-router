@@ -28,6 +28,13 @@ type ProviderConfig struct {
 	SearchURL     string            // /v1/search endpoint. Empty means the provider has no search lane.
 	SearchMethod  string            // HTTP method for search: GET or POST (default POST)
 	UsageURL      string            // override /usage endpoint (quota tracker)
+	// QuotaHeaders names the upstream response headers that carry one quota
+	// window (issue #2137). Set, every forwarded response's headers are
+	// parsed for a quota reading the dashboard quota tracker can serve
+	// without an extra usage call. Empty disables capture. An operator
+	// override per connection lives in providerSpecificData.quotaHeaders
+	// and wins over this preset.
+	QuotaHeaders HeaderQuotaNames
 	// ClaudeMessagesURL is the Claude Messages endpoint of a provider that
 	// serves both wires on one credential (upstream registry `transports[]`,
 	// e.g. alitp-intl). Empty means the provider has a single OpenAI lane and
@@ -100,6 +107,25 @@ type ProviderConfig struct {
 	ProxyPoolID string
 	// StallTimeoutMs is the optional per-provider stall timeout in milliseconds.
 	StallTimeoutMs int `json:"stallTimeoutMs,omitempty"`
+}
+
+// HeaderQuotaNames names the upstream response headers that carry one quota
+// window (issue #2137). Every field is optional individually: a response
+// may carry only part of the set, and a missing header must never be read
+// as zero. The type lives here, next to ProviderConfig, so the registry
+// presets and internal/headerquota share one definition without a cycle.
+type HeaderQuotaNames struct {
+	Limit     string `json:"limit,omitempty"`
+	Used      string `json:"used,omitempty"`
+	Remaining string `json:"remaining,omitempty"`
+	Reset     string `json:"reset,omitempty"`
+}
+
+// Enabled reports whether any header name is configured. This is the sole
+// opt-in for header-quota capture: no names, no capture.
+func (n HeaderQuotaNames) Enabled() bool {
+	return strings.TrimSpace(n.Limit) != "" || strings.TrimSpace(n.Used) != "" ||
+		strings.TrimSpace(n.Remaining) != "" || strings.TrimSpace(n.Reset) != ""
 }
 
 // AnthropicAPIVersion is the anthropic-version value an Anthropic-shaped
@@ -1070,12 +1096,13 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "raw",
 		StaticHeaders: map[string]string{
 			"anthropic-version":                         "2023-06-01",
-			"Anthropic-Beta":                            "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,advanced-tool-use-2025-11-20,effort-2025-11-24,structured-outputs-2025-12-15,fast-mode-2026-02-01,redact-thinking-2026-02-12,token-efficient-tools-2026-03-28,extended-cache-ttl-2025-04-11,thinking-display-updates-2026-08-18,inline-tools-2026-09-15,context-1m-2025-08-07,web-search-2025-03-05,tool-search-tool-2025-10-19,task-budgets-2026-03-13,cache-keepalive-2026-09-03,thinking-resumption-2026-07-17,thinking-token-count-2026-05-13,afk-mode-2026-01-31,advisor-tool-2026-03-01,cache-diagnosis-2026-04-07,files-api-2025-04-14,environments-2025-11-01,tool-provenance-2026-10-26,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,server-side-fallback-2026-06-01,program-use-case-ids-2026-09-17,server-side-fallback-2026-07-01,fallback-credit-2026-06-01,auto-mode-classifier-2026-07-16,claude-code-side-query-2026-09-29,dangerous-tool-use-2026-09-03,thinking-binding-controls-2026-08-01,message-threads-2026-08-12,mid-conversation-system-clear-at-2026-08-21",
+			"Anthropic-Beta":                            "claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,inline-tools-2026-09-15,advisor-tool-2026-03-01,thinking-token-count-2026-05-13,advanced-tool-use-2025-11-20,effort-2025-11-24",
 			"Anthropic-Dangerous-Direct-Browser-Access": "true",
-			"User-Agent":                                "claude-cli/2.1.322 (external, sdk-cli)",
+			"User-Agent":                                "claude-cli/2.1.337 (external, cli)",
 			"X-App":                                     "cli",
-			"X-Stainless-Helper-Method":                 "stream",
 			"X-Stainless-Retry-Count":                   "0",
+			"X-Stainless-Runtime-Version":               "v26.12.1",
+			"X-Stainless-Package-Version":               "0.128.0",
 		},
 	},
 	"codex": {

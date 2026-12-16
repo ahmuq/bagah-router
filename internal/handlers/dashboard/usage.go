@@ -130,6 +130,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 		}
 	}
 
+	readStartedAt := time.Now().UTC()
 	res, ok := fetchProviderUsage(r.Context(), conn.Provider, data)
 	// Upstream force-refreshes and retries exactly once here
 	// (src/app/api/usage/[connectionId]/route.js): a stored access token can age
@@ -143,12 +144,16 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 			log.Warn("usage", "forced credential refresh failed", "provider", conn.Provider, "conn", connID, "error", retry.err)
 		} else if retry.refreshed {
 			if retried, retryOK := fetchProviderUsage(r.Context(), conn.Provider, data); retryOK {
+				h.releaseRateLimitLocksOnUsage(r.Context(), connID, retried, readStartedAt)
+				h.releaseBillingHoldoutOnUsage(r.Context(), connID, retried, readStartedAt)
 				handlerutil.WriteJSON(w, http.StatusOK, retried.toResponse())
 				return
 			}
 		}
 	}
 	if ok {
+		h.releaseRateLimitLocksOnUsage(r.Context(), connID, res, readStartedAt)
+		h.releaseBillingHoldoutOnUsage(r.Context(), connID, res, readStartedAt)
 		handlerutil.WriteJSON(w, http.StatusOK, res.toResponse())
 		return
 	}
@@ -171,6 +176,8 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 			defer cancel()
 
 			res := fetchAntigravityDashboardUsage(ctx, accessToken, projectID)
+			h.releaseRateLimitLocksOnUsage(r.Context(), connID, res, readStartedAt)
+			h.releaseBillingHoldoutOnUsage(r.Context(), connID, res, readStartedAt)
 			handlerutil.WriteJSON(w, http.StatusOK, res.toResponse())
 			return
 		}
