@@ -13,6 +13,7 @@ import (
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/providers"
+	internalproxy "9router/proxy/internal/proxy"
 	"strconv"
 )
 
@@ -468,15 +469,7 @@ func TestWalkAcrossSeparateImportedPools_Until200OK(t *testing.T) {
 // other. Whichever lands second renames.
 func poolWalkProxyURLOf(t *testing.T, client *http.Client) string {
 	t.Helper()
-	tr, ok := client.Transport.(*http.Transport)
-	if !ok || tr.Proxy == nil {
-		return ""
-	}
-	u, err := tr.Proxy(&http.Request{URL: &url.URL{Scheme: "https", Host: "api.example.invalid"}})
-	if err != nil || u == nil {
-		return ""
-	}
-	return u.String()
+	return internalproxy.ProxyURLForTarget(client, &url.URL{Scheme: "https", Host: "api.example.invalid"})
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }

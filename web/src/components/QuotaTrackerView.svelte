@@ -1136,7 +1136,8 @@
           onSelect={handleDisableDepleted}
         />
         <MenuItem
-          label="Enable accounts with quota"
+          label="Turn on turned-off accounts"
+          note="quota unknown until refreshed"
           icon="check_circle"
           disabled={bulkToggling}
           onSelect={handleEnableAvailable}

@@ -521,7 +521,12 @@ func sseStream(o sseStreamOpts) error {
 	sessionKey := translator.NewSessionKey("stream")
 	defer translator.ClearStreamState(sessionKey)
 	finished := false
+	sawTerminal := false
+	var writeErr error
 	err := proxy.ScanStream(upstream, func(chunk []byte) {
+		if writeErr != nil {
+			return
+		}
 		translated, err := translator.TranslateOpenAIToClaudeStreamSession(sessionKey, chunk)
 		if err != nil {
 			log.Error("executor", "translate error", "error", err)
@@ -537,13 +542,42 @@ func sseStream(o sseStreamOpts) error {
 			*ttft = time.Since(startTime).Milliseconds()
 		}
 		if buf != nil {
-			buf.Write(translated)
+			_, _ = buf.Write(translated)
 		}
-		hw.Write(translated)
+		if _, werr := hw.Write(translated); werr != nil {
+			if !sawTerminal {
+				writeErr = werr
+			}
+			return
+		}
 		if flusher != nil {
 			flusher.Flush()
 		}
+		if bytes.Contains(translated, []byte("event: message_stop\n")) {
+			sawTerminal = true
+		}
 	})
+	if writeErr != nil {
+		return fmt.Errorf("write to client: %w", writeErr)
+	}
+	// Once message_stop reached the client the answer is complete; a client
+	// hanging up before upstream EOF is not a failed turn.
+	if sawTerminal {
+		if usage := translator.GetStreamUsage(sessionKey); usage != nil {
+			translator.SetUsage(ctx, usage)
+		}
+		return nil
+	}
+	// A stream that ends without [DONE] still owes the client its terminal:
+	// the finish chunk may have deferred it waiting for a usage chunk that
+	// never came, or the upstream died mid-turn. Both close here, before the
+	// shutdown [DONE] so the client sees delta+stop then [DONE].
+	if endChunk := translator.EnsureStreamClosed(sessionKey); len(endChunk) > 0 {
+		_, _ = hw.Write(endChunk)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
 	// Same shutdown terminator as the chat path: end with [DONE] on abort.
 	if shutdown.Fired() && !finished {
 		hw.Write([]byte("data: [DONE]\n\n"))

@@ -167,9 +167,9 @@ func TestBuildCommandcodeChunk(t *testing.T) {
 
 func TestForwardCommandcodeRequest_Success(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// CLI v1.88.5 (upstream decolua/9router@b114fa9f moved the identity
-		// version from 1.88.0); the previous assertion pinned 0.25.7.
-		if r.Header.Get("x-command-code-version") != "1.88.5" {
+		// CLI v1.96.1 (upstream decolua/9router@de47e14a, v0.6.3 moved the
+		// identity version from 1.88.5); the previous assertion pinned 0.25.7.
+		if r.Header.Get("x-command-code-version") != "1.96.1" {
 			t.Errorf("expected x-command-code-version header, got %q", r.Header.Get("x-command-code-version"))
 		}
 		if r.Header.Get("x-cli-environment") != "production" {

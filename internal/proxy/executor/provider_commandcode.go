@@ -210,10 +210,11 @@ func ForwardCommandcode(w http.ResponseWriter, req *Request) error {
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+req.APIKey)
 	r.Header.Set("x-session-id", uuid.New().String())
-	// Defaults mirror the registry StaticHeaders (command-code@1.88.5);
-	// the loop below lets a configured value win.
+	// Defaults mirror the registry StaticHeaders (command-code@1.96.1,
+	// upstream decolua/9router@de47e14a); the loop below lets a configured
+	// value win.
 	r.Header.Set("User-Agent", "cli")
-	r.Header.Set("x-command-code-version", "1.88.5")
+	r.Header.Set("x-command-code-version", "1.96.1")
 	r.Header.Set("x-cli-environment", "production")
 	r.Header.Set("x-cli-surface", "cli")
 	r.Header.Set("x-taste-learning", "false")

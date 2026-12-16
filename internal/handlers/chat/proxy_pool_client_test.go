@@ -31,12 +31,11 @@ func TestGetClientForConnection_PoolsAndReusesClient(t *testing.T) {
 		t.Errorf("expected client instance to be reused and identical (pooled), but got different pointers")
 	}
 
-	tr1, ok1 := client1.Transport.(*http.Transport)
-	tr2, ok2 := client2.Transport.(*http.Transport)
-	if !ok1 || !ok2 {
-		t.Fatal("expected *http.Transport")
-	}
-	if tr1 != tr2 {
-		t.Errorf("expected *http.Transport to be identical (shared connection pool), but got different transports")
+	// Transport identity is the pool-sharing assertion: the same cached
+	// client hands back the same transport (and its idle sockets). Compared
+	// through the RoundTripper interface because the router's own wrappers
+	// may sit in front of the transport.
+	if client1.Transport != client2.Transport {
+		t.Errorf("expected one shared transport (connection pool), but got different transports")
 	}
 }

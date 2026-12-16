@@ -100,7 +100,7 @@ func (h *MediaHandler) handleXquikSearch(w http.ResponseWriter, r *http.Request,
 			}
 			return searchError(http.StatusBadRequest, fmt.Sprintf("no active connection for provider %s: %v", modelInfo.Provider, err))
 		}
-		attemptErr := h.tryXquikSearchConn(w, r, query, limit, queryType, reqBody.ProviderOptions.Cursor, reqBody.Language, modelInfo.Model, conn, connData)
+		attemptErr := h.tryXquikSearchConn(w, r, query, limit, queryType, reqBody.ProviderOptions.Cursor, reqBody.Language, modelInfo.Provider, conn, connData)
 		if attemptErr == nil {
 			return nil
 		}
@@ -112,7 +112,7 @@ func (h *MediaHandler) handleXquikSearch(w http.ResponseWriter, r *http.Request,
 	}
 }
 
-func (h *MediaHandler) tryXquikSearchConn(w http.ResponseWriter, r *http.Request, query string, limit int, queryType, cursor, language, model string, conn *models.ProviderConnection, connData *chat.ConnectionData) *searchUpstreamError {
+func (h *MediaHandler) tryXquikSearchConn(w http.ResponseWriter, r *http.Request, query string, limit int, queryType, cursor, language, provider string, conn *models.ProviderConnection, connData *chat.ConnectionData) *searchUpstreamError {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
 		return searchError(http.StatusUnauthorized, "no API key found for Xquik connection")
@@ -184,7 +184,8 @@ func (h *MediaHandler) tryXquikSearchConn(w http.ResponseWriter, r *http.Request
 		classification := providers.ClassifyError(resp.StatusCode, errText, backoff)
 		if classification.ShouldFallback && h.Repo != nil && !handlerutil.IsProbeContext(r.Context()) {
 			cooldownSec := max(classification.CooldownMs/1000, 1)
-			_ = h.Repo.LockConnectionModel(conn.ID, model, cooldownSec, classification.NewBackoffLevel)
+			// Upstream parity (ec669280): search-scoped failure lock.
+			_ = h.Repo.LockConnectionModel(conn.ID, searchLockModel(provider), cooldownSec, classification.NewBackoffLevel)
 			log.Warn("search", "xquik account locked, trying next", "conn", conn.ID[:min(8, len(conn.ID))], "status", resp.StatusCode, "cooldown_s", cooldownSec)
 		}
 		return &searchUpstreamError{Status: resp.StatusCode, Message: fmt.Sprintf("Xquik upstream error (status %d): %s", resp.StatusCode, errText), Retryable: classification.ShouldFallback}
@@ -269,7 +270,9 @@ func (h *MediaHandler) tryXquikSearchConn(w http.ResponseWriter, r *http.Request
 		// Probes read production state; they never clear it (see
 		// tts_forward.go for the same reasoning on the failure path).
 		if !handlerutil.IsProbeContext(r.Context()) {
-			_ = h.Repo.UnlockConnectionModel(conn.ID, model)
+			// The search-scoped lock, not the seat model: a served search
+			// must not clear a lock another lane wrote.
+			_ = h.Repo.UnlockConnectionModel(conn.ID, searchLockModel(provider))
 		}
 	}
 

@@ -349,7 +349,7 @@ func (h *MediaHandler) tryMediaForwardConn(
 		}
 		if shouldRotate && conn != nil && h.Repo != nil && !handlerutil.IsProbeContext(r.Context()) {
 			cooldownSec := max(classification.CooldownMs/1000, 1)
-			_ = h.Repo.LockConnectionModel(conn.ID, modelInfo.Model, cooldownSec, classification.NewBackoffLevel)
+			_ = h.Repo.LockConnectionModel(conn.ID, mediaFailureLockModel(endpoint, modelInfo.Provider, modelInfo.Model), cooldownSec, classification.NewBackoffLevel)
 		}
 		return &mediaForwardAttemptErr{
 			status:    resp.StatusCode,
@@ -367,7 +367,7 @@ func (h *MediaHandler) tryMediaForwardConn(
 		if h.Repo != nil {
 			_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
 			if !handlerutil.IsProbeContext(r.Context()) {
-				_ = h.Repo.UnlockConnectionModel(conn.ID, modelInfo.Model)
+				_ = h.Repo.UnlockConnectionModel(conn.ID, mediaFailureLockModel(endpoint, modelInfo.Provider, modelInfo.Model))
 			}
 		}
 		latencyMs := time.Since(start).Milliseconds()

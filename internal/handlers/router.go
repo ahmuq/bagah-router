@@ -16,6 +16,7 @@ import (
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/middleware"
 	"9router/proxy/internal/observ"
+	"9router/proxy/internal/shutdown"
 	"9router/proxy/web"
 	"context"
 	json "encoding/json/v2"
@@ -610,7 +611,17 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		// gateway, so the headers are part of the contract, not decoration.
 		handlerutil.WriteCORSHeaders(w)
 		w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
-		w.Write([]byte(`{"status":"ok"}`))
+		// Once the drain begins the listener is on its way out, so 200 here
+		// is a lie a readiness prober acts on: shutdown.Fired() is the mark
+		// RequestStop, the updater's restart hook and main's SIGINT/SIGTERM
+		// path all set before in-flight work is asked to finish, so the 503
+		// leads the drain rather than trailing it.
+		if shutdown.Fired() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"draining"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	}
 	r.Get("/health", healthH)
 	// Upstream serves the same answer under /api as well, and an older

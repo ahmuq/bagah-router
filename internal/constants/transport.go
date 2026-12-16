@@ -62,6 +62,12 @@ const DefaultResponseHeaderTimeout = 2 * time.Minute
 // the same variable for its fetch connect timeout.
 const ResponseHeaderTimeoutEnv = "FETCH_CONNECT_TIMEOUT_MS"
 
+// DefaultConnectTimeout bounds the total connect phase of one upstream
+// attempt: the dial, a proxy CONNECT and the TLS handshake together. Once
+// RoundTrip returns with response headers the deadline is cancelled, so a
+// slow stream is never cut.
+const DefaultConnectTimeout = 45 * time.Second
+
 // MinimaxCodeResponseHeaderTimeoutEnv names the operator override for the
 // MiniMax Code regions' response-header wait, in milliseconds. Both regions
 // (minimax-code, minimax-code-global) can hold response headers until

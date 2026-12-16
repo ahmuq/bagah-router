@@ -17,12 +17,21 @@ import (
 	"9router/proxy/internal/translator"
 )
 
-// isOpencodeResponsesModel ports the upstream free-executor lane rule
-// (open-sse/executors/opencode.js isResponsesModel): the two curated free ids
-// plus any Muse Spark model (upstream isMuseSparkModel:
-// /^muse[-_]?spark(?:$|[-_:.\s])/i), so future free Spark ids keep the
-// Responses lane without a code change. Paid lanes must not share this
-// predicate — opencode-go routes on the catalog (goTargetFormat).
+// isOpencodeResponsesModel reports whether a model is served only on the
+// inference gate's /responses lane. A feed-declared contract wins: the live
+// roster itself lists each model's APIs, so a Responses-only id needs no
+// static entry. The static rules below remain the cold-start fallback and
+// port the upstream free-executor lane rule
+// (open-sse/executors/opencode.js isResponsesModel, upstream
+// isMuseSparkModel /^muse[-_]?spark(?:$|[-_:.\s])/i), plus the families the
+// live rosters publish with Responses as their only API — SubQ Savant, and
+// Meta's Muse Ember / Muse Wonder (zen and go feeds, api={responses} only,
+// probed live 2026-12-10). Without the static rules a cold gateway (no
+// live-catalog fetch has populated the dynamic declarations yet) sends
+// those ids to the chat adapter, whose tool round-trip the gate rejects,
+// so an agent client finishes exactly one turn and never continues.
+// Paid lanes must not share this predicate — opencode-go routes on the
+// catalog (goTargetFormat).
 func isOpencodeResponsesModel(model string) bool {
 	base := model
 	if parenIdx := strings.IndexByte(base, '('); parenIdx != -1 {
@@ -32,7 +41,7 @@ func isOpencodeResponsesModel(model string) bool {
 		return true
 	}
 	lower := strings.ToLower(base)
-	for _, prefix := range []string{"muse-spark", "musespark", "muse_spark"} {
+	for _, prefix := range []string{"muse-spark", "musespark", "muse_spark", "muse-ember", "museember", "muse_ember", "muse-wonder", "musewonder", "muse_wonder", "subq-savant", "subqsavant", "subq_savant"} {
 		rest, ok := strings.CutPrefix(lower, prefix)
 		if !ok {
 			continue
@@ -163,6 +172,15 @@ func museSparkCleanModel(model string) string {
 	return id
 }
 
+// opencodeGoDropsStop reports whether the opencode-go upstream rejects a
+// request that carries stop for this model — true only for Muse Ember 1.1
+// Free, per the upstream STRIP_RULES row (decolua/9router@0ebbb1b9). The
+// predicate mirrors that row's /^muse-ember-1\.1-free(?:\([^()]+\))?$/i
+// scope: bare id and reasoning-suffix form, any client prefix stripped.
+func opencodeGoDropsStop(model string) bool {
+	return strings.EqualFold(stripOpenCodePrefix(model), "muse-ember-1.1-free")
+}
+
 // normalizeMuseSparkResponsesBody reshapes an OpenAI Responses body for the
 // opencode /responses lanes: the Muse Spark ids it is named for, plus every
 // other model the go lane routes there (deepseek-v4*, grok-4.x, gpt-*-luna).
@@ -240,7 +258,16 @@ func normalizeMuseSparkResponsesBody(body []byte, model string) ([]byte, error) 
 			}
 		}
 	}
-	return json.Marshal(m)
+	// Upstream omits stop for Muse Ember 1.1 Free: the OpenCode Go upstream
+	// answers HTTP 400 ("Responses does not support stop sequences") when a
+	// request for that model carries stop (decolua/9router@0ebbb1b9).
+	if opencodeGoDropsStop(model) {
+		delete(m, "stop")
+	}
+	// marshalStable, not json.Marshal: opencode-go's muse-spark lane is a
+	// prefix-caching upstream and a body whose members reshuffle on every
+	// call turns each request after the first into a full cache miss.
+	return marshalStable(m)
 }
 
 // ForwardOpencodeGo handles requests for opencode-go (paid tier).
@@ -269,6 +296,58 @@ func opencodeGoInferenceBase(base string) string {
 // free-executor requests: the inference chat lane (no free go model takes the
 // Responses lane upstream), v2 fingerprint, public credentials.
 func forwardOpencodeGoFree(w http.ResponseWriter, req *Request, cleanModel string) error {
+	if isOpencodeResponsesModel(cleanModel) {
+		transformedBody, _, err := buildResponsesBody(req.Body)
+		if err != nil {
+			return fmt.Errorf("transform body for opencode-go muse-spark: %w", err)
+		}
+		transformedBody, err = normalizeMuseSparkResponsesBody(transformedBody, cleanModel)
+		if err != nil {
+			return fmt.Errorf("normalize opencode-go muse-spark body: %w", err)
+		}
+		transformedBody, toolNameMap := translator.ConcealOpenCodeV2FingerprintTools(transformedBody, true, isOpenCodeAutoToolChoiceModel(cleanModel))
+		transformedBody = translator.ApplyFingerprintSystemPrompt(transformedBody)
+		req.Ctx = translator.WithToolNameMap(req.Ctx, toolNameMap)
+		w = NewToolNameRestoringWriter(w, toolNameMap)
+
+		cfg := *req.Config
+		if isRelayConfig(&cfg) {
+			cfg.StaticHeaders = copyHeaders(req.Config.StaticHeaders)
+			cfg.StaticHeaders["x-relay-path"] = "/inference/openai/v1/responses"
+		} else {
+			cfg.BaseURL = opencodeGoInferenceBase(cfg.BaseURL) + "/responses"
+		}
+		baseHeaders := cfg.StaticHeaders
+		hint := opencodeSessionHint(req, true)
+		cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(cfg.StaticHeaders, hint, req.IsStream)
+
+		ctx := req.Ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		resp, err := forwardOpenCodeRotating(ctx, func() (*http.Response, error) {
+			return forwardOpencodeRequest(ctx, req.Client, &cfg, "public", transformedBody, req.IsStream)
+		}, func() (*http.Response, error) {
+			return forwardOpencodeRequestDirect(ctx, &cfg, "public", transformedBody, req.IsStream)
+		}, rotateOpencodeStableSession(opencodeStableSessionKey(req, true), hint, func(session string) {
+			cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(baseHeaders, session, req.IsStream)
+		}))
+		if err != nil {
+			return fmt.Errorf("ForwardOpencodeGo (free responses): %w", err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
+			return &proxy.UpstreamError{StatusCode: resp.StatusCode, Body: errBody}
+		}
+		if req.IsStream {
+			stallReader := proxy.NewStallReaderWithContext(ctx, resp.Body, cfg.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "opencode-go-responses")
+			defer stallReader.Close()
+			return handleCodexStream(w, req, stallReader)
+		}
+		return handleCodexStream(w, req, resp.Body)
+	}
 	body := InjectReasoningContent(req.Body, "opencode-go")
 	body, toolNameMap := translator.ConcealOpenCodeV2FingerprintTools(body, false, isOpenCodeAutoToolChoiceModel(cleanModel))
 	body = translator.ApplyFingerprintSystemPrompt(body)
@@ -405,12 +484,7 @@ func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {
 
 	sessionHeader := deriveOpencodeSession(req.SessionID, "", req.ConnectionID)
 
-	cleanModel := strings.TrimPrefix(reqObj.Model, "oc/")
-	cleanModel = strings.TrimPrefix(cleanModel, "opencode-go/")
-	cleanModel = strings.TrimPrefix(cleanModel, "opencode/")
-	if parenIdx := strings.IndexByte(cleanModel, '('); parenIdx != -1 {
-		cleanModel = cleanModel[:parenIdx]
-	}
+	cleanModel := stripOpenCodePrefix(reqObj.Model, "opencode-go", "ocg")
 
 	// Free-tier ids 403 on the keyed go lane just like on zen, so they take
 	// the keyless inference gate with public credentials (see zen).
